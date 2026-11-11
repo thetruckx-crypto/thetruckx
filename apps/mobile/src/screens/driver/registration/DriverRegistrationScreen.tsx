@@ -16,6 +16,7 @@ import {
   Keyboard,
 } from 'react-native';
 import {
+  ArrowLeft,
   ChevronLeft,
   Truck,
   User,
@@ -602,7 +603,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
                 onPress={() => handleCaptureCamera(target)}
                 disabled={isSubmitting}
               >
-                <RotateCcw size={13} color="#F05A22" />
+                <RotateCcw size={13} color="#F4510B" />
                 <Text style={styles.previewBtnRetakeText}>Retake Photo</Text>
               </TouchableOpacity>
 
@@ -641,7 +642,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
               onPress={() => handlePickFromGallery(target)}
               disabled={isSubmitting}
             >
-              <Upload size={16} color="#F05A22" />
+              <Upload size={16} color="#F4510B" />
               <Text style={styles.uploadOptionSecondaryText}>Upload from Device</Text>
             </TouchableOpacity>
           </View>
@@ -669,34 +670,27 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
           bounces={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Top Header Bar without Hero Image */}
+          {/* Top Header Bar */}
           <View style={styles.headerBar}>
             <TouchableOpacity
               style={styles.backBtn}
               onPress={onBack}
               accessibilityLabel="Back to login"
-              activeOpacity={0.8}
+              activeOpacity={0.7}
             >
-              <ChevronLeft size={22} color="#172B4D" />
+              <ArrowLeft size={20} color="#0F172A" />
             </TouchableOpacity>
-            <Text style={styles.headerTopTitle}>Driver Registration</Text>
-            <View style={{ width: 38 }} />
+            <View style={styles.roleBadgePill}>
+              <Text style={styles.roleBadgePillText}>Driver Account</Text>
+            </View>
           </View>
 
           <View style={styles.contentWrap}>
             {/* Header Title Banner */}
             <View style={styles.headingWrap}>
-              <View style={styles.badgeRow}>
-                <View style={styles.roleBadge}>
-                  <Truck size={13} color="#F05A22" />
-                  <Text style={styles.roleBadgeText}>COMMERCIAL PILOT ENROLLMENT</Text>
-                </View>
-              </View>
-              <Text style={styles.titleText}>
-                Driver <Text style={styles.goldText}>Registration</Text>
-              </Text>
+              <Text style={styles.titleText}>Commercial Driver Enrollment</Text>
               <Text style={styles.subText}>
-                Complete all mandatory details on this single screen, upload both sides of your Driving Licence and Aadhaar, select your connected vendor, and submit for NECL Admin approval.
+                Register your driver profile and KYC documents on THE TRUCKX network. Please ensure all uploaded photos are clear and legible.
               </Text>
             </View>
 
@@ -720,12 +714,13 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
             ) : null}
 
             {/* ═══════════════════════════════════════════════════════════════ */}
-            {/* SECTION A: PERSONAL DETAILS */}
+            {/* SECTION 1: PERSONAL DETAILS */}
+            {/* ═══════════════════════════════════════════════════════════════ */}
             {/* ═══════════════════════════════════════════════════════════════ */}
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeader}>
                 <View style={styles.sectionNumberCircle}>
-                  <Text style={styles.sectionNumberText}>A</Text>
+                  <Text style={styles.sectionNumberText}>1</Text>
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.sectionTitle}>Personal Details</Text>
@@ -852,7 +847,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
                     errors.dateOfBirth ? styles.inputWrapError : null,
                   ]}
                 >
-                  <Calendar size={16} color="#F05A22" style={styles.leadingIcon} />
+                  <Calendar size={16} color="#F4510B" style={styles.leadingIcon} />
                   <TextInput
                     testID="driver-dob"
                     style={styles.textInput}
@@ -898,7 +893,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeader}>
                 <View style={styles.sectionNumberCircle}>
-                  <Text style={styles.sectionNumberText}>B</Text>
+                  <Text style={styles.sectionNumberText}>2</Text>
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.sectionTitle}>Driving Licence (DL) Upload</Text>
@@ -935,7 +930,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeader}>
                 <View style={styles.sectionNumberCircle}>
-                  <Text style={styles.sectionNumberText}>C</Text>
+                  <Text style={styles.sectionNumberText}>3</Text>
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.sectionTitle}>Aadhaar Card Upload</Text>
@@ -972,7 +967,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeader}>
                 <View style={styles.sectionNumberCircle}>
-                  <Text style={styles.sectionNumberText}>D</Text>
+                  <Text style={styles.sectionNumberText}>4</Text>
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.sectionTitle}>Select Connected Vendor</Text>
@@ -987,7 +982,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
                 <View style={styles.selectedVendorCard}>
                   <View style={styles.selectedVendorHeader}>
                     <View style={styles.vendorAvatarSquircle}>
-                      <Building2 size={20} color="#F05A22" />
+                      <Building2 size={20} color="#F4510B" />
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.selectedVendorName}>{selectedVendor.name}</Text>
@@ -1010,7 +1005,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
                     onPress={handleOpenVendorModal}
                     disabled={isSubmitting}
                   >
-                    <RefreshCw size={13} color="#F05A22" />
+                    <RefreshCw size={13} color="#F4510B" />
                     <Text style={styles.changeVendorBtnText}>Change Connected Vendor</Text>
                   </TouchableOpacity>
                 </View>
@@ -1037,7 +1032,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
                     </Text>
                   </View>
                   {loadingVendors ? (
-                    <ActivityIndicator size="small" color="#F05A22" />
+                    <ActivityIndicator size="small" color="#F4510B" />
                   ) : (
                     <ChevronDown size={18} color="#64748B" />
                   )}
@@ -1072,7 +1067,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
             <View style={styles.submitSection}>
               {isSubmitting ? (
                 <View style={styles.submittingIndicatorRow}>
-                  <ActivityIndicator size="small" color="#F05A22" />
+                  <ActivityIndicator size="small" color="#F4510B" />
                   <Text style={styles.submittingIndicatorText}>
                     {uploadProgressMsg || 'Processing driver registration...'}
                   </Text>
@@ -1122,7 +1117,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
               style={styles.modalCloseBtn}
               onPress={() => setIsReviewModalOpen(false)}
             >
-              <ChevronLeft size={22} color="#172B4D" />
+              <ChevronLeft size={22} color="#0F172A" />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>
               <Text style={styles.modalTitle}>Review Driver Application</Text>
@@ -1134,7 +1129,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
 
           <ScrollView contentContainerStyle={{ padding: 20 }}>
             <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 16, marginBottom: 16, borderWidth: 1, borderColor: '#E2E8F0' }}>
-              <Text style={{ fontSize: 14, fontWeight: '700', color: '#172B4D', marginBottom: 12 }}>Personal Details</Text>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: '#0F172A', marginBottom: 12 }}>Personal Details</Text>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
                 <Text style={{ fontSize: 13, color: '#64748B' }}>Full Name</Text>
                 <Text style={{ fontSize: 13, fontWeight: '600', color: '#1E293B' }}>{fullName || '—'}</Text>
@@ -1150,7 +1145,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
             </View>
 
             <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 16, marginBottom: 16, borderWidth: 1, borderColor: '#E2E8F0' }}>
-              <Text style={{ fontSize: 14, fontWeight: '700', color: '#172B4D', marginBottom: 12 }}>KYC Documents</Text>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: '#0F172A', marginBottom: 12 }}>KYC Documents</Text>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
                 <Text style={{ fontSize: 13, color: '#64748B' }}>Driving Licence Front & Back</Text>
                 <Text style={{ fontSize: 12, fontWeight: '700', color: dlFrontUri && dlBackUri ? '#10B981' : '#EF4444' }}>
@@ -1166,7 +1161,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
             </View>
 
             <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 16, marginBottom: 24, borderWidth: 1, borderColor: '#E2E8F0' }}>
-              <Text style={{ fontSize: 14, fontWeight: '700', color: '#172B4D', marginBottom: 12 }}>Assigned Transporter</Text>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: '#0F172A', marginBottom: 12 }}>Assigned Transporter</Text>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                 <Text style={{ fontSize: 13, color: '#64748B' }}>Vendor Name</Text>
                 <Text style={{ fontSize: 13, fontWeight: '600', color: '#1E293B' }}>{selectedVendor?.name || '—'}</Text>
@@ -1176,7 +1171,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
             <View style={{ gap: 12 }}>
               <TouchableOpacity
                 style={{
-                  backgroundColor: '#F05A22',
+                  backgroundColor: '#F4510B',
                   paddingVertical: 14,
                   borderRadius: 10,
                   alignItems: 'center',
@@ -1235,7 +1230,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
               style={styles.modalCloseBtn}
               onPress={() => setIsVendorModalOpen(false)}
             >
-              <ChevronLeft size={22} color="#172B4D" />
+              <ChevronLeft size={22} color="#0F172A" />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>
               <Text style={styles.modalTitle}>Select Connected Vendor</Text>
@@ -1250,9 +1245,9 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
               accessibilityLabel="Refresh vendor list"
             >
               {loadingVendors ? (
-                <ActivityIndicator size="small" color="#F05A22" />
+                <ActivityIndicator size="small" color="#F4510B" />
               ) : (
-                <RefreshCw size={18} color="#F05A22" />
+                <RefreshCw size={18} color="#F4510B" />
               )}
             </TouchableOpacity>
           </View>
@@ -1280,7 +1275,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
           <ScrollView contentContainerStyle={styles.vendorListContainer}>
             {loadingVendors ? (
               <View style={styles.modalLoadingWrap}>
-                <ActivityIndicator size="large" color="#F05A22" />
+                <ActivityIndicator size="large" color="#F4510B" />
                 <Text style={styles.modalLoadingText}>Loading verified vendors from backend...</Text>
               </View>
             ) : filteredVendors.length === 0 ? (
@@ -1320,7 +1315,7 @@ export const DriverRegistrationScreen: React.FC<DriverRegistrationScreenProps> =
                     activeOpacity={0.7}
                   >
                     <View style={styles.vendorItemAvatar}>
-                      <Building2 size={18} color="#F05A22" />
+                      <Building2 size={18} color="#F4510B" />
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.vendorItemName}>{v.name}</Text>
@@ -1369,7 +1364,7 @@ const styles = StyleSheet.create({
   headerTopTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#172B4D',
+    color: '#0F172A',
   },
   safeArea: {
     flex: 1,
@@ -1400,6 +1395,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
+  roleBadgePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  roleBadgePillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+
   contentWrap: {
     paddingHorizontal: 16,
     paddingTop: 12,
@@ -1423,7 +1432,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(240, 90, 34, 0.25)',
   },
   roleBadgeText: {
-    color: '#F05A22',
+    color: '#F4510B',
     fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 0.6,
@@ -1431,11 +1440,11 @@ const styles = StyleSheet.create({
   titleText: {
     fontSize: 24,
     fontWeight: '800',
-    color: '#172B4D',
+    color: '#0F172A',
     marginBottom: 6,
   },
   goldText: {
-    color: '#F05A22',
+    color: '#F4510B',
   },
   subText: {
     fontSize: 12.5,
@@ -1502,7 +1511,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: '#F05A22',
+    backgroundColor: '#F4510B',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1514,7 +1523,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#172B4D',
+    color: '#0F172A',
   },
   sectionSubtitle: {
     fontSize: 11.5,
@@ -1582,7 +1591,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#F05A22',
+    backgroundColor: '#F4510B',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
@@ -1720,7 +1729,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F05A22',
+    backgroundColor: '#F4510B',
     paddingVertical: 10,
     borderRadius: 8,
     gap: 6,
@@ -1743,7 +1752,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   uploadOptionSecondaryText: {
-    color: '#F05A22',
+    color: '#F4510B',
     fontSize: 12.5,
     fontWeight: '700',
   },
@@ -1780,7 +1789,7 @@ const styles = StyleSheet.create({
   previewBtnRetakeText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#F05A22',
+    color: '#F4510B',
   },
   previewBtnReplace: {
     flexDirection: 'row',
@@ -1855,7 +1864,7 @@ const styles = StyleSheet.create({
   selectedVendorName: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#172B4D',
+    color: '#0F172A',
   },
   selectedVendorMeta: {
     fontSize: 11.5,
@@ -1901,7 +1910,7 @@ const styles = StyleSheet.create({
   changeVendorBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#F05A22',
+    color: '#F4510B',
   },
   vendorNoticeBox: {
     flexDirection: 'row',
@@ -1947,20 +1956,20 @@ const styles = StyleSheet.create({
   },
   submittingIndicatorText: {
     fontSize: 12.5,
-    color: '#F05A22',
+    color: '#F4510B',
     fontWeight: '600',
   },
   submitBtn: {
-    backgroundColor: '#F05A22',
-    height: 52,
-    borderRadius: 26,
+    backgroundColor: '#F4510B',
+    height: 50,
+    borderRadius: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    shadowColor: '#F05A22',
+    shadowColor: '#F4510B',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.1,
     shadowRadius: 8,
     elevation: 4,
   },
@@ -2007,7 +2016,7 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#172B4D',
+    color: '#0F172A',
   },
   modalSubtitle: {
     fontSize: 11.5,
@@ -2069,7 +2078,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#F05A22',
+    backgroundColor: '#F4510B',
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 20,
@@ -2092,7 +2101,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   vendorItemCardSelected: {
-    borderColor: '#F05A22',
+    borderColor: '#F4510B',
     backgroundColor: '#FFF7ED',
   },
   vendorItemAvatar: {
@@ -2106,7 +2115,7 @@ const styles = StyleSheet.create({
   vendorItemName: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#172B4D',
+    color: '#0F172A',
   },
   vendorItemDetails: {
     fontSize: 11.5,
@@ -2133,7 +2142,7 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: '#F05A22',
+    backgroundColor: '#F4510B',
     alignItems: 'center',
     justifyContent: 'center',
   },

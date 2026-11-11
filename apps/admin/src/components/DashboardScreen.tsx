@@ -402,18 +402,20 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
       )}
 
-      {/* ── Dashboard Hero Banner ── */}
+      {/* ── Dashboard Executive Command Hero Banner ── */}
       <section className="dashboard-hero-card">
         <div className="dashboard-hero-bg">
-          <div className="dashboard-hero-wave-glow" />
           <div className="dashboard-hero-ambient-glow" />
         </div>
 
         <div className="dashboard-hero-content">
-          <h1 className="dashboard-hero-title">Dashboard</h1>
-          <h2 className="dashboard-hero-welcome">Welcome back, {adminName} 👋</h2>
+          <div className="hero-status-pill">
+            <span className="live-pulsing-dot" />
+            <span>OPERATIONS COMMAND CENTER</span>
+          </div>
+          <h1 className="dashboard-hero-title">Live Freight & Operations Dashboard</h1>
           <p className="dashboard-hero-desc">
-            Your logistics operations at a glance. Manage, monitor and move with confidence.
+            Welcome back, <strong style={{ color: '#0F172A' }}>{adminName}</strong> 👋 • Multi-corridor active dispatch, live GPS tracking & verified compliance governance.
           </p>
         </div>
 
@@ -438,28 +440,36 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             {showCreateDropdown && (
               <div className="create-dropdown-menu">
                 <button className="dropdown-item" onClick={() => { setShowCreateDropdown(false); onNavigateSection('requirements/new'); }}>
-                  <FileText size={16} className="item-icon gold" />
+                  <div className="dropdown-item-icon-box">
+                    <FileText size={16} color="#F4510B" />
+                  </div>
                   <div>
                     <div className="item-title">New Transport Requirement</div>
                     <div className="item-desc">Create RFQ for bidding</div>
                   </div>
                 </button>
                 <button className="dropdown-item" onClick={() => { setShowCreateDropdown(false); onNavigateSection('bookings/new'); }}>
-                  <Truck size={16} className="item-icon blue" />
+                  <div className="dropdown-item-icon-box">
+                    <Truck size={16} color="#F4510B" />
+                  </div>
                   <div>
                     <div className="item-title">Confirm Booking</div>
                     <div className="item-desc">Allocate truck and driver</div>
                   </div>
                 </button>
                 <button className="dropdown-item" onClick={() => { setShowCreateDropdown(false); onNavigateSection('clients/new'); }}>
-                  <Plus size={16} className="item-icon green" />
+                  <div className="dropdown-item-icon-box">
+                    <Users size={16} color="#F4510B" />
+                  </div>
                   <div>
                     <div className="item-title">Add Client Account</div>
                     <div className="item-desc">Register new consignor</div>
                   </div>
                 </button>
                 <button className="dropdown-item" onClick={() => { setShowCreateDropdown(false); onNavigateSection('vendors/new'); }}>
-                  <Plus size={16} className="item-icon amber" />
+                  <div className="dropdown-item-icon-box">
+                    <Building2 size={16} color="#F4510B" />
+                  </div>
                   <div>
                     <div className="item-title">Add Vendor Account</div>
                     <div className="item-desc">Register fleet provider</div>
@@ -476,11 +486,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         {/* 1: Total Clients */}
         <div className="kpi-metric-card" onClick={() => onNavigateSection('clients')}>
           <div className="kpi-card-top">
-            <div className="kpi-icon-square icon-blue">
-              <Users size={20} />
+            <div className="kpi-icon-square">
+              <Users size={20} color="#F4510B" />
             </div>
             <div className="kpi-arrow-circle">
-              <ChevronRight size={14} />
+              <ChevronRight size={14} color="#F4510B" />
             </div>
           </div>
           <div className="kpi-card-bottom">
@@ -488,18 +498,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="kpi-card-value">
               {loading ? <div className="kpi-skeleton-pill" /> : kpis.totalClients}
             </div>
+            <div className="kpi-card-subtext">Active consignors</div>
           </div>
-          <div className="kpi-card-curve-decor blue" />
         </div>
 
         {/* 2: Total Vendors */}
         <div className="kpi-metric-card" onClick={() => onNavigateSection('vendors')}>
           <div className="kpi-card-top">
-            <div className="kpi-icon-square icon-orange">
-              <Building2 size={20} />
+            <div className="kpi-icon-square">
+              <Building2 size={20} color="#F4510B" />
             </div>
             <div className="kpi-arrow-circle">
-              <ChevronRight size={14} />
+              <ChevronRight size={14} color="#F4510B" />
             </div>
           </div>
           <div className="kpi-card-bottom">
@@ -507,18 +517,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="kpi-card-value">
               {loading ? <div className="kpi-skeleton-pill" /> : kpis.totalVendors}
             </div>
+            <div className="kpi-card-subtext">Fleet partners</div>
           </div>
-          <div className="kpi-card-curve-decor orange" />
         </div>
 
         {/* 3: Total Drivers */}
         <div className="kpi-metric-card" onClick={() => onNavigateSection('drivers')}>
           <div className="kpi-card-top">
-            <div className="kpi-icon-square icon-green">
-              <User size={20} />
+            <div className="kpi-icon-square">
+              <User size={20} color="#F4510B" />
             </div>
             <div className="kpi-arrow-circle">
-              <ChevronRight size={14} />
+              <ChevronRight size={14} color="#F4510B" />
             </div>
           </div>
           <div className="kpi-card-bottom">
@@ -526,18 +536,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="kpi-card-value">
               {loading ? <div className="kpi-skeleton-pill" /> : kpis.totalDrivers}
             </div>
+            <div className="kpi-card-subtext">Commercial pilots</div>
           </div>
-          <div className="kpi-card-curve-decor green" />
         </div>
 
         {/* 4: Total Bookings */}
         <div className="kpi-metric-card" onClick={() => onNavigateSection('bookings')}>
           <div className="kpi-card-top">
-            <div className="kpi-icon-square icon-sky">
-              <Truck size={20} />
+            <div className="kpi-icon-square">
+              <Truck size={20} color="#F4510B" />
             </div>
             <div className="kpi-arrow-circle">
-              <ChevronRight size={14} />
+              <ChevronRight size={14} color="#F4510B" />
             </div>
           </div>
           <div className="kpi-card-bottom">
@@ -545,18 +555,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="kpi-card-value">
               {loading ? <div className="kpi-skeleton-pill" /> : kpis.totalBookings}
             </div>
+            <div className="kpi-card-subtext">Confirmed orders</div>
           </div>
-          <div className="kpi-card-curve-decor sky" />
         </div>
 
         {/* 5: Pending Approvals */}
         <div className="kpi-metric-card" onClick={() => onNavigateSection('requirements')}>
           <div className="kpi-card-top">
-            <div className="kpi-icon-square icon-rose">
-              <Inbox size={20} />
+            <div className="kpi-icon-square">
+              <Inbox size={20} color="#F4510B" />
             </div>
             <div className="kpi-arrow-circle">
-              <ChevronRight size={14} />
+              <ChevronRight size={14} color="#F4510B" />
             </div>
           </div>
           <div className="kpi-card-bottom">
@@ -564,56 +574,56 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="kpi-card-value">
               {loading ? <div className="kpi-skeleton-pill" /> : kpis.pendingApprovals}
             </div>
+            <div className="kpi-card-subtext">Action required</div>
           </div>
-          <div className="kpi-card-curve-decor rose" />
         </div>
 
         {/* 6: Active Trips */}
         <div className="kpi-metric-card" onClick={() => onNavigateSection('tracking')}>
           <div className="kpi-card-top">
-            <div className="kpi-icon-square icon-amber">
-              <Compass size={20} />
+            <div className="kpi-icon-square">
+              <Compass size={20} color="#F4510B" />
             </div>
             <div className="kpi-arrow-circle">
-              <ChevronRight size={14} />
+              <ChevronRight size={14} color="#F4510B" />
             </div>
           </div>
           <div className="kpi-card-bottom">
-            <div className="kpi-card-label">Active Trips</div>
+            <div className="kpi-card-label">Active In-Transit</div>
             <div className="kpi-card-value">
               {loading ? <div className="kpi-skeleton-pill" /> : kpis.activeTrips}
             </div>
+            <div className="kpi-card-subtext">GPS tracking</div>
           </div>
-          <div className="kpi-card-curve-decor amber" />
         </div>
 
         {/* 7: Completed Bookings */}
         <div className="kpi-metric-card" onClick={() => onNavigateSection('bookings')}>
           <div className="kpi-card-top">
-            <div className="kpi-icon-square icon-green">
-              <CheckCircle2 size={20} />
+            <div className="kpi-icon-square">
+              <CheckCircle2 size={20} color="#F4510B" />
             </div>
             <div className="kpi-arrow-circle">
-              <ChevronRight size={14} />
+              <ChevronRight size={14} color="#F4510B" />
             </div>
           </div>
           <div className="kpi-card-bottom">
-            <div className="kpi-card-label">Completed Bookings</div>
+            <div className="kpi-card-label">Completed Deliveries</div>
             <div className="kpi-card-value">
               {loading ? <div className="kpi-skeleton-pill" /> : kpis.completedBookings}
             </div>
+            <div className="kpi-card-subtext">POD verified</div>
           </div>
-          <div className="kpi-card-curve-decor green" />
         </div>
 
         {/* 8: Revenue & Payments */}
         <div className="kpi-metric-card" onClick={() => onNavigateSection('payments')}>
           <div className="kpi-card-top">
-            <div className="kpi-icon-square icon-blue">
-              <IndianRupee size={20} />
+            <div className="kpi-icon-square">
+              <IndianRupee size={20} color="#F4510B" />
             </div>
             <div className="kpi-arrow-circle">
-              <ChevronRight size={14} />
+              <ChevronRight size={14} color="#F4510B" />
             </div>
           </div>
           <div className="kpi-card-bottom">
@@ -621,8 +631,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="kpi-card-value">
               {loading ? <div className="kpi-skeleton-pill" /> : kpis.clientPayments}
             </div>
+            <div className="kpi-card-subtext">Pan-India ledger</div>
           </div>
-          <div className="kpi-card-curve-decor blue" />
         </div>
       </section>
 
@@ -819,54 +829,54 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div className="dashboard-panel-card quick-actions-panel">
           <div className="panel-header-bar clean">
             <div className="panel-header-left">
-              <Zap size={18} className="panel-header-icon orange" />
+              <Zap size={18} color="#F4510B" />
               <h3 className="panel-title">Quick Actions</h3>
             </div>
           </div>
           <div className="quick-actions-grid">
-            <button className="action-tile-btn peach" onClick={() => onNavigateSection('requirements/new')}>
-              <div className="action-tile-icon peach">
-                <FileText size={20} />
+            <button className="action-tile-btn" onClick={() => onNavigateSection('requirements/new')}>
+              <div className="action-tile-icon">
+                <FileText size={20} color="#F4510B" />
               </div>
               <span className="action-tile-label">Create Requirement</span>
               <span className="action-tile-sub">Post Freight RFQ</span>
             </button>
 
-            <button className="action-tile-btn blue" onClick={() => onNavigateSection('bookings/new')}>
-              <div className="action-tile-icon blue">
-                <Truck size={20} />
+            <button className="action-tile-btn" onClick={() => onNavigateSection('bookings/new')}>
+              <div className="action-tile-icon">
+                <Truck size={20} color="#F4510B" />
               </div>
               <span className="action-tile-label">Add Booking</span>
               <span className="action-tile-sub">Confirm Consignment</span>
             </button>
 
-            <button className="action-tile-btn mint" onClick={() => onNavigateSection('fleet')}>
-              <div className="action-tile-icon mint">
-                <Truck size={20} />
+            <button className="action-tile-btn" onClick={() => onNavigateSection('fleet')}>
+              <div className="action-tile-icon">
+                <Truck size={20} color="#F4510B" />
               </div>
               <span className="action-tile-label">Manage Fleet</span>
               <span className="action-tile-sub">Vehicles & Tie-ups</span>
             </button>
 
-            <button className="action-tile-btn purple" onClick={() => onNavigateSection('drivers?action=create')}>
-              <div className="action-tile-icon purple">
-                <User size={20} />
+            <button className="action-tile-btn" onClick={() => onNavigateSection('drivers?action=create')}>
+              <div className="action-tile-icon">
+                <User size={20} color="#F4510B" />
               </div>
               <span className="action-tile-label">Add Driver</span>
               <span className="action-tile-sub">Verify & Register DL</span>
             </button>
 
-            <button className="action-tile-btn peach" onClick={() => onNavigateSection('pricing?action=create')}>
-              <div className="action-tile-icon peach">
-                <Receipt size={20} />
+            <button className="action-tile-btn" onClick={() => onNavigateSection('pricing?action=create')}>
+              <div className="action-tile-icon">
+                <Receipt size={20} color="#F4510B" />
               </div>
               <span className="action-tile-label">Create Quote</span>
               <span className="action-tile-sub">Pricing Wizard</span>
             </button>
 
-            <button className="action-tile-btn sky" onClick={() => onNavigateSection('reports')}>
-              <div className="action-tile-icon sky">
-                <BarChart3 size={20} />
+            <button className="action-tile-btn" onClick={() => onNavigateSection('reports')}>
+              <div className="action-tile-icon">
+                <BarChart3 size={20} color="#F4510B" />
               </div>
               <span className="action-tile-label">Generate Report</span>
               <span className="action-tile-sub">Export Analytics</span>
@@ -878,38 +888,38 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div className="dashboard-panel-card useful-links-panel">
           <div className="panel-header-bar clean">
             <div className="panel-header-left">
-              <Link2 size={18} className="panel-header-icon orange" />
+              <Link2 size={18} color="#F4510B" />
               <h3 className="panel-title">Useful Links</h3>
             </div>
           </div>
           <div className="useful-links-grid">
-            <button className="useful-link-tile blue" onClick={() => onNavigateSection('clients')}>
-              <div className="useful-link-icon blue">
-                <Users size={20} />
+            <button className="useful-link-tile" onClick={() => onNavigateSection('clients')}>
+              <div className="useful-link-icon">
+                <Users size={20} color="#F4510B" />
               </div>
               <span className="useful-link-label">Client Management</span>
               <span className="useful-link-sub">Clients & KYC</span>
             </button>
 
-            <button className="useful-link-tile orange" onClick={() => onNavigateSection('vendors')}>
-              <div className="useful-link-icon orange">
-                <Building2 size={20} />
+            <button className="useful-link-tile" onClick={() => onNavigateSection('vendors')}>
+              <div className="useful-link-icon">
+                <Building2 size={20} color="#F4510B" />
               </div>
               <span className="useful-link-label">Vendor Management</span>
               <span className="useful-link-sub">Fleet Partners</span>
             </button>
 
-            <button className="useful-link-tile sky" onClick={() => onNavigateSection('tracking')}>
-              <div className="useful-link-icon sky">
-                <Compass size={20} />
+            <button className="useful-link-tile" onClick={() => onNavigateSection('tracking')}>
+              <div className="useful-link-icon">
+                <Compass size={20} color="#F4510B" />
               </div>
               <span className="useful-link-label">Trip Tracking</span>
               <span className="useful-link-sub">Live Shipments</span>
             </button>
 
-            <button className="useful-link-tile purple" onClick={() => onNavigateSection('reports')}>
-              <div className="useful-link-icon purple">
-                <BarChart3 size={20} />
+            <button className="useful-link-tile" onClick={() => onNavigateSection('reports')}>
+              <div className="useful-link-icon">
+                <BarChart3 size={20} color="#F4510B" />
               </div>
               <span className="useful-link-label">Reports & BI</span>
               <span className="useful-link-sub">Audits & Activity</span>

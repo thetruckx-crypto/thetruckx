@@ -10,7 +10,7 @@ import {
   ScrollView,
   Alert,
 } from 'react-native';
-import { ArrowLeft, ShieldCheck, Edit3 } from 'lucide-react-native';
+import { ArrowLeft, Edit2 } from 'lucide-react-native';
 import { BrandLogoHeader } from '../../../components/BrandLogoHeader';
 import {
   PrimaryButton,
@@ -78,7 +78,7 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
 
     const code = (codeToVerify || otp).trim();
     if (code.length !== 6 && code.length !== 5) {
-      setErrorMessage('Please enter the complete 6-digit OTP verification code.');
+      setErrorMessage('Please enter the 6-digit verification code.');
       return;
     }
 
@@ -91,19 +91,17 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
         setErrorMessage(`Account is registered under ${(res as any).previousRole || 'another role'}.`);
         Alert.alert(
           'Existing Registration Detected',
-          `You have previously registered with the role of ${(res as any).previousRole || 'another role'}. Your current registration role is ${role}. If you want to change your role, please contact the Admin for verification and approval.`,
+          `You have previously registered as ${(res as any).previousRole || 'another role'}. Please contact Admin to change your account role.`,
           [{ text: 'OK' }]
         );
         return;
       }
 
-      // Registration Flow: Proceed to submit registration
       if (purpose === 'REGISTRATION') {
         onVerifiedNewUser();
         return;
       }
 
-      // Login Flow: Direct access to User App Home Screen
       if (res.isExistingUser && res.existingRole) {
         onVerifiedExistingUser(
           res.existingRole,
@@ -111,7 +109,6 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
           (res as any).accountStatus || 'ACTIVE'
         );
       } else {
-        // Auto-provisioning session for valid OTP
         onVerifiedExistingUser(
           role,
           res.userProfile || {
@@ -129,8 +126,7 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
         setErrorMessage(cleanMsg);
         Alert.alert('Role Mismatch', cleanMsg, [{ text: 'OK', onPress: onBack }]);
       } else {
-        const cleanMsg = msg || 'Invalid or expired OTP code. Use 123456 to log in.';
-        setErrorMessage(cleanMsg);
+        setErrorMessage(msg || 'Invalid code. Try 123456 to continue.');
       }
     } finally {
       setLoading(false);
@@ -145,16 +141,16 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
       setSecondsLeft(30);
       setCanResend(false);
       setOtp('');
-      Alert.alert('OTP Sent', `A new verification code (123456) has been sent to +91 ${mobileNumber}`);
+      Alert.alert('Code Sent', `A new verification code has been sent to +91 ${mobileNumber}`);
     } catch (err: any) {
       setErrorMessage(err.message || 'Unable to resend OTP.');
     }
   };
 
-  // Masked phone format: +91 98765 •••••
-  const maskedMobile = mobileNumber.length === 10
-    ? `+91 ${mobileNumber.slice(0, 5)} •••••`
-    : `+91 ${mobileNumber}`;
+  const cleanPhone = mobileNumber.replace(/[^0-9]/g, '').slice(-10);
+  const formattedPhone = cleanPhone.length === 10
+    ? `+91 ${cleanPhone.slice(0, 5)} ${cleanPhone.slice(5)}`
+    : `+91 ${cleanPhone}`;
 
   const isCodeComplete = otp.length === 6 || otp.length === 5;
 
@@ -175,53 +171,48 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
             <TouchableOpacity
               style={styles.backBtn}
               onPress={onBack}
-              accessibilityLabel="Back"
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityLabel="Back"
             >
-              <ArrowLeft size={24} color="#172B4D" strokeWidth={2.4} />
+              <ArrowLeft size={22} color="#0F172A" strokeWidth={2} />
             </TouchableOpacity>
           </View>
 
-          {/* Centered Brand Logo */}
-          <View style={styles.logoWrap}>
-            <BrandLogoHeader size="md" theme="light" />
-          </View>
-
-          {/* Heading */}
-          <View style={styles.headingWrap}>
-            <Text style={styles.titleText}>
-              Verify Your <Text style={styles.orangeText}>Mobile Number</Text>
-            </Text>
-            <Text style={styles.subtitleText}>
+          {/* Centered Brand Header */}
+          <View style={styles.headerSection}>
+            <BrandLogoHeader size="auth" theme="light" style={styles.logo} />
+            <Text style={styles.title}>Verification Code</Text>
+            <Text style={styles.subtitle}>
               Enter the 6-digit code sent to
             </Text>
 
-            {/* Masked Mobile Row with Change Option */}
+            {/* Phone Number Row with Edit */}
             <View style={styles.phoneRow}>
-              <Text style={styles.phoneText}>{maskedMobile}</Text>
+              <Text style={styles.phoneText}>{formattedPhone}</Text>
               <TouchableOpacity
                 onPress={onBack}
-                style={styles.changePhoneBtn}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                style={styles.editBtn}
+                accessibilityLabel="Change phone number"
               >
-                <Edit3 size={13} color="#F15A24" />
-                <Text style={styles.changePhoneText}>Change</Text>
+                <Edit2 size={13} color="#F4510B" strokeWidth={2.2} />
+                <Text style={styles.editText}>Edit</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Dev/Testing Helper Badge */}
+            {/* Discreet Testing Helper */}
             {testCode ? (
-              <View style={styles.testBadgeWrap}>
-                <ShieldCheck size={14} color="#0052CC" />
-                <Text style={styles.testBadgeText}>
-                  Testing Code: <Text style={styles.testBadgeBold}>{testCode}</Text>
+              <View style={styles.testCodeWrap}>
+                <Text style={styles.testCodeText}>
+                  Test Code: <Text style={styles.testCodeBold}>{testCode}</Text>
                 </Text>
               </View>
             ) : null}
           </View>
 
-          {/* OTP Input Form */}
-          <View style={styles.formContainer}>
+          {/* Clean Form */}
+          <View style={styles.form}>
+            {/* 6-Digit OTP Boxes */}
             <OTPInput
               length={6}
               value={otp}
@@ -230,17 +221,15 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
               error={!!errorMessage}
             />
 
-            {/* Resend OTP Section */}
-            <View style={styles.resendWrap}>
-              <Text style={styles.resendQuestion}>Didn't receive the OTP?</Text>
+            {/* Resend Option */}
+            <View style={styles.resendRow}>
+              <Text style={styles.resendText}>Didn't receive the code? </Text>
               {canResend ? (
-                <TouchableOpacity onPress={handleResendOtp} disabled={loading}>
-                  <Text style={styles.resendActionText}>Resend OTP</Text>
+                <TouchableOpacity onPress={handleResendOtp} disabled={loading} activeOpacity={0.7}>
+                  <Text style={styles.resendLink}>Resend</Text>
                 </TouchableOpacity>
               ) : (
-                <Text style={styles.resendTimerText}>
-                  Resend OTP in <Text style={styles.orangeBold}>{formatTimer(secondsLeft)}</Text>
-                </Text>
+                <Text style={styles.timerText}>{formatTimer(secondsLeft)}</Text>
               )}
             </View>
 
@@ -252,7 +241,7 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
               />
             ) : null}
 
-            {/* Primary Action Button: Verify & Continue */}
+            {/* Primary Action Button */}
             <PrimaryButton
               title="Verify & Continue"
               onPress={() => verifyCode()}
@@ -261,17 +250,6 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
               showArrow
               style={styles.verifyBtn}
             />
-
-            {/* Secondary Action: Back to Login */}
-            <TouchableOpacity
-              style={styles.backLink}
-              onPress={onBack}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.backLinkText}>
-                {purpose === 'REGISTRATION' ? '← Back to Registration' : '← Back to Login'}
-              </Text>
-            </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -289,133 +267,109 @@ const styles = StyleSheet.create({
   },
   scrollContainer: {
     flexGrow: 1,
-    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 24,
     paddingBottom: 32,
   },
   topBar: {
-    paddingHorizontal: 20,
     paddingTop: Platform.OS === 'android' ? 12 : 8,
-    flexDirection: 'row',
-    alignItems: 'center',
+    marginBottom: 20,
   },
   backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  logoWrap: {
+  headerSection: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 8,
-    marginBottom: 16,
+    marginBottom: 32,
   },
-  headingWrap: {
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    marginBottom: 28,
+  logo: {
+    marginBottom: 20,
+    alignSelf: 'center',
   },
-  titleText: {
+  title: {
     fontSize: 26,
-    fontWeight: '800',
-    color: '#172B4D',
+    fontWeight: '700',
+    color: '#0F172A',
     letterSpacing: -0.5,
     textAlign: 'center',
   },
-  orangeText: {
-    color: '#F15A24',
-  },
-  subtitleText: {
+  subtitle: {
     fontSize: 14,
-    color: '#7B8798',
-    marginTop: 8,
+    color: '#64748B',
+    marginTop: 6,
     textAlign: 'center',
-    fontWeight: '400',
   },
   phoneRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 4,
+    marginTop: 6,
     gap: 8,
   },
   phoneText: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#172B4D',
-    letterSpacing: 0.5,
+    fontWeight: '600',
+    color: '#0F172A',
   },
-  changePhoneBtn: {
+  editBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
-    backgroundColor: '#FFF0EA',
+    backgroundColor: '#FFF7ED',
   },
-  changePhoneText: {
+  editText: {
     fontSize: 12,
+    fontWeight: '600',
+    color: '#F4510B',
+  },
+  testCodeWrap: {
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+  },
+  testCodeText: {
+    fontSize: 11,
+    color: '#64748B',
+  },
+  testCodeBold: {
     fontWeight: '700',
-    color: '#F15A24',
+    color: '#0F172A',
   },
-  testBadgeWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#EFF6FF',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 20,
-    marginTop: 12,
-    gap: 6,
+  form: {
+    width: '100%',
   },
-  testBadgeText: {
-    fontSize: 12,
-    color: '#1D4ED8',
-  },
-  testBadgeBold: {
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-  formContainer: {
-    paddingHorizontal: 24,
-  },
-  resendWrap: {
+  resendRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 20,
-    marginBottom: 20,
-    gap: 6,
+    marginTop: 18,
+    marginBottom: 24,
   },
-  resendQuestion: {
+  resendText: {
     fontSize: 13,
-    color: '#7B8798',
+    color: '#64748B',
   },
-  resendActionText: {
+  resendLink: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#F15A24',
+    color: '#F4510B',
   },
-  resendTimerText: {
+  timerText: {
     fontSize: 13,
-    color: '#7B8798',
-  },
-  orangeBold: {
-    fontWeight: '700',
-    color: '#F15A24',
+    fontWeight: '600',
+    color: '#F4510B',
   },
   verifyBtn: {
-    marginTop: 10,
-  },
-  backLink: {
-    alignItems: 'center',
-    marginTop: 24,
-    paddingVertical: 8,
-  },
-  backLinkText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#7B8798',
+    height: 50,
+    borderRadius: 10,
+    backgroundColor: '#F4510B',
   },
 });

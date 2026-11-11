@@ -9,7 +9,7 @@ import {
   StyleProp,
   Platform,
 } from 'react-native';
-import { ChevronDown, X } from 'lucide-react-native';
+import { X } from 'lucide-react-native';
 
 interface MobileNumberFieldProps {
   value: string;
@@ -25,7 +25,7 @@ interface MobileNumberFieldProps {
 export const MobileNumberField: React.FC<MobileNumberFieldProps> = ({
   value,
   onChangeText,
-  label,
+  label = 'Mobile Number',
   error,
   onClear,
   autoFocus = false,
@@ -34,10 +34,11 @@ export const MobileNumberField: React.FC<MobileNumberFieldProps> = ({
 }) => {
   const [isFocused, setIsFocused] = useState(false);
 
+  const cleanDigits = value.replace(/[^0-9]/g, '').slice(0, 10);
+
   const handleChangeText = (raw: string) => {
-    // Only allow digits 0-9
-    const clean = raw.replace(/[^0-9]/g, '').slice(0, 10);
-    onChangeText(clean);
+    const digitsOnly = raw.replace(/[^0-9]/g, '').slice(0, 10);
+    onChangeText(digitsOnly);
   };
 
   const handleClear = () => {
@@ -47,68 +48,49 @@ export const MobileNumberField: React.FC<MobileNumberFieldProps> = ({
 
   return (
     <View style={[styles.wrapper, style]}>
+      {label ? <Text style={styles.label}>{label}</Text> : null}
+
       <View
         style={[
           styles.container,
-          label ? styles.containerWithLabel : styles.containerWithoutLabel,
           isFocused && styles.containerFocused,
           error ? styles.containerError : null,
           disabled ? styles.containerDisabled : null,
         ]}
       >
-        {/* Floating Label (rendered only if explicitly provided) */}
-        {label ? (
-          <Text style={[styles.floatingLabel, isFocused && styles.floatingLabelFocused, error ? styles.floatingLabelError : null]}>
-            {label}
-          </Text>
-        ) : null}
-
-        <View style={styles.inputRow}>
-          {/* Country Selector (India +91) */}
-          <TouchableOpacity
-            style={styles.countrySelector}
-            activeOpacity={0.7}
-            accessibilityLabel="Country code: India +91"
-          >
-            <Text style={styles.flagEmoji}>🇮🇳</Text>
-            <Text style={styles.dialCode}>+91</Text>
-            <ChevronDown size={14} color="#172B4D" strokeWidth={2.5} style={styles.chevron} />
-          </TouchableOpacity>
-
-          {/* Vertical Divider */}
-          <View style={styles.divider} />
-
-          {/* Number Input Field */}
-          <TextInput
-            style={styles.input}
-            placeholder="Enter 10-digit mobile number"
-            placeholderTextColor="#94A3B8"
-            keyboardType="phone-pad"
-            maxLength={10}
-            value={value}
-            onChangeText={handleChangeText}
-            onFocus={() => setIsFocused(true)}
-            onBlur={() => setIsFocused(false)}
-            autoFocus={autoFocus}
-            editable={!disabled}
-            accessibilityLabel="Mobile Number Input"
-          />
-
-          {/* Clear Button */}
-          {value.length > 0 && !disabled && (
-            <TouchableOpacity
-              style={styles.clearBtn}
-              onPress={handleClear}
-              activeOpacity={0.7}
-              accessibilityLabel="Clear mobile number"
-            >
-              <X size={15} color="#7B8798" strokeWidth={2.2} />
-            </TouchableOpacity>
-          )}
+        <View style={styles.countryCodeWrap}>
+          <Text style={styles.countryCode}>+91</Text>
         </View>
+
+        <View style={styles.divider} />
+
+        <TextInput
+          style={styles.input}
+          placeholder="Enter 10-digit number"
+          placeholderTextColor="#94A3B8"
+          keyboardType="phone-pad"
+          maxLength={10}
+          value={cleanDigits}
+          onChangeText={handleChangeText}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => setIsFocused(false)}
+          autoFocus={autoFocus}
+          editable={!disabled}
+          accessibilityLabel="Mobile Number"
+        />
+
+        {cleanDigits.length > 0 && !disabled && (
+          <TouchableOpacity
+            style={styles.clearBtn}
+            onPress={handleClear}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel="Clear"
+          >
+            <X size={16} color="#94A3B8" strokeWidth={2} />
+          </TouchableOpacity>
+        )}
       </View>
 
-      {/* Error Message */}
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
     </View>
   );
@@ -117,100 +99,65 @@ export const MobileNumberField: React.FC<MobileNumberFieldProps> = ({
 const styles = StyleSheet.create({
   wrapper: {
     width: '100%',
+    marginBottom: 16,
+  },
+  label: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#334155',
+    marginBottom: 6,
   },
   container: {
+    height: 52,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#D9E0E8',
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    justifyContent: 'center',
-  },
-  containerWithLabel: {
-    paddingTop: 10,
-    paddingBottom: 10,
-    minHeight: 64,
-  },
-  containerWithoutLabel: {
-    height: 56,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   containerFocused: {
-    borderColor: '#F15A24',
-    shadowColor: '#F15A24',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 1,
+    borderColor: '#F4510B',
   },
   containerError: {
-    borderColor: '#DC3545',
+    borderColor: '#EF4444',
   },
   containerDisabled: {
     backgroundColor: '#F8FAFC',
-    opacity: 0.7,
+    opacity: 0.6,
   },
-  floatingLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#7B8798',
-    marginBottom: 4,
+  countryCodeWrap: {
+    paddingRight: 10,
+    justifyContent: 'center',
   },
-  floatingLabelFocused: {
-    color: '#F15A24',
-  },
-  floatingLabelError: {
-    color: '#DC3545',
-  },
-  inputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  countrySelector: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingRight: 6,
-  },
-  flagEmoji: {
-    fontSize: 18,
-    marginRight: 6,
-  },
-  dialCode: {
+  countryCode: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#172B4D',
-    letterSpacing: 0.2,
-  },
-  chevron: {
-    marginLeft: 4,
+    fontWeight: '600',
+    color: '#0F172A',
   },
   divider: {
     width: 1,
-    height: 22,
-    backgroundColor: '#D9E0E8',
-    marginHorizontal: 10,
+    height: 20,
+    backgroundColor: '#E2E8F0',
+    marginRight: 12,
   },
   input: {
     flex: 1,
     fontSize: 15,
-    color: '#172B4D',
-    fontWeight: '600',
+    color: '#0F172A',
+    fontWeight: '500',
     letterSpacing: 0.5,
-    paddingVertical: Platform.OS === 'ios' ? 2 : 0,
+    paddingVertical: Platform.OS === 'ios' ? 4 : 0,
   },
   clearBtn: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#F1F5F9',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginLeft: 6,
+    padding: 4,
   },
   errorText: {
     fontSize: 12,
-    color: '#DC3545',
-    fontWeight: '500',
+    color: '#EF4444',
     marginTop: 4,
-    marginLeft: 4,
+    marginLeft: 2,
+    fontWeight: '500',
   },
 });

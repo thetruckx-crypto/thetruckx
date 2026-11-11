@@ -25,7 +25,6 @@ export const BrandLogoHeader: React.FC<BrandLogoHeaderProps> = ({
   let width = 155;
   let height = 50;
 
-
   if (size === 'sm') {
     width = 68;
     height = 36;
@@ -47,9 +46,6 @@ export const BrandLogoHeader: React.FC<BrandLogoHeaderProps> = ({
     ? BRANDING.assets.logoMark
     : BRANDING.assets.logo;
 
-  const isDark = theme === 'dark';
-
-
   return (
     <View style={[styles.container, style]}>
       <Image
@@ -68,7 +64,7 @@ export const BrandLogoHeader: React.FC<BrandLogoHeaderProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'center',
   },
 });

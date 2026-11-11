@@ -4,7 +4,6 @@ import {
   TextInput,
   StyleSheet,
   TouchableOpacity,
-  Platform,
 } from 'react-native';
 
 interface OTPInputProps {
@@ -47,7 +46,6 @@ export const OTPInput: React.FC<OTPInputProps> = ({
   const digits = Array.from({ length }, (_, i) => value[i] || '');
 
   useEffect(() => {
-    // Focus first input on mount
     if (!disabled && inputRefs.current[0]) {
       inputRefs.current[0]?.focus();
     }
@@ -154,40 +152,35 @@ const styles = StyleSheet.create({
   },
   box: {
     width: 48,
-    height: 54,
+    height: 52,
     borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#D9E0E8',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
   },
   boxFocused: {
-    borderColor: '#F15A24',
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#F15A24',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
-    elevation: 2,
+    borderColor: '#F4510B',
+    borderWidth: 1.5,
   },
   boxFilled: {
-    borderColor: '#172B4D',
-    backgroundColor: '#FFFFFF',
+    borderColor: '#0F172A',
+    borderWidth: 1,
   },
   boxError: {
-    borderColor: '#DC3545',
-    backgroundColor: '#FFF5F5',
+    borderColor: '#EF4444',
+    backgroundColor: '#FEF2F2',
   },
   boxDisabled: {
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#F8FAFC',
     borderColor: '#E2E8F0',
   },
   input: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '700',
-    color: '#172B4D',
+    color: '#0F172A',
     textAlign: 'center',
     width: '100%',
     height: '100%',
@@ -197,7 +190,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 2,
     height: 20,
-    backgroundColor: '#F15A24',
+    backgroundColor: '#F4510B',
     borderRadius: 1,
   },
 });

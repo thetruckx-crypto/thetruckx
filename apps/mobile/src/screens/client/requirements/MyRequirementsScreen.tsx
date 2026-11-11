@@ -531,17 +531,21 @@ export const MyRequirementsScreen: React.FC<MyRequirementsScreenProps> = ({
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      {/* ── Top Header matching Shipment Screen Theme ── */}
+      {/* ── Top Header ── */}
       <View style={styles.topHeader}>
         <View style={styles.topHeaderLeft}>
           <TouchableOpacity
             style={styles.backButton}
             onPress={onBack}
+            activeOpacity={0.7}
             accessibilityLabel="Back to Dashboard"
           >
-            <ArrowLeft size={20} color="#0C1A34" />
+            <ArrowLeft size={20} color="#0F172A" />
           </TouchableOpacity>
-          <BrandLogoHeader size="sm" showSubtitle={false} />
+          <View>
+            <Text style={styles.headerTitle}>My Requirements</Text>
+            <Text style={styles.headerSubtitle}>Manage RFQs & live transport lifecycle</Text>
+          </View>
         </View>
 
         <TouchableOpacity
@@ -550,14 +554,14 @@ export const MyRequirementsScreen: React.FC<MyRequirementsScreenProps> = ({
           activeOpacity={0.85}
           accessibilityLabel="Post New Requirement"
         >
-          <Plus size={16} color="#FFFFFF" strokeWidth={2.4} />
+          <Plus size={15} color="#FFFFFF" strokeWidth={2.5} />
           <Text style={styles.createRfqButtonText}>Post RFQ</Text>
         </TouchableOpacity>
       </View>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F15A24" />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F4510B" />}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -568,9 +572,9 @@ export const MyRequirementsScreen: React.FC<MyRequirementsScreenProps> = ({
             onPress={() => setSelectedStage('ALL')}
             activeOpacity={0.8}
           >
-            <Text style={[styles.metricValue, { color: '#0C1A34' }]}>{stageCounts.total}</Text>
+            <Text style={[styles.metricValue, { color: '#0F172A' }]}>{stageCounts.total}</Text>
             <Text style={styles.metricLabel}>Total Reqs</Text>
-            <View style={[styles.metricBar, { backgroundColor: '#0C1A34' }]} />
+            <View style={[styles.metricBar, { backgroundColor: '#0F172A' }]} />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -594,9 +598,9 @@ export const MyRequirementsScreen: React.FC<MyRequirementsScreenProps> = ({
             onPress={() => setSelectedStage(selectedStage === 'IN_TRANSIT' ? 'ALL' : 'IN_TRANSIT')}
             activeOpacity={0.8}
           >
-            <Text style={[styles.metricValue, { color: '#F15A24' }]}>{stageCounts.inTransit}</Text>
+            <Text style={[styles.metricValue, { color: '#F4510B' }]}>{stageCounts.inTransit}</Text>
             <Text style={styles.metricLabel}>In Transit</Text>
-            <View style={[styles.metricBar, { backgroundColor: '#F15A24' }]} />
+            <View style={[styles.metricBar, { backgroundColor: '#F4510B' }]} />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -660,7 +664,7 @@ export const MyRequirementsScreen: React.FC<MyRequirementsScreenProps> = ({
         {/* ── List of Requirements & Shipments ── */}
         {loading ? (
           <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#F15A24" />
+            <ActivityIndicator size="large" color="#F4510B" />
             <Text style={styles.loadingText}>Syncing transport requirements & shipments...</Text>
           </View>
         ) : errorMessage ? (
@@ -725,7 +729,7 @@ export const MyRequirementsScreen: React.FC<MyRequirementsScreenProps> = ({
               badgeBorder = '#DDD6FE';
             } else if (item.stage === 'LOADING' || item.stage === 'IN_TRANSIT' || item.stage === 'UNLOADING') {
               badgeBg = '#FFF5ED';
-              badgeColor = '#F15A24';
+              badgeColor = '#F4510B';
               badgeBorder = '#FED7AA';
             } else if (item.stage === 'DELIVERED' || item.stage === 'COMPLETED') {
               badgeBg = '#ECFDF5';
@@ -753,7 +757,7 @@ export const MyRequirementsScreen: React.FC<MyRequirementsScreenProps> = ({
 
                     {item.trip_id && (
                       <View style={styles.tripIdPill}>
-                        <Compass size={11} color="#F15A24" />
+                        <Compass size={11} color="#F4510B" />
                         <Text style={styles.tripIdPillText}>
                           {item.lr_number || formatDisplayId('TRP', item.trip_id)}
                         </Text>
@@ -850,7 +854,7 @@ export const MyRequirementsScreen: React.FC<MyRequirementsScreenProps> = ({
                         onPress={() => handleCallDriver(item.driver_phone)}
                         accessibilityLabel="Call Driver"
                       >
-                        <Phone size={12} color="#F15A24" />
+                        <Phone size={12} color="#F4510B" />
                         <Text style={styles.callDriverText}>Call</Text>
                       </TouchableOpacity>
                     ) : null}
@@ -987,6 +991,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  headerTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  headerSubtitle: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 1,
+  },
+
   backButton: {
     width: 36,
     height: 36,
@@ -999,14 +1014,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#F15A24',
+    backgroundColor: '#F4510B',
     paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: 8,
-    elevation: 2,
-    shadowColor: '#F15A24',
+    borderRadius: 10, elevation: 1,
+    shadowColor: '#F4510B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.1,
     shadowRadius: 4,
   },
   createRfqButtonText: {
@@ -1038,8 +1052,8 @@ const styles = StyleSheet.create({
     shadowRadius: 3,
   },
   metricCardActive: {
-    borderColor: '#F15A24',
-    backgroundColor: '#FFFBF8',
+    borderColor: '#F4510B',
+    backgroundColor: '#FFF7ED',
   },
   metricValue: {
     fontSize: 18,
@@ -1062,7 +1076,7 @@ const styles = StyleSheet.create({
   searchBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#E2E8F0',
@@ -1071,7 +1085,8 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   searchBarFocused: {
-    borderColor: '#F15A24',
+    borderColor: '#F4510B',
+    backgroundColor: '#FFFFFF',
   },
   searchInput: {
     flex: 1,
@@ -1097,8 +1112,8 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   filterChipActive: {
-    backgroundColor: '#0C1A34',
-    borderColor: '#0C1A34',
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
   },
   filterChipText: {
     fontSize: 12,
@@ -1177,7 +1192,7 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#0C1A34',
+    color: '#0F172A',
     marginBottom: 4,
   },
   emptySubtitle: {
@@ -1191,7 +1206,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#F15A24',
+    backgroundColor: '#F4510B',
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 10,
@@ -1235,7 +1250,7 @@ const styles = StyleSheet.create({
   cardIdText: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#0C1A34',
+    color: '#0F172A',
     letterSpacing: 0.2,
   },
   tripIdPill: {
@@ -1252,7 +1267,7 @@ const styles = StyleSheet.create({
   tripIdPillText: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: '#F15A24',
+    color: '#F4510B',
   },
   bookingIdPill: {
     backgroundColor: '#F1F5F9',
@@ -1304,7 +1319,7 @@ const styles = StyleSheet.create({
   cityText: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#0C1A34',
+    color: '#0F172A',
   },
   addressSubText: {
     fontSize: 11,
@@ -1392,7 +1407,7 @@ const styles = StyleSheet.create({
   callDriverText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#F15A24',
+    color: '#F4510B',
   },
   cardFooterRow: {
     flexDirection: 'row',
@@ -1422,7 +1437,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#F15A24',
+    backgroundColor: '#F4510B',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8,

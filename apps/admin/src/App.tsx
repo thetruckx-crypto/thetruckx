@@ -944,7 +944,7 @@ function AdminShell() {
              ══════════════════════════════════════════════════════════════════════════ */}
           {hasPermission('dashboard', 'view') && (
             <div className="nav-section-group">
-              {renderSectionHeader('overview', 'A. OVERVIEW', 'A')}
+              {renderSectionHeader('overview', 'OVERVIEW', 'A')}
               {(!collapsedSections.overview || (desktopCollapsed && !isSmallScreen)) && (
                 renderNavItem('dashboard', '/admin/dashboard', 'Dashboard', LayoutDashboard)
               )}
@@ -960,7 +960,7 @@ function AdminShell() {
             hasPermission('bookings', 'view') ||
             hasPermission('payments', 'view')) && (
             <div className="nav-section-group">
-              {renderSectionHeader('client', 'B. CLIENT MANAGEMENT', 'B')}
+              {renderSectionHeader('client', 'CLIENT MANAGEMENT', 'B')}
               {(!collapsedSections.client || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {hasPermission('clients', 'view') &&
@@ -987,7 +987,7 @@ function AdminShell() {
             hasPermission('drivers', 'view') ||
             hasPermission('payments', 'view')) && (
             <div className="nav-section-group">
-              {renderSectionHeader('vendor', 'C. VENDOR MANAGEMENT', 'C')}
+              {renderSectionHeader('vendor', 'VENDORS & FLEET', 'C')}
               {(!collapsedSections.vendor || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {hasPermission('vendors', 'view') &&
@@ -1019,7 +1019,7 @@ function AdminShell() {
             hasPermission('weighbridge', 'view') ||
             hasPermission('pod', 'view')) && (
             <div className="nav-section-group">
-              {renderSectionHeader('operations', 'D. TRIP OPERATIONS', 'D')}
+              {renderSectionHeader('operations', 'TRIP OPERATIONS', 'D')}
               {(!collapsedSections.operations || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {hasPermission('documents', 'view') &&
@@ -1040,7 +1040,7 @@ function AdminShell() {
              ══════════════════════════════════════════════════════════════════════════ */}
           {(hasPermission('exceptions', 'view') || hasPermission('communications', 'view')) && (
             <div className="nav-section-group">
-              {renderSectionHeader('exceptions', 'E. EXCEPTIONS & COMMUNICATIONS', 'E')}
+              {renderSectionHeader('exceptions', 'EXCEPTIONS & SUPPORT', 'E')}
               {(!collapsedSections.exceptions || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {hasPermission('exceptions', 'view') &&
@@ -1058,7 +1058,7 @@ function AdminShell() {
              ══════════════════════════════════════════════════════════════════════════ */}
           {(hasPermission('reports', 'view') || adminProfile?.role === 'SUPER_ADMIN') && (
             <div className="nav-section-group">
-              {renderSectionHeader('reports', 'F. REPORTS & ANALYTICS', 'F')}
+              {renderSectionHeader('reports', 'REPORTS & ANALYTICS', 'F')}
               {(!collapsedSections.reports || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {hasPermission('reports', 'view') &&
@@ -1076,7 +1076,7 @@ function AdminShell() {
           {/* Section: Settings (Super Admin Only) */}
           {adminProfile?.role === 'SUPER_ADMIN' && (
             <div className="nav-section-group">
-              {renderSectionHeader('access', 'G. ACCESS & CONFIGURATION', 'G')}
+              {renderSectionHeader('access', 'ACCESS & CONFIG', 'G')}
               {(!collapsedSections.access || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {renderNavItem('superadmin/users', '/admin/superadmin/users', 'Users & Permissions', Users)}
@@ -1093,7 +1093,7 @@ function AdminShell() {
              ══════════════════════════════════════════════════════════════════════════ */}
           {adminProfile?.role === 'SUPER_ADMIN' && (
             <div className="nav-section-group">
-              {renderSectionHeader('superadmin', 'H. SUPER ADMIN', 'H')}
+              {renderSectionHeader('superadmin', 'SUPER ADMIN', 'H')}
               {(!collapsedSections.superadmin || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {renderNavItem('superadmin/admin-users', '/admin/superadmin/users', 'Admin Users', Users)}

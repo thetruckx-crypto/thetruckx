@@ -15,18 +15,9 @@ import {
 import {
   ArrowLeft,
   ArrowRight,
-  User,
-  Phone,
-  Mail,
   Check,
-  Building2,
-  Truck,
-  UserCheck,
-  ShieldCheck,
-  CheckCircle2,
 } from 'lucide-react-native';
 import { BrandLogoHeader } from '../../../components/BrandLogoHeader';
-import { AuthBottomDecoration } from '../../../components/AuthBottomDecoration';
 import { authService } from '../../../services/authService';
 import { MobileRole } from '../../../types';
 
@@ -57,9 +48,8 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
   onRegisterSuccess,
   onViewTerms,
 }) => {
-  const [role, setRole] = useState<MobileRole>(initialRole);
+  const [role] = useState<MobileRole>(initialRole);
 
-  // Common & Role-specific fields
   const [companyName, setCompanyName] = useState('');
   const [fullName, setFullName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
@@ -69,14 +59,8 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
   const [agreeTerms, setAgreeTerms] = useState(true);
   const [loading, setLoading] = useState(false);
 
-  // Validation errors map
+  const [focusedField, setFocusedField] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
-
-  const roleLabels: Record<MobileRole, string> = {
-    CLIENT: 'Client Enterprise',
-    VENDOR: 'Vendor / Transporter',
-    DRIVER: 'Driver',
-  };
 
   const validateIndianPhone = (phone: string): boolean => {
     const clean = phone.replace(/\D/g, '').slice(-10);
@@ -96,22 +80,21 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
   const handleRegister = async () => {
     const newErrors: { [key: string]: string } = {};
 
-    // Exclusively validate Client registration fields
     if (!companyName.trim()) {
       newErrors.companyName = 'Company Name is required.';
     }
     if (!fullName.trim()) {
-      newErrors.fullName = 'Logistics Contact Person Name is required.';
+      newErrors.fullName = 'Contact Person Name is required.';
     }
     if (!contactPhone.trim()) {
-      newErrors.contactPhone = 'Contact Person Phone is required.';
+      newErrors.contactPhone = 'Contact Phone is required.';
     } else if (!validateIndianPhone(contactPhone)) {
-      newErrors.contactPhone = 'Please enter a valid 10-digit Indian phone number.';
+      newErrors.contactPhone = 'Please enter a valid 10-digit mobile number.';
     }
     if (!companyPhone.trim()) {
       newErrors.companyPhone = 'Company Contact Number is required.';
     } else if (!validateIndianPhone(companyPhone)) {
-      newErrors.companyPhone = 'Please enter a valid 10-digit Indian phone number.';
+      newErrors.companyPhone = 'Please enter a valid 10-digit mobile number.';
     }
     if (!emailAddress.trim()) {
       newErrors.emailAddress = 'Company Email ID is required.';
@@ -131,11 +114,10 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
       return;
     }
 
-    const targetPhone = role === 'CLIENT' ? selectedOtpNumber : contactPhone.replace(/\D/g, '').slice(-10);
+    const targetPhone = selectedOtpNumber;
 
     setLoading(true);
     try {
-      // 1. Check existing account identity & role conflict using verified rules
       const checkRes = await authService.checkMobileRegistration(targetPhone, role);
 
       if (checkRes.isRegisteredOtherRole && checkRes.status !== 'DEACTIVATED') {
@@ -152,14 +134,13 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
       if (checkRes.isRegistered && checkRes.status === 'APPROVED') {
         Alert.alert(
           'Account Already Registered',
-          `An active ${roleLabels[role]} account already exists for +91 ${targetPhone}. Please proceed to login with OTP.`,
+          `An active Client account already exists for +91 ${targetPhone}. Please proceed to login with OTP.`,
           [{ text: 'Go to Login', onPress: onGoToLogin }]
         );
         setLoading(false);
         return;
       }
 
-      // No initial OTP verification per requirements: Complete registration details first, OTP is sent on final review
       onRegisterSuccess(targetPhone, role, undefined, {
         fullName: fullName.trim(),
         email: emailAddress.trim().toLowerCase(),
@@ -169,7 +150,7 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
         otpDestination,
       });
     } catch (err: any) {
-      Alert.alert('Registration Notice', err.message || 'Unable to send OTP. Please try again.');
+      Alert.alert('Registration Notice', err.message || 'Unable to proceed. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -185,203 +166,222 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
           contentContainerStyle={styles.scrollContainer}
           bounces={false}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
-          {/* Top Bar with Back Arrow */}
+          {/* Top Bar with Back Arrow and Step Badge */}
           <View style={styles.topBar}>
             <TouchableOpacity
               style={styles.backBtn}
               onPress={onBack}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
               accessibilityLabel="Back"
             >
-              <ArrowLeft size={22} color="#172B4D" />
+              <ArrowLeft size={22} color="#0F172A" strokeWidth={2} />
             </TouchableOpacity>
+
+            <View style={styles.roleBadge}>
+              <Text style={styles.roleBadgeText}>Client Account</Text>
+            </View>
           </View>
 
-          {/* Logo Center */}
-          <View style={styles.logoWrap}>
-            <BrandLogoHeader size="md" theme="light" />
-          </View>
-
-          {/* Heading */}
-          <View style={styles.headingWrap}>
-            <Text style={styles.titleText}>
-              Create <Text style={styles.orangeText}>Client Account</Text>
-            </Text>
-            <Text style={styles.subtitleText}>
-              Register your organization to book loads & manage enterprise freight
+          {/* Centered Brand Header */}
+          <View style={styles.headerSection}>
+            <BrandLogoHeader size="auth" theme="light" style={styles.logo} />
+            <Text style={styles.title}>Create Client Account</Text>
+            <Text style={styles.subtitle}>
+              Register your organization to book & manage freight loads
             </Text>
           </View>
 
-          {/* Client Enterprise Badge */}
-          <View style={styles.clientAccountBadge}>
-            <Building2 size={16} color="#2563EB" strokeWidth={2.2} />
-            <Text style={styles.clientAccountBadgeText}>Client Enterprise Registration</Text>
-          </View>
+          {/* Clean Form */}
+          <View style={styles.form}>
+            {/* 1. Company Name */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>
+                Company / Entity Name <Text style={styles.required}>*</Text>
+              </Text>
+              <TextInput
+                style={[
+                  styles.input,
+                  focusedField === 'companyName' && styles.inputFocused,
+                  errors.companyName ? styles.inputError : null,
+                ]}
+                placeholder="e.g. Acme Industrial Corp"
+                placeholderTextColor="#94A3B8"
+                value={companyName}
+                onChangeText={(t) => {
+                  setCompanyName(t);
+                  if (errors.companyName) setErrors((prev) => ({ ...prev, companyName: '' }));
+                }}
+                onFocus={() => setFocusedField('companyName')}
+                onBlur={() => setFocusedField(null)}
+                autoCapitalize="words"
+              />
+              {errors.companyName ? <Text style={styles.errorText}>{errors.companyName}</Text> : null}
+            </View>
 
-          {/* Form Fields: Dedicated Client Account Creation */}
-          <View style={styles.formContainer}>
-                {/* 1. Company Name */}
-                <View style={styles.fieldGroup}>
-                  <Text style={styles.fieldLabel}>Company Name *</Text>
-                  <View style={[styles.inputContainer, errors.companyName ? styles.inputError : undefined]}>
-                    <Building2 size={18} color="#94A3B8" style={styles.inputLeadingIcon} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="Registered Company / Entity Name"
-                      placeholderTextColor="#94A3B8"
-                      value={companyName}
-                      onChangeText={(t) => {
-                        setCompanyName(t);
-                        if (errors.companyName) setErrors((prev) => ({ ...prev, companyName: '' }));
-                      }}
-                      autoCapitalize="words"
-                    />
+            {/* 2. Logistics Contact Person Name */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>
+                Logistics Contact Person <Text style={styles.required}>*</Text>
+              </Text>
+              <TextInput
+                style={[
+                  styles.input,
+                  focusedField === 'fullName' && styles.inputFocused,
+                  errors.fullName ? styles.inputError : null,
+                ]}
+                placeholder="Full name of contact person"
+                placeholderTextColor="#94A3B8"
+                value={fullName}
+                onChangeText={(t) => {
+                  setFullName(t);
+                  if (errors.fullName) setErrors((prev) => ({ ...prev, fullName: '' }));
+                }}
+                onFocus={() => setFocusedField('fullName')}
+                onBlur={() => setFocusedField(null)}
+                autoCapitalize="words"
+              />
+              {errors.fullName ? <Text style={styles.errorText}>{errors.fullName}</Text> : null}
+            </View>
+
+            {/* 3. Contact Person Phone Number */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>
+                Contact Person Mobile <Text style={styles.required}>*</Text>
+              </Text>
+              <View
+                style={[
+                  styles.phoneRow,
+                  focusedField === 'contactPhone' && styles.inputFocused,
+                  errors.contactPhone ? styles.inputError : null,
+                ]}
+              >
+                <Text style={styles.phonePrefix}>+91</Text>
+                <View style={styles.phoneDivider} />
+                <TextInput
+                  style={styles.phoneInput}
+                  placeholder="10-digit mobile number"
+                  placeholderTextColor="#94A3B8"
+                  value={contactPhone}
+                  onChangeText={(t) => {
+                    setContactPhone(t);
+                    if (errors.contactPhone) setErrors((prev) => ({ ...prev, contactPhone: '' }));
+                  }}
+                  keyboardType="phone-pad"
+                  maxLength={10}
+                  onFocus={() => setFocusedField('contactPhone')}
+                  onBlur={() => setFocusedField(null)}
+                />
+              </View>
+              {errors.contactPhone ? <Text style={styles.errorText}>{errors.contactPhone}</Text> : null}
+            </View>
+
+            {/* 4. Company Contact Number */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>
+                Company Official Phone <Text style={styles.required}>*</Text>
+              </Text>
+              <View
+                style={[
+                  styles.phoneRow,
+                  focusedField === 'companyPhone' && styles.inputFocused,
+                  errors.companyPhone ? styles.inputError : null,
+                ]}
+              >
+                <Text style={styles.phonePrefix}>+91</Text>
+                <View style={styles.phoneDivider} />
+                <TextInput
+                  style={styles.phoneInput}
+                  placeholder="Official landline or mobile"
+                  placeholderTextColor="#94A3B8"
+                  value={companyPhone}
+                  onChangeText={(t) => {
+                    setCompanyPhone(t);
+                    if (errors.companyPhone) setErrors((prev) => ({ ...prev, companyPhone: '' }));
+                  }}
+                  keyboardType="phone-pad"
+                  maxLength={10}
+                  onFocus={() => setFocusedField('companyPhone')}
+                  onBlur={() => setFocusedField(null)}
+                />
+              </View>
+              {errors.companyPhone ? <Text style={styles.errorText}>{errors.companyPhone}</Text> : null}
+            </View>
+
+            {/* 5. OTP Destination Selection */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>
+                Receive Verification OTP On <Text style={styles.required}>*</Text>
+              </Text>
+              <View style={styles.otpChoiceContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.otpChoiceCard,
+                    otpDestination === 'CONTACT_PERSON' && styles.otpChoiceCardActive,
+                  ]}
+                  onPress={() => setOtpDestination('CONTACT_PERSON')}
+                  activeOpacity={0.8}
+                >
+                  <View style={[styles.radioCircle, otpDestination === 'CONTACT_PERSON' && styles.radioCircleActive]}>
+                    {otpDestination === 'CONTACT_PERSON' && <View style={styles.radioDot} />}
                   </View>
-                  {errors.companyName ? <Text style={styles.errorText}>{errors.companyName}</Text> : null}
-                </View>
-
-                {/* 2. Logistics Contact Person Name */}
-                <View style={styles.fieldGroup}>
-                  <Text style={styles.fieldLabel}>Logistics Contact Person Name *</Text>
-                  <View style={[styles.inputContainer, errors.fullName ? styles.inputError : undefined]}>
-                    <User size={18} color="#94A3B8" style={styles.inputLeadingIcon} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="Full Name of Contact Person"
-                      placeholderTextColor="#94A3B8"
-                      value={fullName}
-                      onChangeText={(t) => {
-                        setFullName(t);
-                        if (errors.fullName) setErrors((prev) => ({ ...prev, fullName: '' }));
-                      }}
-                      autoCapitalize="words"
-                    />
-                  </View>
-                  {errors.fullName ? <Text style={styles.errorText}>{errors.fullName}</Text> : null}
-                </View>
-
-                {/* 3. Contact Person Phone Number */}
-                <View style={styles.fieldGroup}>
-                  <Text style={styles.fieldLabel}>Contact Person Phone Number *</Text>
-                  <View style={[styles.inputContainer, errors.contactPhone ? styles.inputError : undefined]}>
-                    <Phone size={18} color="#94A3B8" style={styles.inputLeadingIcon} />
-                    <Text style={styles.prefixText}>+91 </Text>
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="10-digit Mobile Number"
-                      placeholderTextColor="#94A3B8"
-                      value={contactPhone}
-                      onChangeText={(t) => {
-                        setContactPhone(t);
-                        if (errors.contactPhone) setErrors((prev) => ({ ...prev, contactPhone: '' }));
-                      }}
-                      keyboardType="phone-pad"
-                      maxLength={10}
-                    />
-                  </View>
-                  {errors.contactPhone ? <Text style={styles.errorText}>{errors.contactPhone}</Text> : null}
-                </View>
-
-                {/* 4. Company Contact Number */}
-                <View style={styles.fieldGroup}>
-                  <Text style={styles.fieldLabel}>Company Contact Number *</Text>
-                  <View style={[styles.inputContainer, errors.companyPhone ? styles.inputError : undefined]}>
-                    <Building2 size={18} color="#94A3B8" style={styles.inputLeadingIcon} />
-                    <Text style={styles.prefixText}>+91 </Text>
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="Corporate / Landline / Mobile"
-                      placeholderTextColor="#94A3B8"
-                      value={companyPhone}
-                      onChangeText={(t) => {
-                        setCompanyPhone(t);
-                        if (errors.companyPhone) setErrors((prev) => ({ ...prev, companyPhone: '' }));
-                      }}
-                      keyboardType="phone-pad"
-                      maxLength={10}
-                    />
-                  </View>
-                  {errors.companyPhone ? <Text style={styles.errorText}>{errors.companyPhone}</Text> : null}
-                </View>
-
-                {/* 5. OTP Destination Selection (Radio Button Group) */}
-                <View style={styles.fieldGroup}>
-                  <Text style={styles.fieldLabel}>Select Number for OTP Verification *</Text>
-                  <View style={styles.otpDestinationBox}>
-                    <TouchableOpacity
-                      style={[
-                        styles.otpOptionCard,
-                        otpDestination === 'CONTACT_PERSON' && styles.otpOptionCardActive,
-                      ]}
-                      onPress={() => setOtpDestination('CONTACT_PERSON')}
-                      activeOpacity={0.8}
-                    >
-                      <View style={[styles.radioCircle, otpDestination === 'CONTACT_PERSON' && styles.radioCircleActive]}>
-                        {otpDestination === 'CONTACT_PERSON' && <View style={styles.radioDot} />}
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.otpOptionTitle}>Logistics Contact Person</Text>
-                        <Text style={styles.otpOptionSub}>
-                          +91 {contactPhone.trim() || '—'}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[
-                        styles.otpOptionCard,
-                        otpDestination === 'COMPANY_PHONE' && styles.otpOptionCardActive,
-                      ]}
-                      onPress={() => setOtpDestination('COMPANY_PHONE')}
-                      activeOpacity={0.8}
-                    >
-                      <View style={[styles.radioCircle, otpDestination === 'COMPANY_PHONE' && styles.radioCircleActive]}>
-                        {otpDestination === 'COMPANY_PHONE' && <View style={styles.radioDot} />}
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.otpOptionTitle}>Company Contact Number</Text>
-                        <Text style={styles.otpOptionSub}>
-                          +91 {companyPhone.trim() || '—'}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* Clear display of chosen number */}
-                  <View style={styles.selectedNumberBanner}>
-                    <ShieldCheck size={16} color="#059669" />
-                    <Text style={styles.selectedNumberText}>
-                      OTP will be sent strictly to:{' '}
-                      <Text style={{ fontWeight: '700', color: '#065F46' }}>
-                        +91 {selectedOtpNumber || '(Enter selected number above)'}
-                      </Text>
+                  <View style={styles.otpChoiceTextWrap}>
+                    <Text style={styles.otpChoiceTitle}>Contact Person</Text>
+                    <Text style={styles.otpChoiceSub} numberOfLines={1}>
+                      {contactPhone.trim() ? `+91 ${contactPhone.trim()}` : 'Enter number above'}
                     </Text>
                   </View>
-                </View>
+                </TouchableOpacity>
 
-                {/* 6. Company Email ID */}
-                <View style={styles.fieldGroup}>
-                  <Text style={styles.fieldLabel}>Company Email ID *</Text>
-                  <View style={[styles.inputContainer, errors.emailAddress ? styles.inputError : undefined]}>
-                    <Mail size={18} color="#94A3B8" style={styles.inputLeadingIcon} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="official@company.com"
-                      placeholderTextColor="#94A3B8"
-                      value={emailAddress}
-                      onChangeText={(t) => {
-                        setEmailAddress(t);
-                        if (errors.emailAddress) setErrors((prev) => ({ ...prev, emailAddress: '' }));
-                      }}
-                      keyboardType="email-address"
-                      autoCapitalize="none"
-                    />
+                <TouchableOpacity
+                  style={[
+                    styles.otpChoiceCard,
+                    otpDestination === 'COMPANY_PHONE' && styles.otpChoiceCardActive,
+                  ]}
+                  onPress={() => setOtpDestination('COMPANY_PHONE')}
+                  activeOpacity={0.8}
+                >
+                  <View style={[styles.radioCircle, otpDestination === 'COMPANY_PHONE' && styles.radioCircleActive]}>
+                    {otpDestination === 'COMPANY_PHONE' && <View style={styles.radioDot} />}
                   </View>
-                  {errors.emailAddress ? <Text style={styles.errorText}>{errors.emailAddress}</Text> : null}
-                </View>
+                  <View style={styles.otpChoiceTextWrap}>
+                    <Text style={styles.otpChoiceTitle}>Company Phone</Text>
+                    <Text style={styles.otpChoiceSub} numberOfLines={1}>
+                      {companyPhone.trim() ? `+91 ${companyPhone.trim()}` : 'Enter number above'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              </View>
+            </View>
 
+            {/* 6. Company Email Address */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>
+                Company Email Address <Text style={styles.required}>*</Text>
+              </Text>
+              <TextInput
+                style={[
+                  styles.input,
+                  focusedField === 'emailAddress' && styles.inputFocused,
+                  errors.emailAddress ? styles.inputError : null,
+                ]}
+                placeholder="logistics@company.com"
+                placeholderTextColor="#94A3B8"
+                value={emailAddress}
+                onChangeText={(t) => {
+                  setEmailAddress(t);
+                  if (errors.emailAddress) setErrors((prev) => ({ ...prev, emailAddress: '' }));
+                }}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                onFocus={() => setFocusedField('emailAddress')}
+                onBlur={() => setFocusedField(null)}
+              />
+              {errors.emailAddress ? <Text style={styles.errorText}>{errors.emailAddress}</Text> : null}
+            </View>
 
-            {/* Consent Checkbox */}
+            {/* 7. Terms & Privacy Checkbox */}
             <TouchableOpacity
               style={styles.consentRow}
               onPress={() => setAgreeTerms(!agreeTerms)}
@@ -391,16 +391,16 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
                 {agreeTerms && <Check size={12} color="#FFFFFF" strokeWidth={3} />}
               </View>
               <Text style={styles.consentText}>
-                I agree to TRUCKS{' '}
+                I agree to THE TRUCKX{' '}
                 <Text style={styles.linkText} onPress={onViewTerms}>
                   Terms & Privacy Policy
                 </Text>
               </Text>
             </TouchableOpacity>
 
-            {/* Registration Buttons: Register & Get OTP */}
+            {/* Submit Action Button */}
             <TouchableOpacity
-              style={styles.registerBtn}
+              style={styles.continueBtn}
               onPress={handleRegister}
               disabled={loading}
               activeOpacity={0.85}
@@ -409,29 +409,20 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
                 <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
                 <>
-                  <Text style={styles.registerBtnText}>
-                    Continue to Registration
-                  </Text>
-                  <ArrowRight size={18} color="#FFFFFF" strokeWidth={2.5} />
+                  <Text style={styles.continueBtnText}>Continue to Registration</Text>
+                  <ArrowRight size={18} color="#FFFFFF" strokeWidth={2.4} />
                 </>
               )}
             </TouchableOpacity>
 
-            {/* Already have an account? Login */}
-            <TouchableOpacity
-              style={styles.loginRow}
-              onPress={onGoToLogin}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.loginRowText}>Already have an account? </Text>
-              <Text style={styles.loginRowLink}>Login</Text>
-            </TouchableOpacity>
+            {/* Footer Link: Already have an account? Sign In */}
+            <View style={styles.footerRow}>
+              <Text style={styles.footerText}>Already have an account? </Text>
+              <TouchableOpacity onPress={onGoToLogin} activeOpacity={0.7}>
+                <Text style={styles.footerLink}>Sign In</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-
-          <View style={{ flex: 1, minHeight: 20 }} />
-
-          {/* Bottom Wave Decoration */}
-          <AuthBottomDecoration height={180} />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -448,269 +439,230 @@ const styles = StyleSheet.create({
   },
   scrollContainer: {
     flexGrow: 1,
-    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 24,
+    paddingBottom: 40,
   },
   topBar: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
+    paddingTop: Platform.OS === 'android' ? 12 : 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
   },
   backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  roleBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+  },
+  roleBadgeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  headerSection: {
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 28,
   },
-  logoWrap: {
-    alignItems: 'center',
-    marginTop: 4,
-    marginBottom: 16,
+  logo: {
+    marginBottom: 20,
+    alignSelf: 'center',
   },
-  headingWrap: {
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    marginBottom: 16,
-  },
-  titleText: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#172B4D',
+  title: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#0F172A',
     letterSpacing: -0.4,
-    marginBottom: 4,
-  },
-  orangeText: {
-    color: '#F05A22',
-  },
-  subtitleText: {
-    fontSize: 13.5,
-    color: '#64748B',
     textAlign: 'center',
   },
-  clientAccountBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'center',
-    backgroundColor: '#EFF6FF',
-    borderRadius: 20,
-    paddingVertical: 6,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: '#DBEAFE',
-    marginTop: 12,
-    marginBottom: 20,
-    gap: 8,
-  },
-  clientAccountBadgeText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1E40AF',
-  },
-  roleSegmentWrap: {
-    flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 12,
-    marginHorizontal: 24,
-    padding: 4,
-    marginBottom: 20,
-  },
-  roleSegmentBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    borderRadius: 8,
-    gap: 6,
-  },
-  roleSegmentBtnActive: {
-    backgroundColor: '#0A1931',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  roleSegmentText: {
-    fontSize: 13,
-    fontWeight: '600',
+  subtitle: {
+    fontSize: 14,
     color: '#64748B',
+    marginTop: 6,
+    lineHeight: 20,
+    textAlign: 'center',
   },
-  roleSegmentTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  formContainer: {
-    paddingHorizontal: 24,
+  form: {
+    width: '100%',
   },
   fieldGroup: {
-    marginBottom: 14,
+    marginBottom: 18,
   },
-  fieldLabel: {
-    fontSize: 12.5,
+  label: {
+    fontSize: 13,
     fontWeight: '600',
     color: '#334155',
     marginBottom: 6,
   },
-  inputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  required: {
+    color: '#F4510B',
+  },
+  input: {
+    height: 50,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#CBD5E1',
     borderRadius: 10,
-    paddingHorizontal: 12,
-    height: 48,
+    paddingHorizontal: 14,
+    fontSize: 15,
+    color: '#0F172A',
+    fontWeight: '500',
+  },
+  inputFocused: {
+    borderColor: '#F4510B',
   },
   inputError: {
-    borderColor: '#DC2626',
+    borderColor: '#EF4444',
+  },
+  phoneRow: {
+    height: 50,
     backgroundColor: '#FFFFFF',
-  },
-  errorText: {
-    fontSize: 11,
-    color: '#EF4444',
-    marginTop: 4,
-    marginLeft: 2,
-  },
-  inputLeadingIcon: {
-    marginRight: 8,
-  },
-  prefixText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#172B4D',
-    marginRight: 2,
-  },
-  textInput: {
-    flex: 1,
-    fontSize: 14,
-    color: '#172B4D',
-    height: '100%',
-  },
-  otpDestinationBox: {
-    gap: 8,
-    marginBottom: 8,
-  },
-  otpOptionCard: {
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1.5,
+  },
+  phonePrefix: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  phoneDivider: {
+    width: 1,
+    height: 20,
+    backgroundColor: '#E2E8F0',
+    marginHorizontal: 12,
+  },
+  phoneInput: {
+    flex: 1,
+    fontSize: 15,
+    color: '#0F172A',
+    fontWeight: '500',
+    letterSpacing: 0.5,
+    paddingVertical: Platform.OS === 'ios' ? 4 : 0,
+  },
+  otpChoiceContainer: {
+    gap: 10,
+    marginTop: 2,
+  },
+  otpChoiceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderWidth: 1,
     borderColor: '#E2E8F0',
     borderRadius: 10,
-    padding: 10,
-    gap: 10,
+    backgroundColor: '#FFFFFF',
   },
-  otpOptionCardActive: {
-    borderColor: '#F05A22',
+  otpChoiceCardActive: {
+    borderColor: '#F4510B',
     backgroundColor: '#FFF7ED',
   },
   radioCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
     borderColor: '#CBD5E1',
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: 10,
   },
   radioCircleActive: {
-    borderColor: '#F05A22',
+    borderColor: '#F4510B',
   },
   radioDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#F05A22',
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: '#F4510B',
   },
-  otpOptionTitle: {
-    fontSize: 13,
+  otpChoiceTextWrap: {
+    flex: 1,
+  },
+  otpChoiceTitle: {
+    fontSize: 14,
     fontWeight: '600',
-    color: '#172B4D',
+    color: '#0F172A',
   },
-  otpOptionSub: {
+  otpChoiceSub: {
     fontSize: 12,
-    fontWeight: '700',
     color: '#64748B',
     marginTop: 1,
-  },
-  selectedNumberBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 6,
-  },
-  selectedNumberText: {
-    fontSize: 11.5,
-    color: '#065F46',
-    flex: 1,
   },
   consentRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 6,
-    marginBottom: 16,
+    marginVertical: 12,
   },
   checkbox: {
-    width: 18,
-    height: 18,
+    width: 20,
+    height: 20,
     borderRadius: 4,
     borderWidth: 1.5,
     borderColor: '#CBD5E1',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 8,
+    marginRight: 10,
   },
   checkboxActive: {
-    backgroundColor: '#F05A22',
-    borderColor: '#F05A22',
+    backgroundColor: '#F4510B',
+    borderColor: '#F4510B',
   },
   consentText: {
-    fontSize: 12,
+    fontSize: 13,
     color: '#64748B',
     flex: 1,
   },
   linkText: {
-    color: '#F05A22',
+    color: '#F4510B',
     fontWeight: '600',
   },
-  registerBtn: {
+  continueBtn: {
+    height: 50,
+    borderRadius: 10,
+    backgroundColor: '#F4510B',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F05A22',
-    borderRadius: 10,
-    height: 50,
+    marginTop: 14,
     gap: 8,
-    shadowColor: '#F05A22',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
   },
-  registerBtnText: {
+  continueBtnText: {
     fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
-    letterSpacing: 0.2,
   },
-  loginRow: {
+  footerRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 16,
+    alignItems: 'center',
+    marginTop: 20,
   },
-  loginRowText: {
-    fontSize: 13,
+  footerText: {
+    fontSize: 14,
     color: '#64748B',
   },
-  loginRowLink: {
-    fontSize: 13,
+  footerLink: {
+    fontSize: 14,
     fontWeight: '700',
-    color: '#F05A22',
+    color: '#F4510B',
+  },
+  errorText: {
+    fontSize: 12,
+    color: '#EF4444',
+    marginTop: 4,
+    marginLeft: 2,
+    fontWeight: '500',
   },
 });

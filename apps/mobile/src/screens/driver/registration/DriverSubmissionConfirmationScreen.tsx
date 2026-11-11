@@ -15,7 +15,6 @@ import {
   ArrowRight,
   Home,
 } from 'lucide-react-native';
-import { BottomGoldWings } from '../../../components/BottomGoldWings';
 import { supabase } from '../../../supabase';
 import { driverService } from '../../../services/driverService';
 
@@ -172,7 +171,7 @@ export const DriverSubmissionConfirmationScreen: React.FC<DriverSubmissionConfir
             onPress={onGoHome}
             activeOpacity={0.8}
           >
-            <Home size={16} color="#F05A22" />
+            <Home size={16} color="#F4510B" />
             <Text style={styles.outlineBtnText}>Return to Welcome Screen</Text>
           </TouchableOpacity>
 
@@ -187,8 +186,7 @@ export const DriverSubmissionConfirmationScreen: React.FC<DriverSubmissionConfir
           )}
         </View>
       </ScrollView>
-      <BottomGoldWings />
-    </SafeAreaView>
+          </SafeAreaView>
   );
 };
 
@@ -238,12 +236,12 @@ const styles = StyleSheet.create({
   titleText: {
     fontSize: 23,
     fontWeight: '800',
-    color: '#172B4D',
+    color: '#0F172A',
     marginBottom: 4,
     textAlign: 'center',
   },
   goldText: {
-    color: '#F05A22',
+    color: '#F4510B',
   },
   subText: {
     fontSize: 12.5,
@@ -269,7 +267,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
   },
   refNumber: {
-    color: '#F05A22',
+    color: '#F4510B',
     fontSize: 22,
     fontWeight: '800',
     letterSpacing: 1.2,
@@ -290,10 +288,10 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#F05A22',
+    backgroundColor: '#F4510B',
   },
   statusText: {
-    color: '#172B4D',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -307,7 +305,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   roadmapTitle: {
-    color: '#172B4D',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 14,
@@ -323,12 +321,12 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#F05A22',
+    borderColor: '#F4510B',
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepNum: {
-    color: '#F05A22',
+    color: '#F4510B',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -336,7 +334,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   stepHeading: {
-    color: '#172B4D',
+    color: '#0F172A',
     fontSize: 12.5,
     fontWeight: '600',
   },
@@ -348,16 +346,16 @@ const styles = StyleSheet.create({
   },
   goldPillBtn: {
     width: '100%',
-    backgroundColor: '#F05A22',
+    backgroundColor: '#F4510B',
     height: 50,
-    borderRadius: 25,
+    borderRadius: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    shadowColor: '#F05A22',
+    shadowColor: '#F4510B',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.1,
     shadowRadius: 8,
     elevation: 5,
     marginBottom: 12,
@@ -375,20 +373,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     height: 46,
-    borderRadius: 23,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: '#FDBA74',
     backgroundColor: 'rgba(227, 180, 0, 0.04)',
   },
   outlineBtnText: {
-    color: '#F05A22',
+    color: '#F4510B',
     fontSize: 13,
     fontWeight: '700',
   },
   loginBtn: {
     width: '100%',
     height: 46,
-    borderRadius: 23,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 10,

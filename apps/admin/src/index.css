@@ -1,6 +1,6 @@
 /* ==========================================================================
    NECL Admin Console — Enterprise Logistics Operations Design System
-   Brand: #F45325 | Neutral Canvas: #F8FAFC | Sidebar: #0F172A
+   Brand: #F4510B | Neutral Canvas: #F8FAFC | Sidebar: #0F172A
    ========================================================================== */
 
 /* ── Reset & Global Defaults ── */
@@ -69,7 +69,7 @@ body {
 }
 
 ::-webkit-scrollbar-thumb:active {
-  background-color: var(--brand, #F05A22) !important;
+  background-color: var(--brand, #F4510B) !important;
 }
 
 ::-webkit-scrollbar-corner {
@@ -100,7 +100,7 @@ body {
 
 /* ── Focus Rings ── */
 :focus-visible {
-  outline: 2px solid var(--brand, #F45325);
+  outline: 2px solid var(--brand, #F4510B);
   outline-offset: 2px;
   border-radius: var(--r-xs, 4px);
 }
@@ -309,7 +309,7 @@ body {
 }
 
 .nav-section-label.clickable:hover {
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .section-chevron {
@@ -319,7 +319,7 @@ body {
 }
 
 .nav-section-label.clickable:hover .section-chevron {
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .section-chevron.rotated {
@@ -362,13 +362,13 @@ body {
 
 .nav-item svg {
   flex-shrink: 0;
-  color: #F05A22;
+  color: #F4510B;
   transition: transform var(--dur-fast, 0.15s) var(--ease), color var(--dur-fast, 0.15s) var(--ease);
 }
 
 .nav-item:hover {
   background: #F8FAFC;
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .nav-item.active-orange {
@@ -380,7 +380,7 @@ body {
 }
 
 .nav-item.active-orange svg {
-  color: #F15A24 !important;
+  color: #F4510B !important;
 }
 
 .nav-badge-red {
@@ -406,11 +406,11 @@ body {
 }
 
 .nav-item:hover .nav-chevron {
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .nav-item.active-orange .nav-chevron {
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .nav-chevron.rotated {
@@ -466,9 +466,9 @@ body {
 }
 
 .admin-sidebar.collapsed .nav-item.active-orange {
-  border-left: 3px solid #F15A24 !important;
+  border-left: 3px solid #F4510B !important;
   background: #FFF5F0 !important;
-  color: #F15A24 !important;
+  color: #F4510B !important;
   border-radius: 10px;
 }
 
@@ -481,7 +481,7 @@ body {
 
 .admin-sidebar.collapsed .nav-item:hover {
   background: #F8FAFC;
-  color: #F15A24;
+  color: #F4510B;
 }
 
 .admin-sidebar.collapsed .nav-item .nav-item-floating-tooltip,
@@ -564,13 +564,13 @@ body {
 
 .subnav-item.active-orange-text {
   background: rgba(240, 90, 34, 0.08);
-  color: #F05A22;
+  color: #F4510B;
   font-weight: 700;
 }
 
 .subnav-bullet {
   font-size: 8px;
-  color: #F05A22;
+  color: #F4510B;
   opacity: 0.6;
 }
 
@@ -641,7 +641,7 @@ body {
 
 .topbar-menu-toggle:hover {
   background: #F8FAFC;
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
   border-color: #CBD5E1;
 }
 
@@ -722,7 +722,7 @@ body {
 
 .topbar-icon-btn:hover {
   background: #F8FAFC;
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
   border-color: #CBD5E1;
 }
 
@@ -730,7 +730,7 @@ body {
   position: absolute;
   top: -4px;
   right: -4px;
-  background: var(--brand, #F05A22);
+  background: var(--brand, #F4510B);
   color: #FFFFFF;
   font-size: 10px;
   font-weight: 800;
@@ -766,7 +766,7 @@ body {
   height: 32px;
   border-radius: 50%;
   object-fit: cover;
-  background: var(--brand, #F05A22) !important;
+  background: var(--brand, #F4510B) !important;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -792,7 +792,7 @@ body {
 .topbar-user-info .user-role-title {
   font-size: 10.5px;
   font-weight: 700;
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
 }
 
 
@@ -945,7 +945,7 @@ body {
 
 .breadcrumb-link:hover,
 .crumb-root:hover {
-  color: var(--brand, #F45325);
+  color: var(--brand, #F4510B);
 }
 
 .breadcrumb-sep,
@@ -1089,7 +1089,7 @@ body {
 
 .date-picker-presets button:hover {
   background: #FFFFFF;
-  color: var(--brand, #F45325);
+  color: var(--brand, #F4510B);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 
@@ -1127,7 +1127,7 @@ body {
 
 .calendar-header .nav-btn:hover {
   background: #F8FAFC;
-  color: var(--brand, #F45325);
+  color: var(--brand, #F4510B);
   border-color: #CBD5E1;
 }
 
@@ -1171,26 +1171,26 @@ body {
 }
 
 .calendar-day.today {
-  border: 1px solid var(--brand, #F45325);
-  color: var(--brand, #F45325);
+  border: 1px solid var(--brand, #F4510B);
+  color: var(--brand, #F4510B);
   font-weight: 700;
 }
 
 .calendar-day.in-range {
   background: rgba(244, 83, 37, 0.1);
-  color: var(--brand, #F45325);
+  color: var(--brand, #F4510B);
   border-radius: 0;
 }
 
 .calendar-day.start {
-  background: var(--brand, #F45325) !important;
+  background: var(--brand, #F4510B) !important;
   color: #FFFFFF !important;
   border-radius: 8px 0 0 8px !important;
   font-weight: 700;
 }
 
 .calendar-day.end {
-  background: var(--brand, #F45325) !important;
+  background: var(--brand, #F4510B) !important;
   color: #FFFFFF !important;
   border-radius: 0 8px 8px 0 !important;
   font-weight: 700;
@@ -1234,7 +1234,7 @@ body {
 
 .calendar-mode-btn.active {
   background: #FFFFFF;
-  color: #F05A22;
+  color: #F4510B;
   font-weight: 700;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
 }
@@ -1253,13 +1253,13 @@ body {
 
 .calendar-date-field:focus {
   outline: none;
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.15);
 }
 
 .date-picker-presets button.preset-active {
   background: #FFFFFF;
-  color: #F05A22;
+  color: #F4510B;
   font-weight: 700;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
@@ -1331,7 +1331,7 @@ body {
 
 .create-dropdown-menu .item-icon.gold {
   background: #FFF5F2;
-  color: var(--brand, #F45325);
+  color: var(--brand, #F4510B);
 }
 
 .create-dropdown-menu .item-icon.blue {
@@ -1374,9 +1374,9 @@ body {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  background: linear-gradient(135deg, var(--brand, #F45325) 0%, #EA580C 100%);
+  background: linear-gradient(135deg, var(--brand, #F4510B) 0%, #EA580C 100%);
   color: #FFFFFF;
-  border: 1px solid var(--brand, #F45325);
+  border: 1px solid var(--brand, #F4510B);
   border-radius: var(--r-md, 10px);
   padding: 9px 18px;
   font-size: 13.5px;
@@ -1496,7 +1496,7 @@ body {
 .btn-icon-sm:hover,
 .action-icon-btn:hover {
   background: #F8FAFC;
-  color: var(--brand, #F45325);
+  color: var(--brand, #F4510B);
   border-color: #CBD5E1;
 }
 
@@ -1717,7 +1717,7 @@ body {
 
 .kpi-icon-square.icon-orange {
   background: #FFF5F0;
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .kpi-icon-square.icon-blue {
@@ -1737,7 +1737,7 @@ body {
 
 .kpi-icon-square.icon-amber {
   background: #FFFBEB;
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .kpi-icon-square.icon-rose {
@@ -1759,8 +1759,8 @@ body {
 }
 
 .kpi-metric-card:hover .kpi-arrow-circle {
-  background: #F05A22;
-  border-color: #F05A22;
+  background: #F4510B;
+  border-color: #F4510B;
   color: #FFFFFF;
 }
 
@@ -1808,7 +1808,7 @@ body {
   pointer-events: none;
 }
 
-.kpi-card-curve-decor.orange { background: #F05A22; }
+.kpi-card-curve-decor.orange { background: #F4510B; }
 .kpi-card-curve-decor.blue { background: #2563EB; }
 .kpi-card-curve-decor.green { background: #10B981; }
 .kpi-card-curve-decor.sky { background: #0284C7; }
@@ -1863,7 +1863,7 @@ body {
 }
 
 .panel-header-icon.orange {
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .panel-header-icon.navy {
@@ -1883,7 +1883,7 @@ body {
   border: none;
   font-size: 12.5px;
   font-weight: 700;
-  color: #F05A22;
+  color: #F4510B;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -1930,13 +1930,13 @@ body {
 
 .empty-art-circle.orange-soft {
   background: #FFF5F0;
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .empty-truck-icon,
 .empty-doc-icon,
 .empty-clock-icon {
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .empty-state-title {
@@ -1957,8 +1957,8 @@ body {
 .empty-state-action-btn {
   margin-top: 10px;
   background: #FFFFFF;
-  border: 1px solid #F05A22;
-  color: #F05A22;
+  border: 1px solid #F4510B;
+  color: #F4510B;
   border-radius: var(--r-full, 9999px);
   padding: 7px 18px;
   font-size: 12.5px;
@@ -1968,7 +1968,7 @@ body {
 }
 
 .empty-state-action-btn:hover {
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   box-shadow: 0 2px 8px rgba(240, 90, 34, 0.25);
 }
@@ -1997,7 +1997,7 @@ body {
 
 .trip-line-item:hover {
   background: #FFFFFF;
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 4px 14px rgba(240, 90, 34, 0.08);
   transform: translateY(-1px);
 }
@@ -2096,7 +2096,7 @@ body {
 
 .progress-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, #F05A22, #FF7A45);
+  background: linear-gradient(90deg, #F4510B, #FF7A45);
   border-radius: 9999px;
   transition: width 0.3s ease;
 }
@@ -2120,7 +2120,7 @@ body {
 }
 
 .trip-eta {
-  color: #F05A22;
+  color: #F4510B;
   font-weight: 600;
 }
 
@@ -2159,7 +2159,7 @@ body {
 
 .activity-icon.icon-orange {
   background: #FFF5F0;
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .activity-icon.icon-blue {
@@ -2373,11 +2373,11 @@ body {
 }
 
 .action-tile-btn:focus-visible {
-  outline: 2px solid #F05A22;
+  outline: 2px solid #F4510B;
   outline-offset: 2px;
 }
 
-.action-tile-btn.peach:hover { border-color: #F05A22; box-shadow: 0 8px 20px rgba(240, 90, 34, 0.15); }
+.action-tile-btn.peach:hover { border-color: #F4510B; box-shadow: 0 8px 20px rgba(240, 90, 34, 0.15); }
 .action-tile-btn.blue:hover { border-color: #2563EB; box-shadow: 0 8px 20px rgba(37, 99, 235, 0.15); }
 .action-tile-btn.mint:hover { border-color: #10B981; box-shadow: 0 8px 20px rgba(16, 185, 129, 0.15); }
 .action-tile-btn.purple:hover { border-color: #7C3AED; box-shadow: 0 8px 20px rgba(124, 58, 237, 0.15); }
@@ -2400,7 +2400,7 @@ body {
 
 .action-tile-icon.peach {
   background: #FFF5F0;
-  color: #F05A22;
+  color: #F4510B;
   border: 1px solid rgba(240, 90, 34, 0.15);
 }
 
@@ -2483,12 +2483,12 @@ body {
 }
 
 .useful-link-tile:focus-visible {
-  outline: 2px solid #F05A22;
+  outline: 2px solid #F4510B;
   outline-offset: 2px;
 }
 
 .useful-link-tile.blue:hover { border-color: #2563EB; box-shadow: 0 8px 20px rgba(37, 99, 235, 0.15); }
-.useful-link-tile.orange:hover { border-color: #F05A22; box-shadow: 0 8px 20px rgba(240, 90, 34, 0.15); }
+.useful-link-tile.orange:hover { border-color: #F4510B; box-shadow: 0 8px 20px rgba(240, 90, 34, 0.15); }
 .useful-link-tile.sky:hover { border-color: #0284C7; box-shadow: 0 8px 20px rgba(2, 132, 199, 0.15); }
 .useful-link-tile.purple:hover { border-color: #7C3AED; box-shadow: 0 8px 20px rgba(124, 58, 237, 0.15); }
 
@@ -2515,7 +2515,7 @@ body {
 
 .useful-link-icon.orange {
   background: #FFF5F0;
-  color: #F05A22;
+  color: #F4510B;
   border: 1px solid rgba(240, 90, 34, 0.15);
 }
 
@@ -2601,7 +2601,7 @@ body {
 .search-input-field:focus,
 .client-search-input:focus,
 .table-search-input:focus {
-  border-color: var(--brand, #F45325);
+  border-color: var(--brand, #F4510B);
   box-shadow: 0 0 0 3px rgba(244, 83, 37, 0.12);
 }
 
@@ -2642,7 +2642,7 @@ body {
 }
 
 .filter-select:focus {
-  border-color: var(--brand, #F45325);
+  border-color: var(--brand, #F4510B);
   box-shadow: 0 0 0 3px rgba(244, 83, 37, 0.12);
 }
 
@@ -2674,8 +2674,8 @@ body {
 
 .filter-tab-active {
   padding: 7px 14px;
-  background: var(--brand, #F45325);
-  border: 1px solid var(--brand, #F45325);
+  background: var(--brand, #F4510B);
+  border: 1px solid var(--brand, #F4510B);
   border-radius: var(--r-sm, 8px);
   font-size: 13px;
   font-weight: 700;
@@ -2719,8 +2719,8 @@ body {
 }
 
 .status-tab-btn.active-tab {
-  background: var(--brand, #F45325);
-  border-color: var(--brand, #F45325);
+  background: var(--brand, #F4510B);
+  border-color: var(--brand, #F4510B);
   color: #FFFFFF;
   font-weight: 700;
 }
@@ -2845,7 +2845,7 @@ body {
 .data-table-card::-webkit-scrollbar-thumb:hover,
 .enterprise-table-card::-webkit-scrollbar-thumb:hover,
 .profile-table-card::-webkit-scrollbar-thumb:hover {
-  background-color: var(--brand, #F05A22);
+  background-color: var(--brand, #F4510B);
 }
 
 .table-responsive-wrapper,
@@ -2981,7 +2981,7 @@ body {
   border-radius: 4px;
   border: 1.5px solid #CBD5E1;
   cursor: pointer;
-  accent-color: var(--brand, #F45325);
+  accent-color: var(--brand, #F4510B);
 }
 
 .client-name-cell,
@@ -3010,7 +3010,7 @@ body {
   font-weight: 800;
   color: #FFFFFF;
   flex-shrink: 0;
-  background: var(--brand, #F45325);
+  background: var(--brand, #F4510B);
 }
 
 .bold-company-name,
@@ -3068,8 +3068,8 @@ body {
 .btn-row-action:hover,
 .btn-row-audit:hover {
   background: #F8FAFC;
-  border-color: var(--brand, #F45325);
-  color: var(--brand, #F45325);
+  border-color: var(--brand, #F4510B);
+  color: var(--brand, #F4510B);
   transform: translateY(-1px);
 }
 
@@ -3232,7 +3232,7 @@ body {
 }
 
 .status-dot.orange {
-  background: var(--brand, #F45325);
+  background: var(--brand, #F4510B);
 }
 
 .status-dot.red {
@@ -3296,8 +3296,8 @@ body {
 
 .pagination-btn.active,
 .pagination-btn.currentPage {
-  background: var(--brand, #F45325);
-  border-color: var(--brand, #F45325);
+  background: var(--brand, #F4510B);
+  border-color: var(--brand, #F4510B);
   color: #FFFFFF;
   font-weight: 700;
 }
@@ -3339,7 +3339,7 @@ body {
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: var(--brand, #F45325);
+  background: var(--brand, #F4510B);
   color: #FFFFFF;
   font-size: 14px;
   font-weight: 800;
@@ -3412,7 +3412,7 @@ body {
 .form-text-input:focus,
 .form-input:focus,
 .form-field-input:focus {
-  border-color: var(--brand, #F45325);
+  border-color: var(--brand, #F4510B);
   box-shadow: 0 0 0 3px rgba(244, 83, 37, 0.12);
 }
 
@@ -3468,7 +3468,7 @@ body {
   width: 60px;
   height: 60px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--brand, #F45325) 0%, #EA580C 100%);
+  background: linear-gradient(135deg, var(--brand, #F4510B) 0%, #EA580C 100%);
   color: #FFFFFF;
   font-size: 24px;
   font-weight: 800;
@@ -3517,7 +3517,7 @@ body {
 }
 
 .banner-contact-item:hover {
-  color: var(--brand, #F45325);
+  color: var(--brand, #F4510B);
 }
 
 .banner-meta-grid {
@@ -3577,7 +3577,7 @@ body {
 }
 
 .tab-nav-btn.active {
-  background: var(--brand, #F45325);
+  background: var(--brand, #F4510B);
   color: #FFFFFF;
   font-weight: 700;
 }
@@ -3785,8 +3785,8 @@ body {
 }
 
 .audit-tab-btn.active {
-  color: var(--brand, #F45325);
-  border-bottom-color: var(--brand, #F45325);
+  color: var(--brand, #F4510B);
+  border-bottom-color: var(--brand, #F4510B);
   font-weight: 700;
   background: #FFFFFF;
 }
@@ -3914,7 +3914,7 @@ body {
 .chip-orange {
   width: 26px;
   height: 18px;
-  background: linear-gradient(135deg, var(--brand, #F45325), #EA580C);
+  background: linear-gradient(135deg, var(--brand, #F4510B), #EA580C);
   border-radius: 4px;
 }
 
@@ -4048,7 +4048,7 @@ body {
 
 .search-input-field-wrap input:focus,
 .search-modal-input-field:focus {
-  border-color: var(--brand, #F45325);
+  border-color: var(--brand, #F4510B);
   box-shadow: 0 0 0 3px rgba(244, 83, 37, 0.12);
 }
 
@@ -4076,9 +4076,9 @@ body {
 }
 
 .search-cat-pill.active {
-  background: var(--brand, #F45325);
+  background: var(--brand, #F4510B);
   color: #FFFFFF;
-  border-color: var(--brand, #F45325);
+  border-color: var(--brand, #F4510B);
 }
 
 .search-cat-pill:hover:not(.active) {
@@ -4196,7 +4196,7 @@ body {
 }
 
 .notif-unread-pill {
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   font-size: 11px;
   font-weight: 700;
@@ -4276,7 +4276,7 @@ body {
   gap: 4px;
   font-size: 11.5px;
   font-weight: 600;
-  color: #F05A22;
+  color: #F4510B;
   padding: 3px 6px;
   border-radius: 4px;
   transition: all 0.15s ease;
@@ -4317,7 +4317,7 @@ body {
 .notif-card-row.unread {
   background: #FFFBF9;
   border-color: #FFD2C1;
-  border-left: 3px solid #F05A22;
+  border-left: 3px solid #F4510B;
 }
 
 .notif-category-icon {
@@ -4401,7 +4401,7 @@ body {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #F05A22;
+  background: #F4510B;
   display: inline-block;
 }
 
@@ -4480,8 +4480,8 @@ body {
 }
 
 .btn-view-all-notifs:hover {
-  border-color: #F05A22;
-  color: #F05A22;
+  border-color: #F4510B;
+  color: #F4510B;
   background: #FFFBF9;
 }
 
@@ -5566,7 +5566,7 @@ body {
 }
 
 .twofa-secondary-btn.recovery:hover {
-  color: #F05A22;
+  color: #F4510B;
   border-color: rgba(240, 90, 34, 0.3);
 }
 
@@ -5884,7 +5884,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   border: none;
   border-radius: 10px;
@@ -6048,7 +6048,7 @@ body {
 .enterprise-search-input:focus,
 .filter-input:focus,
 .filter-text-input:focus {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -6096,7 +6096,7 @@ body {
 
 .filter-select:focus,
 .filter-dropdown:focus {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -6125,8 +6125,8 @@ body {
 .btn-filter-search {
   height: 40px;
   padding: 0 20px;
-  background: #F05A22;
-  border: 1px solid #F05A22;
+  background: #F4510B;
+  border: 1px solid #F4510B;
   border-radius: 8px;
   font-size: 13px;
   font-weight: 700;
@@ -6178,9 +6178,9 @@ body {
 }
 
 .status-tab-btn.active-tab {
-  background: #F05A22 !important;
+  background: #F4510B !important;
   color: #FFFFFF !important;
-  border-color: #F05A22 !important;
+  border-color: #F4510B !important;
 }
 
 .sub-bar-actions {
@@ -6378,7 +6378,7 @@ body {
 }
 
 button.client-name-text:hover {
-  color: #F05A22 !important;
+  color: #F4510B !important;
   text-decoration: underline;
 }
 
@@ -6461,7 +6461,7 @@ button.client-name-text:hover {
 }
 
 .client-btn-view:focus-visible {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 2px rgba(240, 90, 34, 0.25);
 }
 
@@ -6553,15 +6553,15 @@ button.client-name-text:hover {
 }
 
 .client-btn-bookings:hover:not(:disabled) {
-  background: #F05A22;
-  border-color: #F05A22;
+  background: #F4510B;
+  border-color: #F4510B;
   color: #FFFFFF;
   box-shadow: 0 2px 6px rgba(240, 90, 34, 0.28);
   transform: translateY(-1px);
 }
 
 .client-btn-bookings:focus-visible {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 2px rgba(240, 90, 34, 0.25);
 }
 
@@ -6588,7 +6588,7 @@ button.client-name-text:hover {
 }
 
 .client-btn-more:focus-visible {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 2px rgba(240, 90, 34, 0.2);
 }
 
@@ -6654,7 +6654,7 @@ button.client-name-text:hover {
 .client-actions-dropdown button:focus-visible,
 .more-dropdown button:focus-visible {
   background: #F1F5F9;
-  outline: 2px solid #F05A22;
+  outline: 2px solid #F4510B;
   outline-offset: -2px;
 }
 
@@ -6784,9 +6784,9 @@ button.client-name-text:hover {
 }
 
 .page-num-btn.active-page {
-  background: #F05A22 !important;
+  background: #F4510B !important;
   color: #FFFFFF !important;
-  border-color: #F05A22 !important;
+  border-color: #F4510B !important;
   font-weight: 700;
 }
 
@@ -6985,7 +6985,7 @@ button.client-name-text:hover {
 .step-num-circle {
   width: 26px;
   height: 26px;
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   border-radius: 50%;
   font-size: 13px;
@@ -7036,7 +7036,7 @@ button.client-name-text:hover {
 }
 
 .form-field-group label .required-star {
-  color: #F05A22;
+  color: #F4510B;
   margin-left: 2px;
 }
 
@@ -7054,7 +7054,7 @@ button.client-name-text:hover {
 
 .field-input-box:focus {
   outline: none;
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -7087,7 +7087,7 @@ button.client-name-text:hover {
 }
 
 .field-prefix-wrap:focus-within {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -7145,13 +7145,13 @@ button.client-name-text:hover {
 }
 
 .tag-badge-pill .tag-close-btn:hover {
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .add-tag-btn {
   background: none;
   border: none;
-  color: #F05A22;
+  color: #F4510B;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
@@ -7172,7 +7172,7 @@ button.client-name-text:hover {
 }
 
 .invitation-textarea:focus {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -7194,7 +7194,7 @@ button.client-name-text:hover {
   height: 20px;
   border-radius: 50%;
   background: #FFF1E8;
-  color: #F05A22;
+  color: #F4510B;
   font-size: 11px;
   font-weight: 800;
   display: flex;
@@ -7229,7 +7229,7 @@ button.client-name-text:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #F05A22;
+  color: #F4510B;
   font-size: 13px;
   font-weight: 700;
   margin-bottom: 8px;
@@ -7272,7 +7272,7 @@ button.client-name-text:hover {
 .btn-send-invitation {
   height: 42px;
   padding: 0 24px;
-  background: #F05A22;
+  background: #F4510B;
   border: none;
   border-radius: 8px;
   color: #FFFFFF;
@@ -7454,7 +7454,7 @@ button.client-name-text:hover {
   height: 40px;
   border: none;
   color: #FFFFFF;
-  background: #F05A22;
+  background: #F4510B;
   border-radius: 8px;
   font-weight: 700;
   font-size: 13px;
@@ -7753,7 +7753,7 @@ button.client-name-text:hover {
 
 .edit-client-input:focus,
 .edit-client-select:focus {
-  border-color: var(--brand, #F05A22);
+  border-color: var(--brand, #F4510B);
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -7785,7 +7785,7 @@ button.client-name-text:hover {
 }
 
 .mobile-input-wrapper:focus-within {
-  border-color: var(--brand, #F05A22);
+  border-color: var(--brand, #F4510B);
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -7873,8 +7873,8 @@ button.client-name-text:hover {
 }
 
 .btn-edit-client-save {
-  background: var(--brand, #F05A22);
-  border: 1.5px solid var(--brand, #F05A22);
+  background: var(--brand, #F4510B);
+  border: 1.5px solid var(--brand, #F4510B);
   color: #FFFFFF;
   font-size: 13px;
   font-weight: 700;
@@ -7929,7 +7929,7 @@ button.client-name-text:hover {
 }
 
 .breadcrumb-link:hover {
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
 }
 
 .breadcrumb-sep {
@@ -8031,7 +8031,7 @@ button.client-name-text:hover {
 .btn-header-outline:hover {
   background: #F8FAFC;
   border-color: #94A3B8;
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
 }
 
 .btn-create-gold {
@@ -8039,7 +8039,7 @@ button.client-name-text:hover {
   align-items: center;
   gap: 8px;
   padding: 9px 18px;
-  background: var(--brand, #F05A22);
+  background: var(--brand, #F4510B);
   border: none;
   border-radius: 8px;
   font-size: 13.5px;
@@ -8081,7 +8081,7 @@ button.client-name-text:hover {
   width: 64px;
   height: 64px;
   border-radius: 16px;
-  background: linear-gradient(135deg, #F05A22 0%, #EA580C 100%);
+  background: linear-gradient(135deg, #F4510B 0%, #EA580C 100%);
   color: #FFFFFF;
   font-size: 28px;
   font-weight: 800;
@@ -8136,8 +8136,8 @@ button.client-name-text:hover {
 }
 
 .banner-contact-item:hover {
-  border-color: var(--brand, #F05A22);
-  color: var(--brand, #F05A22);
+  border-color: var(--brand, #F4510B);
+  color: var(--brand, #F4510B);
   background: #FFF7ED;
 }
 
@@ -8211,8 +8211,8 @@ button.client-name-text:hover {
 }
 
 .profile-tab-pill.active-tab {
-  color: var(--brand, #F05A22);
-  border-bottom-color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
+  border-bottom-color: var(--brand, #F4510B);
   font-weight: 700;
   background: rgba(240, 90, 34, 0.06);
 }
@@ -8347,13 +8347,13 @@ button.client-name-text:hover {
   border-radius: 6px;
   font-size: 12px;
   font-weight: 700;
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
 .btn-table-orange-sm:hover {
-  background: var(--brand, #F05A22);
+  background: var(--brand, #F4510B);
   color: #FFFFFF;
 }
 
@@ -8458,7 +8458,7 @@ button.client-name-text:hover {
   justify-content: center;
   gap: 8px;
   padding: 11px;
-  background: var(--brand, #F05A22);
+  background: var(--brand, #F4510B);
   color: #FFFFFF;
   border: none;
   border-radius: 8px;
@@ -8490,8 +8490,8 @@ button.client-name-text:hover {
 
 .btn-quick-action:hover {
   background: #FFFFFF;
-  border-color: var(--brand, #F05A22);
-  color: var(--brand, #F05A22);
+  border-color: var(--brand, #F4510B);
+  color: var(--brand, #F4510B);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
 }
 
@@ -8624,13 +8624,13 @@ button.client-name-text:hover {
   border-radius: 8px;
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
 .btn-view-map-pill:hover {
-  background: var(--brand, #F05A22);
+  background: var(--brand, #F4510B);
   color: #FFFFFF;
 }
 
@@ -8732,7 +8732,7 @@ button.client-name-text:hover {
 }
 
 .form-field-input:focus {
-  border-color: var(--brand, #F05A22);
+  border-color: var(--brand, #F4510B);
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -8767,7 +8767,7 @@ button.client-name-text:hover {
   align-items: center;
   gap: 6px;
   padding: 8px 18px;
-  background: var(--brand, #F05A22);
+  background: var(--brand, #F4510B);
   border: none;
   border-radius: 8px;
   font-size: 13px;
@@ -8914,7 +8914,7 @@ button.client-name-text:hover {
   align-items: center;
   gap: 8px;
   padding: 10px 20px;
-  background: var(--brand, #F05A22);
+  background: var(--brand, #F4510B);
   color: #FFFFFF;
   border: none;
   border-radius: 8px;
@@ -9040,7 +9040,7 @@ button.client-name-text:hover {
 }
 
 .client-search-input:focus {
-  border-color: var(--brand, #F05A22);
+  border-color: var(--brand, #F4510B);
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -9067,7 +9067,7 @@ button.client-name-text:hover {
 }
 
 .filter-select:focus {
-  border-color: var(--brand, #F05A22);
+  border-color: var(--brand, #F4510B);
 }
 
 .btn-filter-reset {
@@ -9095,7 +9095,7 @@ button.client-name-text:hover {
   align-items: center;
   gap: 6px;
   padding: 8px 16px;
-  background: var(--brand, #F05A22);
+  background: var(--brand, #F4510B);
   border: none;
   border-radius: 8px;
   font-size: 13px;
@@ -9142,8 +9142,8 @@ button.client-name-text:hover {
 
 .status-tab-btn.active-tab {
   background: rgba(240, 90, 34, 0.08);
-  border-color: var(--brand, #F05A22);
-  color: var(--brand, #F05A22);
+  border-color: var(--brand, #F4510B);
+  color: var(--brand, #F4510B);
   font-weight: 700;
 }
 
@@ -9239,7 +9239,7 @@ button.client-name-text:hover {
 .row-checkbox {
   width: 16px;
   height: 16px;
-  accent-color: var(--brand, #F05A22);
+  accent-color: var(--brand, #F4510B);
   cursor: pointer;
 }
 
@@ -9559,7 +9559,7 @@ button.client-name-text:hover {
   width: 100%;
   padding: 9px 14px;
   background: #FFFFFF;
-  color: #F05A22;
+  color: #F4510B;
   border: 1px solid #FDBA74;
   border-radius: 8px;
   font-size: 12.5px;
@@ -9571,7 +9571,7 @@ button.client-name-text:hover {
 
 .btn-peek-secondary:hover {
   background: #FFF7ED;
-  border-color: #F05A22;
+  border-color: #F4510B;
 }
 
 .btn-copy-chip {
@@ -9638,7 +9638,7 @@ button.client-name-text:hover {
 
 .dropdown-action-btn:hover {
   background: #F8FAFC;
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
 }
 
 .dropdown-divider {
@@ -9790,7 +9790,7 @@ button.client-name-text:hover {
 }
 
 .doc-upload-dropzone:hover {
-  border-color: var(--brand, #F05A22);
+  border-color: var(--brand, #F4510B);
   background: #FFF7ED;
 }
 
@@ -10054,8 +10054,8 @@ button.client-name-text:hover {
 
 .doc-actions-dual-btn .btn-table-action:hover {
   background: #F8FAFC;
-  border-color: var(--brand, #F05A22);
-  color: var(--brand, #F05A22);
+  border-color: var(--brand, #F4510B);
+  color: var(--brand, #F4510B);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
 }
 
@@ -10093,7 +10093,7 @@ button.client-name-text:hover {
 }
 
 .crumb-root:hover {
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
 }
 
 .crumb-sep {
@@ -10216,7 +10216,7 @@ button.client-name-text:hover {
   justify-content: center;
   gap: 7px;
   padding: 9px 18px;
-  background: var(--brand, #F05A22);
+  background: var(--brand, #F4510B);
   color: #FFFFFF;
   border: none;
   border-radius: 8px;
@@ -10292,7 +10292,7 @@ button.client-name-text:hover {
 
 .menu-item:hover {
   background: #F8FAFC;
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
 }
 
 .menu-item.danger {
@@ -10356,7 +10356,7 @@ button.client-name-text:hover {
 .banner-id {
   font-size: 12px;
   font-family: var(--font-mono, monospace);
-  color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
   font-weight: 700;
   margin: 0 0 6px 0;
 }
@@ -10457,8 +10457,8 @@ button.client-name-text:hover {
 }
 
 .vendor-tab-item.active {
-  color: var(--brand, #F05A22);
-  border-bottom-color: var(--brand, #F05A22);
+  color: var(--brand, #F4510B);
+  border-bottom-color: var(--brand, #F4510B);
   font-weight: 700;
   background: rgba(240, 90, 34, 0.06);
 }
@@ -10658,7 +10658,7 @@ button.client-name-text:hover {
   height: 68px;
   border-radius: 20px;
   background: linear-gradient(135deg, #FFF7ED 0%, #FFEDD5 100%);
-  color: #F05A22;
+  color: #F4510B;
   border: 1px solid #FED7AA;
   display: flex;
   align-items: center;
@@ -10724,13 +10724,13 @@ button.client-name-text:hover {
 .client-pagination-bar .pagination-btn:hover:not(:disabled) {
   background: #F8FAFC;
   border-color: #CBD5E1;
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .client-pagination-bar .pagination-btn.active {
-  background: #F05A22 !important;
+  background: #F4510B !important;
   color: #FFFFFF !important;
-  border-color: #F05A22 !important;
+  border-color: #F4510B !important;
   box-shadow: 0 2px 8px rgba(240, 90, 34, 0.25);
 }
 
@@ -10831,7 +10831,7 @@ button.client-name-text:hover {
 }
 
 .vv-breadcrumbs button:hover {
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .vv-title-row {
@@ -10860,7 +10860,7 @@ button.client-name-text:hover {
 .vv-back-btn:hover {
   background: #F8FAFC;
   border-color: #CBD5E1;
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .vv-title {
@@ -10895,7 +10895,7 @@ button.client-name-text:hover {
 .vv-btn-outline:hover {
   border-color: #CBD5E1;
   background: #F8FAFC;
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .vv-body-container {
@@ -10926,7 +10926,7 @@ button.client-name-text:hover {
   height: 72px;
   border-radius: 16px;
   background: linear-gradient(135deg, #FFF7ED 0%, #FFEDD5 100%);
-  color: #F05A22;
+  color: #F4510B;
   border: 1px solid #FED7AA;
   display: flex;
   align-items: center;
@@ -11038,8 +11038,8 @@ button.client-name-text:hover {
 }
 
 .vv-edit-btn:hover {
-  color: #F05A22;
-  border-color: #F05A22;
+  color: #F4510B;
+  border-color: #F4510B;
 }
 
 /* Tabs Bar */
@@ -11068,8 +11068,8 @@ button.client-name-text:hover {
 }
 
 .vv-tab-btn.active {
-  color: #F05A22;
-  border-bottom-color: #F05A22;
+  color: #F4510B;
+  border-bottom-color: #F4510B;
 }
 
 /* Documents Section */
@@ -11220,7 +11220,7 @@ button.client-name-text:hover {
   justify-content: center;
   gap: 6px;
   padding: 8px 14px;
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   border: none;
   border-radius: 8px;
@@ -11460,7 +11460,7 @@ button.client-name-text:hover {
   border-radius: 12px;
   background: #FFF7ED;
   border: 1px solid #FED7AA;
-  color: #F05A22;
+  color: #F4510B;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -11515,8 +11515,8 @@ button.client-name-text:hover {
 }
 
 .audit-tab-btn.active {
-  color: #F05A22;
-  border-bottom-color: #F05A22;
+  color: #F4510B;
+  border-bottom-color: #F4510B;
 }
 
 .audit-modal-body {
@@ -11565,7 +11565,7 @@ button.client-name-text:hover {
 
 .licence-card-gov-emblem strong {
   font-size: 13px;
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .licence-card-state {
@@ -11649,7 +11649,7 @@ button.client-name-text:hover {
   width: 14px;
   height: 10px;
   border-radius: 2px;
-  background: #F05A22;
+  background: #F4510B;
 }
 
 .licence-qr-text {
@@ -11898,7 +11898,7 @@ button.client-name-text:hover {
 
 .slip-control-btn:hover {
   background: rgba(255, 255, 255, 0.18);
-  color: #F45325;
+  color: #F4510B;
 }
 
 /* 4. Live Discrepancy Alert Banner */
@@ -12115,7 +12115,7 @@ button.client-name-text:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   border: none;
   border-radius: 8px;
@@ -12195,7 +12195,7 @@ button.client-name-text:hover {
 
 .bulk-count-badge {
   background: rgba(240, 90, 34, 0.22);
-  color: #F05A22;
+  color: #F4510B;
   border: 1px solid rgba(240, 90, 34, 0.4);
   padding: 3px 12px;
   border-radius: 9999px;
@@ -12323,7 +12323,7 @@ button.client-name-text:hover {
 .filter-clear-all-action {
   background: none;
   border: none;
-  color: #F05A22;
+  color: #F4510B;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
@@ -12423,11 +12423,11 @@ button.client-name-text:hover {
 }
 
 .th-sortable-button:hover {
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .th-sortable-button.active-sort {
-  color: #F05A22;
+  color: #F4510B;
   font-weight: 800;
 }
 
@@ -12463,7 +12463,7 @@ button.client-name-text:hover {
 
 .import-dropzone:hover,
 .import-dropzone.drag-active {
-  border-color: #F05A22;
+  border-color: #F4510B;
   background: #FFF7ED;
 }
 
@@ -12545,7 +12545,7 @@ button.client-name-text:hover {
 
 .edit-form-input:focus,
 .edit-form-select:focus {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -12655,8 +12655,8 @@ button.client-name-text:hover {
 
 .stepper-step.active .stepper-circle {
   background: #FFF1E8;
-  color: #F05A22;
-  border-color: #F05A22;
+  color: #F4510B;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.15);
 }
 
@@ -12723,7 +12723,7 @@ button.client-name-text:hover {
   width: 38px;
   height: 38px;
   border-radius: 10px;
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   font-weight: 800;
   font-size: 15px;
@@ -12771,7 +12771,7 @@ button.client-name-text:hover {
 }
 
 .form-field-label .req {
-  color: #F05A22;
+  color: #F4510B;
   margin-left: 2px;
 }
 
@@ -12798,7 +12798,7 @@ button.client-name-text:hover {
 
 .form-text-input:focus,
 .form-select-input:focus {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -12847,7 +12847,7 @@ button.client-name-text:hover {
 }
 
 .phone-input-group:focus-within {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -12895,7 +12895,7 @@ button.client-name-text:hover {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   border: none;
   border-radius: 8px;
@@ -12977,7 +12977,7 @@ button.client-name-text:hover {
   height: 28px;
   border-radius: 8px;
   background: #FFF1E8;
-  color: #F05A22;
+  color: #F4510B;
   font-weight: 800;
   font-size: 12px;
   display: flex;
@@ -13070,7 +13070,7 @@ button.client-name-text:hover {
   left: 0;
   right: 0;
   height: 3px;
-  background: linear-gradient(90deg, #F05A22 0%, #FF8A50 50%, #F05A22 100%);
+  background: linear-gradient(90deg, #F4510B 0%, #FF8A50 50%, #F4510B 100%);
   z-index: 3;
 }
 
@@ -13141,8 +13141,8 @@ button.client-name-text:hover {
   gap: 8px;
   height: 42px;
   padding: 0 22px;
-  background: #F05A22;
-  border: 1px solid #F05A22;
+  background: #F4510B;
+  border: 1px solid #F4510B;
   border-radius: 9px;
   font-size: 13.5px;
   font-weight: 700;
@@ -13189,8 +13189,8 @@ button.client-name-text:hover {
 }
 
 .vendor-directory-page-wrapper .kpi-stat-card.active-border {
-  border-color: #F05A22;
-  box-shadow: 0 0 0 1.5px #F05A22, 0 4px 12px rgba(240, 90, 34, 0.12);
+  border-color: #F4510B;
+  box-shadow: 0 0 0 1.5px #F4510B, 0 4px 12px rgba(240, 90, 34, 0.12);
 }
 
 .vendor-directory-page-wrapper .kpi-avatar-squircle {
@@ -13205,7 +13205,7 @@ button.client-name-text:hover {
 
 .vendor-directory-page-wrapper .kpi-avatar-squircle.orange {
   background: rgba(240, 90, 34, 0.1);
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .vendor-directory-page-wrapper .kpi-avatar-squircle.green {
@@ -13247,7 +13247,7 @@ button.client-name-text:hover {
 }
 
 .vendor-directory-page-wrapper .kpi-stat-card:hover .kpi-chevron {
-  color: #F05A22;
+  color: #F4510B;
   transform: translateX(2px);
 }
 
@@ -13315,7 +13315,7 @@ button.client-name-text:hover {
 }
 
 .vendor-directory-page-wrapper .client-search-input:focus {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -13344,7 +13344,7 @@ button.client-name-text:hover {
 }
 
 .vendor-directory-page-wrapper .filter-dropdown:focus {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.12);
 }
 
@@ -13633,7 +13633,7 @@ button.client-name-text:hover {
 }
 
 .vendor-id-copy-btn:hover {
-  color: #F05A22;
+  color: #F4510B;
   background: rgba(240, 90, 34, 0.08);
 }
 
@@ -13674,7 +13674,7 @@ button.client-name-text:hover {
 }
 
 .vendor-name-centered:hover {
-  color: #F05A22;
+  color: #F4510B;
 }
 
 .vendor-pan-sub {
@@ -13726,7 +13726,7 @@ button.client-name-text:hover {
 }
 
 .vendor-location-icon {
-  color: #F05A22;
+  color: #F4510B;
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -13813,7 +13813,7 @@ button.client-name-text:hover {
   margin-top: 4px;
   font-size: 12px;
   font-weight: 700;
-  color: #F05A22;
+  color: #F4510B;
   cursor: pointer;
   text-align: left;
 }
@@ -14000,7 +14000,7 @@ button.client-name-text:hover {
 
 .booking-search-input:focus {
   outline: none;
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 2px rgba(240, 90, 34, 0.15);
 }
 
@@ -14034,7 +14034,7 @@ button.client-name-text:hover {
 
 .booking-filter-select:focus {
   outline: none;
-  border-color: #F05A22;
+  border-color: #F4510B;
 }
 
 .booking-table-scroll-wrap {
@@ -14104,7 +14104,7 @@ button.client-name-text:hover {
 .booking-id-text {
   font-family: var(--font-mono, monospace);
   font-weight: 700;
-  color: #F05A22;
+  color: #F4510B;
   text-decoration: none;
 }
 
@@ -14215,8 +14215,8 @@ button.client-name-text:hover {
 
 .btn-view-booking-pill:hover {
   background: #F8FAFC;
-  border-color: #F05A22;
-  color: #F05A22;
+  border-color: #F4510B;
+  color: #F4510B;
 }
 
 .booking-pagination-footer {
@@ -14308,7 +14308,7 @@ button.client-name-text:hover {
   border-radius: 7px;
   font-size: 13px;
   font-weight: 600;
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   border: none;
   cursor: pointer;
@@ -14388,7 +14388,7 @@ button.client-name-text:hover {
   left: 0;
   right: 0;
   height: 3px;
-  background: linear-gradient(90deg, #F05A22 0%, #FF8A50 50%, #F05A22 100%);
+  background: linear-gradient(90deg, #F4510B 0%, #FF8A50 50%, #F4510B 100%);
   z-index: 3;
 }
 
@@ -14436,8 +14436,8 @@ button.client-name-text:hover {
   gap: 8px;
   height: 42px;
   padding: 0 22px;
-  background: #F05A22;
-  border: 1px solid #F05A22;
+  background: #F4510B;
+  border: 1px solid #F4510B;
   border-radius: 9px;
   font-size: 13.5px;
   font-weight: 700;
@@ -14491,7 +14491,7 @@ button.client-name-text:hover {
 }
 
 .directory-kpi-card.active-kpi {
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 2px rgba(240, 90, 34, 0.15), 0 4px 12px rgba(15, 23, 42, 0.08);
 }
 
@@ -14649,8 +14649,8 @@ button.client-name-text:hover {
   gap: 6px;
   height: 40px;
   padding: 0 18px;
-  background: #F05A22;
-  border: 1px solid #F05A22;
+  background: #F4510B;
+  border: 1px solid #F4510B;
   border-radius: 8px;
   font-size: 13px;
   font-weight: 600;
@@ -14699,7 +14699,7 @@ button.client-name-text:hover {
 
 .directory-tab-btn.active {
   background: #FFF7ED;
-  color: #F05A22;
+  color: #F4510B;
   border-color: #FDBA74;
 }
 
@@ -14774,7 +14774,7 @@ button.client-name-text:hover {
 }
 
 .directory-table-scroll-container::-webkit-scrollbar-thumb:hover {
-  background: #F05A22;
+  background: #F4510B;
 }
 
 .directory-table {
@@ -15999,14 +15999,14 @@ button.client-name-text:hover {
 
 .table-action-square-btn:focus-visible {
   outline: none;
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 2px rgba(240, 90, 34, 0.2);
 }
 
 .table-action-square-btn.active {
   background: #FFF7ED;
-  border-color: #F05A22;
-  color: #F05A22;
+  border-color: #F4510B;
+  color: #F4510B;
 }
 
 /* Edit Vehicle Modal premium styles matching Client Management */
@@ -16103,7 +16103,7 @@ button.client-name-text:hover {
 .edit-veh-input:focus,
 .edit-veh-select:focus {
   outline: none;
-  border-color: #F05A22;
+  border-color: #F4510B;
   box-shadow: 0 0 0 3px rgba(240, 90, 34, 0.15);
 }
 
@@ -16210,8 +16210,8 @@ button.client-name-text:hover {
 
 .driver-workflow-step.step-active {
   background: #FFF8F5;
-  border-color: #F05A22;
-  box-shadow: 0 0 0 1px #F05A22;
+  border-color: #F4510B;
+  box-shadow: 0 0 0 1px #F4510B;
 }
 
 .driver-workflow-step-num {
@@ -16234,7 +16234,7 @@ button.client-name-text:hover {
 }
 
 .driver-workflow-step.step-active .driver-workflow-step-num {
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
 }
 
@@ -16287,7 +16287,7 @@ button.client-name-text:hover {
   width: 36px;
   height: 36px;
   border-radius: 8px;
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   display: flex;
   align-items: center;
@@ -16305,7 +16305,7 @@ button.client-name-text:hover {
 }
 
 .btn-action-panel-primary {
-  background: #F05A22;
+  background: #F4510B;
   color: #FFFFFF;
   border: none;
   border-radius: 6px;
@@ -16502,7 +16502,7 @@ button.client-name-text:hover {
   justify-content: center;
   background: rgba(240, 90, 34, 0.18);
   border: 1px solid rgba(240, 90, 34, 0.35);
-  color: #F05A22;
+  color: #F4510B;
   flex-shrink: 0;
 }
 
@@ -16637,7 +16637,7 @@ button.client-name-text:hover {
 
 .vdir-verify-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #F05A22 0%, #10B981 100%);
+  background: linear-gradient(90deg, #F4510B 0%, #10B981 100%);
   border-radius: 999px;
   transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -16787,8 +16787,8 @@ button.client-name-text:hover {
 }
 
 .vdir-doc-preview-btn:hover {
-  background: #F05A22;
-  border-color: #F05A22;
+  background: #F4510B;
+  border-color: #F4510B;
   color: #FFFFFF;
 }
 
@@ -16880,7 +16880,7 @@ button.client-name-text:hover {
   font-size: 12.5px;
   font-weight: 700;
   color: #FFFFFF;
-  background: #F05A22;
+  background: #F4510B;
   border: none;
   border-radius: 9px;
   cursor: pointer;
@@ -17029,7 +17029,7 @@ button.client-name-text:hover {
   padding: 9px 20px !important;
   border-radius: 8px !important;
   border: none !important;
-  background: #F05A22 !important;
+  background: #F4510B !important;
   font-size: 13px !important;
   font-weight: 600 !important;
   color: #FFFFFF !important;
@@ -17091,4 +17091,253 @@ button.client-name-text:hover {
 .driver-menu-item.danger:hover {
   background: #FEF2F2;
   color: #DC2626;
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   EXECUTIVE ADMIN DASHBOARD MODERNIZATION (ORANGE BRAND SYSTEM #F4510B)
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.hero-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #FFF7ED;
+  border: 1px solid rgba(244, 81, 11, 0.25);
+  padding: 4px 12px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #F4510B;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.live-pulsing-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #F4510B;
+  box-shadow: 0 0 0 0 rgba(244, 81, 11, 0.7);
+  animation: liveDotPulse 2s infinite;
+}
+
+@keyframes liveDotPulse {
+  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(244, 81, 11, 0.7); }
+  70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(244, 81, 11, 0); }
+  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(244, 81, 11, 0); }
+}
+
+.dropdown-item-icon-box {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #FFF7ED;
+  border: 1px solid rgba(244, 81, 11, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* ── Modern 8 KPI Cards Grid ── */
+.kpi-cards-grid {
+  display: grid !important;
+  grid-template-columns: repeat(4, 1fr) !important;
+  gap: 16px !important;
+}
+
+@media (min-width: 1536px) {
+  .kpi-cards-grid {
+    grid-template-columns: repeat(8, 1fr) !important;
+  }
+}
+
+@media (max-width: 1024px) {
+  .kpi-cards-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .kpi-cards-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+.kpi-metric-card {
+  position: relative !important;
+  background: #FFFFFF !important;
+  border: 1px solid #E2E8F0 !important;
+  border-radius: 14px !important;
+  padding: 16px 16px 14px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.04) !important;
+  cursor: pointer !important;
+  overflow: hidden !important;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.kpi-metric-card:hover {
+  transform: translateY(-2px) !important;
+  border-color: #F4510B !important;
+  box-shadow: 0 10px 24px -4px rgba(244, 81, 11, 0.12), 0 2px 4px -1px rgba(0, 0, 0, 0.04) !important;
+}
+
+.kpi-metric-card .kpi-icon-square {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 10px !important;
+  background: #FFF7ED !important;
+  border: 1px solid rgba(244, 81, 11, 0.15) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: #F4510B !important;
+  transition: transform 0.2s ease !important;
+}
+
+.kpi-metric-card:hover .kpi-icon-square {
+  transform: scale(1.06) !important;
+}
+
+.kpi-metric-card .kpi-arrow-circle {
+  width: 24px !important;
+  height: 24px !important;
+  border-radius: 50% !important;
+  background: #F8FAFC !important;
+  border: 1px solid #E2E8F0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: #94A3B8 !important;
+  transition: all 0.2s ease !important;
+}
+
+.kpi-metric-card:hover .kpi-arrow-circle {
+  background: #F4510B !important;
+  border-color: #F4510B !important;
+  color: #FFFFFF !important;
+}
+
+.kpi-metric-card .kpi-arrow-circle svg {
+  color: inherit !important;
+  stroke: currentColor !important;
+}
+
+.kpi-metric-card .kpi-card-bottom {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 3px !important;
+}
+
+.kpi-metric-card .kpi-card-label {
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  color: #64748B !important;
+}
+
+.kpi-metric-card .kpi-card-value {
+  font-size: 22px !important;
+  font-weight: 800 !important;
+  color: #0F172A !important;
+  letter-spacing: -0.02em !important;
+  line-height: 1.2 !important;
+}
+
+.kpi-metric-card .kpi-card-subtext {
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  color: #94A3B8 !important;
+}
+
+/* Hide legacy curve decor on cards */
+.kpi-card-curve-decor {
+  display: none !important;
+}
+
+/* ── Modern Bottom Quick Actions & Useful Links ── */
+.action-tile-btn {
+  background: #FFFFFF !important;
+  border: 1px solid #E2E8F0 !important;
+  border-radius: 12px !important;
+  padding: 14px 10px 12px !important;
+  min-height: 104px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  cursor: pointer !important;
+  text-align: center !important;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.action-tile-btn:hover {
+  transform: translateY(-2px) !important;
+  border-color: #F4510B !important;
+  box-shadow: 0 8px 20px -3px rgba(244, 81, 11, 0.12) !important;
+}
+
+.action-tile-btn .action-tile-icon {
+  width: 40px !important;
+  height: 40px !important;
+  border-radius: 10px !important;
+  background: #FFF7ED !important;
+  border: 1px solid rgba(244, 81, 11, 0.18) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: #F4510B !important;
+}
+
+.action-tile-btn:hover .action-tile-icon {
+  transform: scale(1.08) !important;
+}
+
+.action-tile-btn .action-tile-label {
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  color: #0F172A !important;
+}
+
+.action-tile-btn .action-tile-subtext {
+  font-size: 10.5px !important;
+  font-weight: 500 !important;
+  color: #94A3B8 !important;
+}
+
+.useful-link-tile {
+  background: #FFFFFF !important;
+  border: 1px solid #E2E8F0 !important;
+  border-radius: 12px !important;
+  padding: 12px 14px !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  cursor: pointer !important;
+  transition: all 0.2s ease !important;
+}
+
+.useful-link-tile:hover {
+  transform: translateY(-2px) !important;
+  border-color: #F4510B !important;
+  box-shadow: 0 6px 18px -3px rgba(244, 81, 11, 0.1) !important;
+}
+
+.useful-link-tile .useful-link-icon {
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 8px !important;
+  background: #FFF7ED !important;
+  border: 1px solid rgba(244, 81, 11, 0.15) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: #F4510B !important;
+  flex-shrink: 0 !important;
 }

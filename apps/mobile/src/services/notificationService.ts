@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform, PermissionsAndroid, Alert, NativeModules } from 'react-native';
-import messaging from '@react-native-firebase/messaging';
+// Native Firebase messaging module will be safely obtained dynamically without crashing if not linked
 import { MobileRole, AppNotificationItem } from '../types';
 import { authService, getBackendApiUrl } from './authService';
 import {
@@ -22,6 +22,32 @@ export {
   VENDOR_NOTIFICATIONS,
   DRIVER_NOTIFICATIONS,
 };
+
+// Safely obtain native Firebase messaging module without crashing if not linked or running in Expo Go
+let cachedMessaging: any = null;
+let messagingAttempted = false;
+
+function getMessagingModule(): any {
+  if (messagingAttempted) {
+    return cachedMessaging;
+  }
+  messagingAttempted = true;
+  if (!NativeModules || !NativeModules.RNFBAppModule) {
+    cachedMessaging = null;
+    return null;
+  }
+  try {
+    const mod = require('@react-native-firebase/messaging');
+    cachedMessaging = mod?.default || mod;
+  } catch (err: any) {
+    console.warn(
+      '[NotificationService] Native Firebase messaging module unavailable (e.g. running in Expo Go or APK needs rebuild):',
+      err?.message || err
+    );
+    cachedMessaging = null;
+  }
+  return cachedMessaging;
+}
 
 const { PushNotificationModule } = NativeModules;
 
@@ -188,7 +214,6 @@ class MobileNotificationService {
       return { success: false, message: err.message };
     }
   }
-
   /**
    * Request permission & initialize real FCM device token registration
    */
@@ -201,13 +226,16 @@ class MobileNotificationService {
 
       let token: string | null = null;
       try {
-        const authStatus = await messaging().requestPermission();
-        const enabled =
-          authStatus === messaging.AuthorizationStatus.AUTHORIZED ||
-          authStatus === messaging.AuthorizationStatus.PROVISIONAL;
-        if (enabled) {
-          token = await messaging().getToken();
-          console.log('[NotificationService] Real FCM device token obtained:', token?.substring(0, 20) + '...');
+        const messaging = getMessagingModule();
+        if (typeof messaging === 'function') {
+          const authStatus = await messaging().requestPermission();
+          const enabled =
+            authStatus === messaging.AuthorizationStatus?.AUTHORIZED ||
+            authStatus === messaging.AuthorizationStatus?.PROVISIONAL;
+          if (enabled) {
+            token = await messaging().getToken();
+            console.log('[NotificationService] Real FCM device token obtained:', token?.substring(0, 20) + '...');
+          }
         }
       } catch (fcmErr: any) {
         console.warn('[NotificationService] Native FCM token request notice:', fcmErr?.message);
@@ -243,8 +271,9 @@ class MobileNotificationService {
    */
   setupForegroundHandler(onNotification?: (notification: any) => void): () => void {
     try {
+      const messaging = getMessagingModule();
       if (typeof messaging === 'function') {
-        const unsubscribe = messaging().onMessage(async (remoteMessage) => {
+        const unsubscribe = messaging().onMessage(async (remoteMessage: any) => {
           console.log('[NotificationService] Foreground FCM message received:', remoteMessage);
           const rawTitle = remoteMessage?.notification?.title || remoteMessage?.data?.title;
           const rawBody = remoteMessage?.notification?.body || remoteMessage?.data?.body;
@@ -260,9 +289,9 @@ class MobileNotificationService {
         });
         return unsubscribe;
       }
-      return () => {};
+      return () => { };
     } catch {
-      return () => {};
+      return () => { };
     }
   }
 
@@ -345,7 +374,7 @@ class MobileNotificationService {
           parsed.count = (parsed.count || 1) + 1;
           parsed.lastSeenAt = new Date().toISOString();
           await AsyncStorage.setItem(historyKey, JSON.stringify(parsed));
-        } catch {}
+        } catch { }
       }
     } catch {
       isFirstTime = false;
@@ -418,7 +447,7 @@ class MobileNotificationService {
         try {
           const currentSession = await authService.getCurrentSession();
           effectiveToken = currentSession?.token || (currentSession?.userId ? `${currentSession.userId}_${currentSession.createdAt}` : undefined);
-        } catch {}
+        } catch { }
       }
 
       const sessionWelcomeKey = effectiveToken ? `@necl_welcome_shown_session_${effectiveToken}` : null;
@@ -455,7 +484,7 @@ class MobileNotificationService {
           // Optionally send push notification to device via backend if token is available
           const token = await this.getStoredToken();
           if (token) {
-            this.sendPushNotificationDirect(token, title, subtitle).catch(() => {});
+            this.sendPushNotificationDirect(token, title, subtitle).catch(() => { });
           }
         }
       }
@@ -572,7 +601,7 @@ class MobileNotificationService {
     if (token) {
       try {
         await this.sendPushNotificationDirect(token, title, body);
-      } catch {}
+      } catch { }
     }
 
     return { success: true, message: 'System push notification delivered.' };
@@ -613,7 +642,7 @@ class MobileNotificationService {
     // 3. Dispatch over the air to backend/FCM if device push token exists
     const token = await this.getStoredToken();
     if (token) {
-      this.sendPushNotificationDirect(token, item.title, item.subtitle).catch(() => {});
+      this.sendPushNotificationDirect(token, item.title, item.subtitle).catch(() => { });
     }
 
     return item;

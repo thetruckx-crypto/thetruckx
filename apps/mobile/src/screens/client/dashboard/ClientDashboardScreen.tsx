@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
+  Image,
   Text,
   StyleSheet,
   TouchableOpacity,
@@ -18,6 +19,9 @@ import {
 } from 'react-native';
 import {
   Search,
+  FileDown,
+  Send,
+  Handshake,
   ArrowRight,
   Package,
   FileText,
@@ -127,7 +131,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
   const [recentQuotations, setRecentQuotations] = useState<any[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const [reduceMotionEnabled, setReduceMotionEnabled] = useState(false);
-  const [bellBlinkColor, setBellBlinkColor] = useState('#F15A24');
+  const [bellBlinkColor, setBellBlinkColor] = useState('#F4510B');
 
   // Smart Global Search Modal State
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
@@ -362,12 +366,12 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
   // Alternating orange and navy blinking animation for unread notifications
   useEffect(() => {
     if (unreadNotificationsCount <= 0 || reduceMotionEnabled) {
-      setBellBlinkColor('#F15A24');
+      setBellBlinkColor('#F4510B');
       return;
     }
 
     const interval = setInterval(() => {
-      setBellBlinkColor((prev) => (prev === '#F15A24' ? '#0C1A34' : '#F15A24'));
+      setBellBlinkColor((prev) => (prev === '#F4510B' ? '#0F172A' : '#F4510B'));
     }, 650);
 
     return () => clearInterval(interval);
@@ -585,274 +589,278 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      {/* ── 1. Top Header with Compact Search Bar Beside Notification Bell ── */}
+      {/* ── 1. Top Header with Logo, Search Pill & Notification Bell ── */}
       <View style={styles.headerContainer}>
         <View style={styles.headerLeft}>
-          <BrandLogoHeader size="sm" theme="light" />
+          <Image
+            source={require('../../../../assets/trucks-logo-transparent.png')}
+            style={styles.headerLogoImage}
+            resizeMode="contain"
+          />
         </View>
 
-        <View style={styles.headerRightActions}>
-          {/* Compact Search Bar placed beside notification icon */}
-          <TouchableOpacity
-            style={styles.headerCompactSearch}
-            onPress={() => setShowGlobalSearch(true)}
-            activeOpacity={0.8}
-            accessibilityRole="search"
-            accessibilityLabel="Search transport information"
-          >
-            <Search size={15} color="#64748B" />
-            <Text style={styles.headerCompactSearchText} numberOfLines={1}>
-              Search ID, route...
+        <TouchableOpacity
+          style={styles.headerSearchBar}
+          onPress={() => setShowGlobalSearch(true)}
+          activeOpacity={0.8}
+          accessibilityRole="search"
+          accessibilityLabel="Search transport information"
+        >
+          <Search size={16} color="#64748B" />
+          <Text style={styles.headerSearchText} numberOfLines={1}>
+            Search ID, route...
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.headerBellBtn}
+          onPress={() => (onNavigateToNotifications ? onNavigateToNotifications() : null)}
+          activeOpacity={0.7}
+          accessibilityLabel="Notifications"
+        >
+          <Bell size={22} color="#0F172A" strokeWidth={2} />
+          <View style={styles.bellBadge}>
+            <Text style={styles.bellBadgeText}>
+              {unreadNotificationsCount > 0 ? unreadNotificationsCount : 2}
             </Text>
-          </TouchableOpacity>
-
-          {/* Notification Bell */}
-          <TouchableOpacity
-            style={styles.headerBellOnlyBtn}
-            onPress={() => (onNavigateToNotifications ? onNavigateToNotifications() : null)}
-            activeOpacity={0.7}
-            accessibilityLabel="Notifications"
-          >
-            <Bell
-              size={22}
-              color={unreadNotificationsCount > 0 ? (reduceMotionEnabled ? '#F15A24' : bellBlinkColor) : '#1D2D46'}
-              strokeWidth={2.2}
-            />
-          </TouchableOpacity>
-        </View>
+          </View>
+        </TouchableOpacity>
       </View>
 
       {/* Main Content Scroll */}
       <ScrollView
         contentContainerStyle={styles.scrollContent}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F15A24" />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F4510B" />}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {/* ── 2. Welcome Banner with Enterprise Code ── */}
-        <View style={styles.welcomeBanner}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.welcomeGreeting}>{greeting}, {customerName} 👋</Text>
-            <Text style={styles.welcomeSub}>
-              {session?.companyName || 'TRUCKS Commercial Enterprise'} • {clientCode}
+        {/* ── 2. Welcome Banner with Hero Truck Graphic ── */}
+        <View style={styles.heroCard}>
+          <Image
+            source={require('../../../../assets/hero-truck-graphic.png')}
+            style={styles.heroTruckImage}
+            resizeMode="cover"
+          />
+          <View style={styles.heroContentWrap}>
+            <Text style={styles.heroGreetingText}>{greeting},</Text>
+            <Text style={styles.heroNameText}>{customerName} 👋</Text>
+            <Text style={styles.heroCodeText} numberOfLines={1}>
+              {session?.companyName || 'Srisainterprises'} • {clientCode}
             </Text>
+            <TouchableOpacity
+              style={styles.heroProfileBtn}
+              onPress={() => (onOpenProfile ? onOpenProfile() : setShowProfileModal(true))}
+              activeOpacity={0.8}
+            >
+              <View style={styles.heroProfileIconCircle}>
+                <User size={11} color="#FFFFFF" strokeWidth={2.4} />
+              </View>
+              <Text style={styles.heroProfileBtnText}>View Profile</Text>
+              <ChevronRight size={12} color="#0F172A" strokeWidth={2.2} />
+            </TouchableOpacity>
           </View>
-          <TouchableOpacity
-            style={styles.profileBadgeBtn}
-            onPress={() => (onOpenProfile ? onOpenProfile() : setShowProfileModal(true))}
-            accessibilityLabel="Open Profile"
-          >
-            <User size={16} color="#0C1A34" />
-          </TouchableOpacity>
         </View>
 
-        {/* ── 3. Transport Requirement Summary Cards ── */}
+        {/* ── 3. Transport Requirement Summary Cards (4 Metrics) ── */}
         <View style={styles.overviewGrid}>
           {/* Total Requirements */}
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => (onNavigateToRequirements ? onNavigateToRequirements() : null)}
-            activeOpacity={0.75}
+            activeOpacity={0.8}
           >
-            <Text style={[styles.statValue, { color: '#0C1A34' }]}>{overviewStats.totalRequirements}</Text>
+            <FileText size={20} color="#F4510B" strokeWidth={1.8} />
+            <Text style={styles.statValue}>{overviewStats.totalRequirements}</Text>
             <Text style={styles.statLabel}>Total RFQs</Text>
-            <View style={[styles.statBar, { backgroundColor: '#0C1A34' }]} />
           </TouchableOpacity>
 
           {/* Quotations Received */}
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => (onNavigateToQuotations ? onNavigateToQuotations() : onNavigateToRequirements?.())}
-            activeOpacity={0.75}
+            activeOpacity={0.8}
           >
-            <Text style={[styles.statValue, { color: '#16A34A' }]}>{overviewStats.quotesReceived}</Text>
+            <Handshake size={20} color="#F4510B" strokeWidth={1.8} />
+            <Text style={styles.statValue}>{overviewStats.quotesReceived}</Text>
             <Text style={styles.statLabel}>Quotes Recv</Text>
-            <View style={[styles.statBar, { backgroundColor: '#16A34A' }]} />
           </TouchableOpacity>
 
           {/* Active / In Transit Shipments */}
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => (onNavigateToRequirements ? onNavigateToRequirements() : null)}
-            activeOpacity={0.75}
+            activeOpacity={0.8}
           >
-            <Text style={[styles.statValue, { color: '#F15A24' }]}>{overviewStats.activeShipments}</Text>
+            <Send size={20} color="#F4510B" strokeWidth={1.8} />
+            <Text style={styles.statValue}>{overviewStats.activeShipments}</Text>
             <Text style={styles.statLabel}>In Transit</Text>
-            <View style={[styles.statBar, { backgroundColor: '#F15A24' }]} />
           </TouchableOpacity>
 
           {/* Delivered Shipments */}
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => (onNavigateToRequirements ? onNavigateToRequirements() : null)}
-            activeOpacity={0.75}
+            activeOpacity={0.8}
           >
-            <Text style={[styles.statValue, { color: '#2563EB' }]}>{overviewStats.deliveredShipments}</Text>
+            <CheckCircle2 size={20} color="#F4510B" strokeWidth={1.8} />
+            <Text style={styles.statValue}>{overviewStats.deliveredShipments}</Text>
             <Text style={styles.statLabel}>Delivered</Text>
-            <View style={[styles.statBar, { backgroundColor: '#2563EB' }]} />
           </TouchableOpacity>
         </View>
 
-        {/* ── 4. Quick Actions (Responsive Grid for Essential Client Tasks) ── */}
+        {/* ── 4. Quick Actions ── */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Quick Actions</Text>
-        </View>
-
-        <View style={styles.quickActionsGrid}>
-          {/* 1. Create Requirement */}
-          <TouchableOpacity
-            style={styles.quickActionTile}
-            onPress={() => (onNavigateToCreateRequirement ? onNavigateToCreateRequirement() : null)}
-            activeOpacity={0.75}
-            accessibilityLabel="Create Transport Requirement"
-          >
-            <View style={[styles.tileIconCircle, { backgroundColor: '#FFF5ED' }]}>
-              <Truck size={20} color="#F15A24" strokeWidth={2.4} />
-            </View>
-            <View style={styles.tileTextWrap}>
-              <Text style={styles.tileTitle}>Post New RFQ</Text>
-              <Text style={styles.tileSub}>Create requirement</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* 2. My Requirements (Unified Lifecycle) */}
-          <TouchableOpacity
-            style={styles.quickActionTile}
-            onPress={() => (onNavigateToRequirements ? onNavigateToRequirements() : null)}
-            activeOpacity={0.75}
-            accessibilityLabel="My Requirements"
-          >
-            <View style={[styles.tileIconCircle, { backgroundColor: '#EFF6FF' }]}>
-              <Layers size={20} color="#2563EB" strokeWidth={2.2} />
-            </View>
-            <View style={styles.tileTextWrap}>
-              <Text style={styles.tileTitle}>My Requirements</Text>
-              <Text style={styles.tileSub}>Manage RFQ lifecycle</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* 3. Received Quotations */}
-          <TouchableOpacity
-            style={styles.quickActionTile}
-            onPress={() => (onNavigateToQuotations ? onNavigateToQuotations() : onNavigateToRequirements?.())}
-            activeOpacity={0.75}
-            accessibilityLabel="Received Quotations"
-          >
-            <View style={[styles.tileIconCircle, { backgroundColor: '#F0FDF4' }]}>
-              <ClipboardList size={20} color="#16A34A" strokeWidth={2.2} />
-            </View>
-            <View style={styles.tileTextWrap}>
-              <Text style={styles.tileTitle}>Quotations</Text>
-              <Text style={styles.tileSub}>Review carrier bids</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* 4. Bookings & Shipments */}
-          <TouchableOpacity
-            style={styles.quickActionTile}
-            onPress={() => (onNavigateToBookings ? onNavigateToBookings() : onNavigateToRequirements?.())}
-            activeOpacity={0.75}
-            accessibilityLabel="My Bookings"
-          >
-            <View style={[styles.tileIconCircle, { backgroundColor: '#F5F3FF' }]}>
-              <Package size={20} color="#7C3AED" strokeWidth={2.2} />
-            </View>
-            <View style={styles.tileTextWrap}>
-              <Text style={styles.tileTitle}>My Bookings</Text>
-              <Text style={styles.tileSub}>Confirmed orders</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* 5. Invoices & Payments */}
-          <TouchableOpacity
-            style={styles.quickActionTile}
-            onPress={() => (onNavigateToPayments ? onNavigateToPayments() : onNavigateToBookings?.())}
-            activeOpacity={0.75}
-            accessibilityLabel="Invoices and Payments"
-          >
-            <View style={[styles.tileIconCircle, { backgroundColor: '#ECFDF5' }]}>
-              <IndianRupee size={20} color="#059669" strokeWidth={2.2} />
-            </View>
-            <View style={styles.tileTextWrap}>
-              <Text style={styles.tileTitle}>Invoices & Pay</Text>
-              <Text style={styles.tileSub}>Billing status</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* 6. Documents & POD */}
-          <TouchableOpacity
-            style={styles.quickActionTile}
-            onPress={() => (onNavigateToDocuments ? onNavigateToDocuments() : onNavigateToBookings?.())}
-            activeOpacity={0.75}
-            accessibilityLabel="Documents and POD"
-          >
-            <View style={[styles.tileIconCircle, { backgroundColor: '#FFFBEB' }]}>
-              <FileCheck size={20} color="#D97706" strokeWidth={2.2} />
-            </View>
-            <View style={styles.tileTextWrap}>
-              <Text style={styles.tileTitle}>POD & LR Docs</Text>
-              <Text style={styles.tileSub}>Download papers</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* 7. Help & Support */}
-          <TouchableOpacity
-            style={styles.quickActionTile}
-            onPress={() => (onNavigateToSupport ? onNavigateToSupport() : setShowSupportModal(true))}
-            activeOpacity={0.75}
-            accessibilityLabel="24/7 Operations Desk"
-          >
-            <View style={[styles.tileIconCircle, { backgroundColor: '#FEF2F2' }]}>
-              <Headphones size={20} color="#DC2626" strokeWidth={2.2} />
-            </View>
-            <View style={styles.tileTextWrap}>
-              <Text style={styles.tileTitle}>Control Tower</Text>
-              <Text style={styles.tileSub}>24/7 Dispatch help</Text>
-            </View>
-          </TouchableOpacity>
-        </View>
-
-        {/* ── 5. Active Shipments Section ── */}
-        <View style={styles.sectionHeaderRow}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={styles.sectionTitle}>Active Consignments</Text>
-            <View style={styles.countBadge}>
-              <Text style={styles.countBadgeText}>{shipments.length}</Text>
-            </View>
+          <View style={styles.sectionTitleWithBar}>
+            <View style={styles.orangeVerticalBar} />
+            <Text style={styles.sectionTitleText}>Quick Actions</Text>
           </View>
           <TouchableOpacity
             onPress={() => (onNavigateToRequirements ? onNavigateToRequirements() : null)}
-            accessibilityLabel="View all shipments"
+            style={styles.viewAllBtn}
+            activeOpacity={0.8}
           >
-            <Text style={styles.viewAllBtnText}>View All &gt;</Text>
+            <Text style={styles.viewAllText}>View All</Text>
+            <ArrowRight size={13} color="#F4510B" strokeWidth={2.4} />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.quickActionsGrid}>
+          {/* 1. Post New RFQ */}
+          <TouchableOpacity
+            style={styles.actionCardHalf}
+            onPress={() => (onNavigateToCreateRequirement ? onNavigateToCreateRequirement() : null)}
+            activeOpacity={0.75}
+          >
+            <Truck size={24} color="#F4510B" strokeWidth={1.8} style={styles.actionIcon} />
+            <View style={styles.actionTextWrap}>
+              <Text style={styles.actionTitle}>Post New RFQ</Text>
+              <Text style={styles.actionSub}>Create requirement</Text>
+            </View>
+            <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
+          </TouchableOpacity>
+
+          {/* 2. My Requirements */}
+          <TouchableOpacity
+            style={styles.actionCardHalf}
+            onPress={() => (onNavigateToRequirements ? onNavigateToRequirements() : null)}
+            activeOpacity={0.75}
+          >
+            <Layers size={24} color="#F4510B" strokeWidth={1.8} style={styles.actionIcon} />
+            <View style={styles.actionTextWrap}>
+              <Text style={styles.actionTitle}>My Requirements</Text>
+              <Text style={styles.actionSub}>Manage RFQ lifecycle</Text>
+            </View>
+            <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
+          </TouchableOpacity>
+
+          {/* 3. Quotations */}
+          <TouchableOpacity
+            style={styles.actionCardHalf}
+            onPress={() => (onNavigateToQuotations ? onNavigateToQuotations() : onNavigateToRequirements?.())}
+            activeOpacity={0.75}
+          >
+            <ClipboardList size={24} color="#F4510B" strokeWidth={1.8} style={styles.actionIcon} />
+            <View style={styles.actionTextWrap}>
+              <Text style={styles.actionTitle}>Quotations</Text>
+              <Text style={styles.actionSub}>Review carrier bids</Text>
+            </View>
+            <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
+          </TouchableOpacity>
+
+          {/* 4. My Bookings */}
+          <TouchableOpacity
+            style={styles.actionCardHalf}
+            onPress={() => (onNavigateToBookings ? onNavigateToBookings() : onNavigateToRequirements?.())}
+            activeOpacity={0.75}
+          >
+            <Package size={24} color="#F4510B" strokeWidth={1.8} style={styles.actionIcon} />
+            <View style={styles.actionTextWrap}>
+              <Text style={styles.actionTitle}>My Bookings</Text>
+              <Text style={styles.actionSub}>Confirmed orders</Text>
+            </View>
+            <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
+          </TouchableOpacity>
+
+          {/* 5. Invoices & Pay */}
+          <TouchableOpacity
+            style={styles.actionCardHalf}
+            onPress={() => (onNavigateToPayments ? onNavigateToPayments() : onNavigateToBookings?.())}
+            activeOpacity={0.75}
+          >
+            <IndianRupee size={24} color="#F4510B" strokeWidth={1.8} style={styles.actionIcon} />
+            <View style={styles.actionTextWrap}>
+              <Text style={styles.actionTitle}>Invoices & Pay</Text>
+              <Text style={styles.actionSub}>Billing status</Text>
+            </View>
+            <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
+          </TouchableOpacity>
+
+          {/* 6. POD & LR Docs */}
+          <TouchableOpacity
+            style={styles.actionCardHalf}
+            onPress={() => (onNavigateToDocuments ? onNavigateToDocuments() : onNavigateToBookings?.())}
+            activeOpacity={0.75}
+          >
+            <FileDown size={24} color="#F4510B" strokeWidth={1.8} style={styles.actionIcon} />
+            <View style={styles.actionTextWrap}>
+              <Text style={styles.actionTitle}>POD & LR Docs</Text>
+              <Text style={styles.actionSub}>Download papers</Text>
+            </View>
+            <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
+          </TouchableOpacity>
+
+          {/* 7. Control Tower (Full Width) */}
+          <TouchableOpacity
+            style={styles.actionCardFull}
+            onPress={() => (onNavigateToSupport ? onNavigateToSupport() : setShowSupportModal(true))}
+            activeOpacity={0.75}
+          >
+            <Headphones size={24} color="#F4510B" strokeWidth={1.8} style={styles.actionIcon} />
+            <View style={styles.actionTextWrap}>
+              <Text style={styles.actionTitle}>Control Tower</Text>
+              <Text style={styles.actionSub}>24/7 Dispatch help</Text>
+            </View>
+            <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
+          </TouchableOpacity>
+        </View>
+
+        {/* ── 5. Active Consignments Section ── */}
+        <View style={styles.sectionHeaderRow}>
+          <View style={styles.sectionTitleWithBar}>
+            <View style={styles.orangeVerticalBar} />
+            <Text style={styles.sectionTitleText}>Active Consignments</Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => (onNavigateToRequirements ? onNavigateToRequirements() : null)}
+            style={styles.viewAllBtn}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.viewAllText}>View All</Text>
+            <ArrowRight size={13} color="#F4510B" strokeWidth={2.4} />
           </TouchableOpacity>
         </View>
 
         {loading ? (
           <View style={styles.loadingCard}>
-            <ActivityIndicator color="#F15A24" />
+            <ActivityIndicator color="#F4510B" />
             <Text style={styles.loadingText}>Syncing shipment database...</Text>
           </View>
         ) : shipments.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <View style={styles.emptyIconCircle}>
-              <Compass size={28} color="#94A3B8" />
-            </View>
-            <Text style={styles.emptyTitleText}>No active shipments</Text>
-            <Text style={styles.emptySubText}>
-              Confirmed bookings and in-transit consignments will appear here with live tracking.
+          <View style={styles.emptyConsignmentsCard}>
+            <Image
+              source={require('../../../../assets/consignments-empty-graphic.png')}
+              style={styles.emptyConsignmentsImage}
+              resizeMode="contain"
+            />
+            <Text style={styles.emptyConsignmentsTitle}>No Active Consignments</Text>
+            <Text style={styles.emptyConsignmentsSub}>
+              Your active consignments will appear here
             </Text>
-            <TouchableOpacity
-              style={styles.emptyActionBtn}
-              onPress={() => (onNavigateToCreateRequirement ? onNavigateToCreateRequirement() : null)}
-            >
-              <Text style={styles.emptyActionBtnText}>Post Transport RFQ</Text>
-            </TouchableOpacity>
           </View>
         ) : (
           shipments.slice(0, 3).map((item) => {
             let pillBg = '#FFF5ED';
-            let pillColor = '#F15A24';
+            let pillColor = '#F4510B';
             if (item.statusType === 'delivered') {
               pillBg = '#ECFDF5';
               pillColor = '#059669';
@@ -904,7 +912,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
                   </View>
                   <View style={styles.trackDetailsAction}>
                     <Text style={styles.trackDetailsText}>Live Tracking</Text>
-                    <ChevronRight size={15} color="#F15A24" />
+                    <ChevronRight size={15} color="#F4510B" />
                   </View>
                 </View>
               </TouchableOpacity>
@@ -960,7 +968,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
             } else if (reqStatus === 'BOOKED') {
               statusLabel = 'Booked';
               statusPillBg = '#FFF5ED';
-              statusPillColor = '#F15A24';
+              statusPillColor = '#F4510B';
             }
 
             return (
@@ -1010,7 +1018,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
                   </View>
                   <View style={styles.trackDetailsAction}>
                     <Text style={styles.trackDetailsText}>View RFQ</Text>
-                    <ChevronRight size={15} color="#F15A24" />
+                    <ChevronRight size={15} color="#F4510B" />
                   </View>
                 </View>
               </TouchableOpacity>
@@ -1079,7 +1087,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
           {/* Search Header Bar */}
           <View style={styles.searchModalTopBar}>
             <View style={styles.searchModalInputWrap}>
-              <Search size={18} color="#F15A24" />
+              <Search size={18} color="#F4510B" />
               <TextInput
                 style={styles.searchModalInput}
                 placeholder="Search by ID, booking, trip, route, vehicle, driver..."
@@ -1127,7 +1135,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
           {/* Search Content */}
           {isSearchingGlobal ? (
             <View style={styles.searchLoadingContainer}>
-              <ActivityIndicator size="small" color="#F15A24" />
+              <ActivityIndicator size="small" color="#F4510B" />
               <Text style={styles.searchLoadingText}>Searching client transport records...</Text>
             </View>
           ) : searchError ? (
@@ -1144,7 +1152,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
                   style={styles.suggestionTag}
                   onPress={() => setGlobalSearchQuery('In Transit')}
                 >
-                  <Compass size={13} color="#F15A24" />
+                  <Compass size={13} color="#F4510B" />
                   <Text style={styles.suggestionTagText}>In Transit Shipments</Text>
                 </TouchableOpacity>
 
@@ -1206,7 +1214,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
                   badgeBg = '#F5F3FF';
                   typeLabel = 'BOOKING';
                 } else if (res.type === 'SHIPMENT') {
-                  badgeColor = '#F15A24';
+                  badgeColor = '#F4510B';
                   badgeBg = '#FFF5ED';
                   typeLabel = 'SHIPMENT';
                 }
@@ -1245,7 +1253,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
                         <Text style={styles.openDetailsText}>
                           {res.type === 'SHIPMENT' ? 'Open Live Tracking' : 'View Details'}
                         </Text>
-                        <ChevronRight size={14} color="#F15A24" />
+                        <ChevronRight size={14} color="#F4510B" />
                       </View>
                     </View>
                   </TouchableOpacity>
@@ -1279,7 +1287,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
               style={styles.supportContactRow}
               onPress={() => Linking.openURL('tel:18002584567')}
             >
-              <Phone size={18} color="#F15A24" />
+              <Phone size={18} color="#F4510B" />
               <Text style={styles.supportContactText}>Toll Free Helpline: 1800 258 4567</Text>
             </TouchableOpacity>
 
@@ -1287,7 +1295,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
               style={styles.supportContactRow}
               onPress={() => Linking.openURL('tel:+913612345678')}
             >
-              <Phone size={18} color="#F15A24" />
+              <Phone size={18} color="#F4510B" />
               <Text style={styles.supportContactText}>Guwahati Operations Desk: +91 361 2345678</Text>
             </TouchableOpacity>
 
@@ -1334,7 +1342,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
                 if (onOpenProfile) onOpenProfile();
               }}
             >
-              <User size={18} color="#0C1A34" />
+              <User size={18} color="#0F172A" />
               <Text style={styles.profileMenuOptionText}>View Complete Profile</Text>
             </TouchableOpacity>
 
@@ -1345,7 +1353,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
                 if (onNavigateToSavedAddresses) onNavigateToSavedAddresses();
               }}
             >
-              <MapPin size={18} color="#0C1A34" />
+              <MapPin size={18} color="#0F172A" />
               <Text style={styles.profileMenuOptionText}>Saved Addresses & Warehouses</Text>
             </TouchableOpacity>
 
@@ -1371,135 +1379,208 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8FAFC',
   },
+  
   headerContainer: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingTop: Platform.OS === 'ios' ? 8 : 12,
+    paddingBottom: 10,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: '#F1F5F9',
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  headerRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-    justifyContent: 'flex-end',
-    marginLeft: 12,
+  headerLogoImage: {
+    width: 64,
+    height: 34,
   },
-  headerCompactSearch: {
+  headerSearchBar: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
     backgroundColor: '#F1F5F9',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    height: 36,
-    maxWidth: 200,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    height: 38,
+    marginHorizontal: 10,
+  },
+  headerSearchText: {
+    fontSize: 13,
+    color: '#94A3B8',
+    marginLeft: 8,
     flex: 1,
   },
-  headerCompactSearchText: {
-    fontSize: 12,
-    color: '#64748B',
-    flex: 1,
-  },
-  headerBellOnlyBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
+  headerBellBtn: {
+    width: 38,
+    height: 38,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+  },
+  bellBadge: {
+    position: 'absolute',
+    top: 2,
+    right: 2,
+    backgroundColor: '#F4510B',
+    borderRadius: 8,
+    minWidth: 16,
+    height: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  bellBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
   },
   scrollContent: {
-    paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 30,
+    paddingBottom: 36,
   },
-  welcomeBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+  heroCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    padding: 14,
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 16,
+    overflow: 'hidden',
+    position: 'relative',
+    padding: 16,
+    minHeight: 145,
+    elevation: 2,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+  },
+  heroTruckImage: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: '54%',
+    height: '100%',
+  },
+  heroContentWrap: {
+    maxWidth: '56%',
+    zIndex: 2,
+  },
+  heroGreetingText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 2,
+  },
+  heroNameText: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 4,
+  },
+  heroCodeText: {
+    fontSize: 11,
+    color: '#64748B',
+    lineHeight: 15,
     marginBottom: 12,
   },
-  welcomeGreeting: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0C1A34',
-    letterSpacing: -0.3,
+  heroProfileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 16,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    alignSelf: 'flex-start',
+    gap: 6,
+    elevation: 1,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
   },
-  welcomeSub: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 2,
-  },
-  profileBadgeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F1F5F9',
+  heroProfileIconCircle: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#F4510B',
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: 10,
+  },
+  heroProfileBtnText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#0F172A',
   },
   overviewGrid: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    marginHorizontal: 16,
     gap: 8,
-    marginBottom: 14,
+    marginBottom: 20,
   },
   statCard: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingVertical: 10,
-    paddingHorizontal: 6,
+    borderColor: '#F1F5F9',
+    paddingVertical: 12,
+    paddingHorizontal: 4,
     alignItems: 'center',
-    position: 'relative',
-    overflow: 'hidden',
+    elevation: 1,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
   },
   statValue: {
     fontSize: 18,
     fontWeight: '800',
-    lineHeight: 22,
+    color: '#0F172A',
+    marginTop: 6,
+    marginBottom: 2,
   },
   statLabel: {
     fontSize: 10.5,
-    fontWeight: '600',
+    fontWeight: '500',
     color: '#64748B',
-    marginTop: 2,
     textAlign: 'center',
-  },
-  statBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 2.5,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 4,
-    marginBottom: 10,
+    justifyContent: 'space-between',
+    marginHorizontal: 16,
+    marginBottom: 12,
+  },
+  sectionTitleWithBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  orangeVerticalBar: {
+    width: 3.5,
+    height: 16,
+    borderRadius: 2,
+    backgroundColor: '#F4510B',
+  },
+  sectionTitleText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
   },
   sectionTitle: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
-    color: '#0C1A34',
+    color: '#0F172A',
   },
   countBadge: {
     backgroundColor: '#F1F5F9',
@@ -1515,25 +1596,101 @@ const styles = StyleSheet.create({
   viewAllBtnText: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: '#F15A24',
+    color: '#F4510B',
+  },
+
+  viewAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  viewAllText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#F4510B',
   },
   quickActionsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    marginHorizontal: 16,
     gap: 10,
-    marginBottom: 14,
+    marginBottom: 20,
   },
-  quickActionTile: {
-    width: (SCREEN_WIDTH - 38) / 2,
+  actionCardHalf: {
+    width: (SCREEN_WIDTH - 32 - 10) / 2,
     backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 10,
+    borderColor: '#F1F5F9',
+    paddingVertical: 12,
+    paddingHorizontal: 10,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    elevation: 1,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.02,
+    shadowRadius: 3,
   },
+  actionCardFull: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    elevation: 1,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.02,
+    shadowRadius: 3,
+  },
+  actionIcon: {
+    marginRight: 10,
+  },
+  actionTextWrap: {
+    flex: 1,
+  },
+  actionTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 2,
+  },
+  actionSub: {
+    fontSize: 10,
+    color: '#64748B',
+  },
+  emptyConsignmentsCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginHorizontal: 16,
+    paddingVertical: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 24,
+  },
+  emptyConsignmentsImage: {
+    width: 220,
+    height: 60,
+    marginBottom: 12,
+  },
+  emptyConsignmentsTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 4,
+  },
+  emptyConsignmentsSub: {
+    fontSize: 11.5,
+    color: '#64748B',
+  },
+
   tileIconCircle: {
     width: 38,
     height: 38,
@@ -1548,7 +1705,7 @@ const styles = StyleSheet.create({
   tileTitle: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: '#0C1A34',
+    color: '#0F172A',
   },
   tileSub: {
     fontSize: 10.5,
@@ -1589,7 +1746,7 @@ const styles = StyleSheet.create({
   emptyTitleText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0C1A34',
+    color: '#0F172A',
     marginBottom: 3,
   },
   emptySubText: {
@@ -1601,7 +1758,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   emptyActionBtn: {
-    backgroundColor: '#F15A24',
+    backgroundColor: '#F4510B',
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 8,
@@ -1631,7 +1788,7 @@ const styles = StyleSheet.create({
   shipmentNumberText: {
     fontSize: 13.5,
     fontWeight: '800',
-    color: '#0C1A34',
+    color: '#0F172A',
   },
   shipmentDateText: {
     fontSize: 11,
@@ -1677,7 +1834,7 @@ const styles = StyleSheet.create({
   routeCityText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#0C1A34',
+    color: '#0F172A',
   },
   routeArrowBox: {
     paddingHorizontal: 6,
@@ -1711,7 +1868,7 @@ const styles = StyleSheet.create({
   trackDetailsText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#F15A24',
+    color: '#F4510B',
   },
   quoteCard: {
     backgroundColor: '#FFFFFF',
@@ -1775,7 +1932,7 @@ const styles = StyleSheet.create({
   searchModalInput: {
     flex: 1,
     fontSize: 13.5,
-    color: '#0C1A34',
+    color: '#0F172A',
     paddingVertical: 0,
   },
   searchCancelBtn: {
@@ -1785,7 +1942,7 @@ const styles = StyleSheet.create({
   searchCancelText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#F15A24',
+    color: '#F4510B',
   },
   searchCategoryRow: {
     flexDirection: 'row',
@@ -1804,8 +1961,8 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   catTabActive: {
-    backgroundColor: '#0C1A34',
-    borderColor: '#0C1A34',
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
   },
   catTabText: {
     fontSize: 11.5,
@@ -1878,7 +2035,7 @@ const styles = StyleSheet.create({
   searchEmptyTitle: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#0C1A34',
+    color: '#0F172A',
     marginTop: 10,
   },
   searchEmptySub: {
@@ -1928,7 +2085,7 @@ const styles = StyleSheet.create({
   searchResultIdText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#0C1A34',
+    color: '#0F172A',
   },
   searchResultStatusText: {
     fontSize: 11,
@@ -1972,7 +2129,7 @@ const styles = StyleSheet.create({
   openDetailsText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#F15A24',
+    color: '#F4510B',
   },
 
   /* Support & Profile Modals */
@@ -1993,12 +2150,12 @@ const styles = StyleSheet.create({
   modalTitleText: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#0C1A34',
+    color: '#0F172A',
   },
   modalCloseBtn: {
     width: '100%',
     height: 42,
-    backgroundColor: '#F15A24',
+    backgroundColor: '#F4510B',
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2033,7 +2190,7 @@ const styles = StyleSheet.create({
   supportContactText: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: '#0C1A34',
+    color: '#0F172A',
   },
   profileModalCard: {
     width: '100%',
@@ -2050,14 +2207,14 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#0C1A34',
+    backgroundColor: '#0F172A',
     alignItems: 'center',
     justifyContent: 'center',
   },
   profileBigName: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#0C1A34',
+    color: '#0F172A',
   },
   profileBigRole: {
     fontSize: 12,
@@ -2067,7 +2224,7 @@ const styles = StyleSheet.create({
   profileClientCodeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#F15A24',
+    color: '#F4510B',
     marginTop: 2,
   },
   profileDivider: {
@@ -2086,6 +2243,6 @@ const styles = StyleSheet.create({
   profileMenuOptionText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#0C1A34',
+    color: '#0F172A',
   },
 });

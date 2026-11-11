@@ -5,11 +5,10 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   TouchableWithoutFeedback,
   Platform,
 } from 'react-native';
-import { Building2, Truck, User, Check, X } from 'lucide-react-native';
+import { Check, X } from 'lucide-react-native';
 import { MobileRole } from '../../types';
 
 interface AccountTypeBottomSheetProps {
@@ -19,44 +18,17 @@ interface AccountTypeBottomSheetProps {
   onClose: () => void;
 }
 
-interface RoleOption {
-  role: MobileRole;
-  title: string;
-  description: string;
-  icon: React.ReactNode;
-}
-
 export const AccountTypeBottomSheet: React.FC<AccountTypeBottomSheetProps> = ({
   visible,
   selectedRole,
   onSelectRole,
   onClose,
 }) => {
-  const options: RoleOption[] = [
-    {
-      role: 'CLIENT',
-      title: 'Client',
-      description: 'Book and manage your shipments.',
-      icon: <Building2 size={22} color="#172B4D" strokeWidth={2} />,
-    },
-    {
-      role: 'VENDOR',
-      title: 'Vendor',
-      description: 'Manage your fleet and services.',
-      icon: <Truck size={22} color="#172B4D" strokeWidth={2} />,
-    },
-    {
-      role: 'DRIVER',
-      title: 'Driver',
-      description: 'Access your trips and deliveries.',
-      icon: <User size={22} color="#172B4D" strokeWidth={2} />,
-    },
+  const options: { role: MobileRole; label: string; desc: string }[] = [
+    { role: 'CLIENT', label: 'Client', desc: 'Book and manage freight shipments' },
+    { role: 'VENDOR', label: 'Vendor / Transporter', desc: 'Place bids and manage fleet' },
+    { role: 'DRIVER', label: 'Driver', desc: 'View assigned trips and upload ePOD' },
   ];
-
-  const handleSelect = (role: MobileRole) => {
-    onSelectRole(role);
-    onClose();
-  };
 
   return (
     <Modal
@@ -68,57 +40,42 @@ export const AccountTypeBottomSheet: React.FC<AccountTypeBottomSheetProps> = ({
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
-            <View style={styles.sheetContainer}>
-              {/* Drag Handle Indicator */}
-              <View style={styles.dragHandle} />
-
+            <View style={styles.modalCard}>
               {/* Header */}
-              <View style={styles.headerRow}>
-                <View style={styles.titleWrap}>
-                  <Text style={styles.title}>Select Account Type</Text>
-                  <Text style={styles.subtitle}>Choose your operational role to continue</Text>
-                </View>
+              <View style={styles.header}>
+                <Text style={styles.title}>Select Account Type</Text>
                 <TouchableOpacity
-                  style={styles.closeBtn}
                   onPress={onClose}
-                  activeOpacity={0.7}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                   accessibilityLabel="Close"
                 >
-                  <X size={18} color="#7B8798" strokeWidth={2.4} />
+                  <X size={20} color="#64748B" strokeWidth={2} />
                 </TouchableOpacity>
               </View>
 
               {/* Options List */}
-              <View style={styles.optionsList}>
-                {options.map((opt) => {
-                  const isSelected = selectedRole === opt.role;
-
+              <View style={styles.list}>
+                {options.map((item) => {
+                  const isSelected = selectedRole === item.role;
                   return (
                     <TouchableOpacity
-                      key={opt.role}
-                      style={[
-                        styles.optionCard,
-                        isSelected && styles.optionCardSelected,
-                      ]}
-                      onPress={() => handleSelect(opt.role)}
-                      activeOpacity={0.8}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: isSelected }}
+                      key={item.role}
+                      style={[styles.row, isSelected && styles.rowSelected]}
+                      onPress={() => {
+                        onSelectRole(item.role);
+                        onClose();
+                      }}
+                      activeOpacity={0.7}
                     >
-                      <View style={[styles.iconWrap, isSelected && styles.iconWrapSelected]}>
-                        {opt.icon}
-                      </View>
-
-                      <View style={styles.optionTextWrap}>
-                        <Text style={[styles.optionTitle, isSelected && styles.optionTitleSelected]}>
-                          {opt.title}
+                      <View style={styles.textWrap}>
+                        <Text style={[styles.label, isSelected && styles.labelSelected]}>
+                          {item.label}
                         </Text>
-                        <Text style={styles.optionDesc}>{opt.description}</Text>
+                        <Text style={styles.desc}>{item.desc}</Text>
                       </View>
-
-                      <View style={[styles.checkCircle, isSelected && styles.checkCircleSelected]}>
-                        {isSelected && <Check size={14} color="#FFFFFF" strokeWidth={3} />}
-                      </View>
+                      {isSelected && (
+                        <Check size={18} color="#F4510B" strokeWidth={2.5} />
+                      )}
                     </TouchableOpacity>
                   );
                 })}
@@ -134,111 +91,70 @@ export const AccountTypeBottomSheet: React.FC<AccountTypeBottomSheetProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
-    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
   },
-  sheetContainer: {
+  modalCard: {
+    width: '100%',
+    maxWidth: 340,
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingTop: 10,
-    paddingHorizontal: 20,
-    paddingBottom: Platform.OS === 'ios' ? 34 : 24,
+    borderRadius: 16,
+    padding: 20,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.15,
+        shadowRadius: 12,
+      },
+      android: {
+        elevation: 6,
+      },
+    }),
   },
-  dragHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#E2E8F0',
-    alignSelf: 'center',
-    marginBottom: 14,
-  },
-  headerRow: {
+  header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 18,
-  },
-  titleWrap: {
-    flex: 1,
+    alignItems: 'center',
+    marginBottom: 8,
   },
   title: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#172B4D',
-    letterSpacing: -0.2,
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#0F172A',
   },
-  subtitle: {
-    fontSize: 13,
-    color: '#7B8798',
-    marginTop: 3,
+  list: {
+    marginTop: 4,
   },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F1F5F9',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginLeft: 12,
-  },
-  optionsList: {
-    gap: 12,
-  },
-  optionCard: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#D9E0E8',
-    borderRadius: 14,
-    padding: 14,
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    marginVertical: 2,
   },
-  optionCardSelected: {
-    borderColor: '#F15A24',
+  rowSelected: {
     backgroundColor: '#FFF7ED',
   },
-  iconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#F4F6F9',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 14,
-  },
-  iconWrapSelected: {
-    backgroundColor: '#FFE9DE',
-  },
-  optionTextWrap: {
+  textWrap: {
     flex: 1,
+    paddingRight: 10,
   },
-  optionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#172B4D',
+  label: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#1E293B',
     marginBottom: 2,
   },
-  optionTitleSelected: {
-    color: '#F15A24',
+  labelSelected: {
+    color: '#F4510B',
   },
-  optionDesc: {
-    fontSize: 12.5,
-    color: '#7B8798',
-    lineHeight: 17,
-  },
-  checkCircle: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 1.5,
-    borderColor: '#D9E0E8',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginLeft: 12,
-  },
-  checkCircleSelected: {
-    backgroundColor: '#F15A24',
-    borderColor: '#F15A24',
+  desc: {
+    fontSize: 12,
+    color: '#64748B',
   },
 });

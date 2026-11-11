@@ -6,7 +6,6 @@ import {
   StyleSheet,
   ViewStyle,
   StyleProp,
-  Platform,
 } from 'react-native';
 import { ChevronDown } from 'lucide-react-native';
 import { MobileRole } from '../../types';
@@ -22,92 +21,54 @@ export const AccountTypeSelector: React.FC<AccountTypeSelectorProps> = ({
   onPress,
   style,
 }) => {
-  const getRoleDisplayName = (r: MobileRole): string => {
-    switch (r) {
-      case 'CLIENT':
-        return 'Client';
-      case 'VENDOR':
-        return 'Vendor';
-      case 'DRIVER':
-        return 'Driver';
-      default:
-        return 'Client';
-    }
+  const roleNames: Record<MobileRole, string> = {
+    CLIENT: 'Client',
+    VENDOR: 'Vendor / Transporter',
+    DRIVER: 'Driver',
   };
 
-  const roleName = getRoleDisplayName(selectedRole);
-
   return (
-    <TouchableOpacity
-      style={[styles.container, style]}
-      onPress={onPress}
-      activeOpacity={0.7}
-      accessibilityRole="button"
-      accessibilityLabel={`Login as ${roleName}. Tap to change account type.`}
-      accessibilityHint="Opens account type selector bottom sheet"
-    >
-      <View style={styles.textColumn}>
-        <Text style={styles.label}>Login as</Text>
-        <Text style={styles.roleValue}>{roleName}</Text>
-      </View>
-
-      <ChevronDown
-        size={20}
-        color="#172B4D"
-        strokeWidth={2}
-        style={styles.chevron}
-      />
-    </TouchableOpacity>
+    <View style={[styles.wrapper, style]}>
+      <Text style={styles.label}>Account Type</Text>
+      <TouchableOpacity
+        style={styles.inputContainer}
+        onPress={onPress}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel={`Account type: ${roleNames[selectedRole]}. Tap to change.`}
+      >
+        <Text style={styles.valueText}>{roleNames[selectedRole]}</Text>
+        <ChevronDown size={18} color="#64748B" strokeWidth={2} />
+      </TouchableOpacity>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  wrapper: {
+    width: '100%',
+    marginBottom: 16,
+  },
+  label: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#334155',
+    marginBottom: 6,
+  },
+  inputContainer: {
+    height: 52,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#D9E0E8',
-    borderRadius: 12,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
     paddingHorizontal: 16,
-    height: 60,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 16,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.03,
-        shadowRadius: 2,
-      },
-      android: {
-        elevation: 0.5,
-      },
-    }),
   },
-  textColumn: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'flex-start',
-  },
-  label: {
-    fontSize: 12,
+  valueText: {
+    fontSize: 15,
     fontWeight: '500',
-    color: '#7B8798',
-    letterSpacing: 0.2,
-    lineHeight: 16,
-    includeFontPadding: false,
-    marginBottom: 2,
-  },
-  roleValue: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#172B4D',
-    letterSpacing: -0.2,
-    lineHeight: 22,
-    includeFontPadding: false,
-  },
-  chevron: {
-    marginLeft: 12,
+    color: '#0F172A',
   },
 });

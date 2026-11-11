@@ -3,7 +3,6 @@
     "name": "THE TRUCKX",
     "slug": "the-truckx-mobile",
     "version": "1.0.0",
-
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -38,6 +37,9 @@
         "backgroundColor": "#FA5700"
       }
     },
-    "plugins": []
+    "plugins": [
+      "@react-native-firebase/app",
+      "@react-native-firebase/messaging"
+    ]
   }
 }

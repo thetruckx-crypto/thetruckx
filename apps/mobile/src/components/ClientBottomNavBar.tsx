@@ -55,7 +55,7 @@ export const ClientBottomNavBar: React.FC<ClientBottomNavBarProps> = ({
         <View style={[styles.tabIconWrap, isHomeActive && styles.tabIconWrapActive]}>
           <Home
             size={21}
-            color={isHomeActive ? '#F15A24' : '#64748B'}
+            color={isHomeActive ? '#F4510B' : '#64748B'}
             strokeWidth={isHomeActive ? 2.4 : 1.8}
           />
         </View>
@@ -77,7 +77,7 @@ export const ClientBottomNavBar: React.FC<ClientBottomNavBarProps> = ({
         <View style={[styles.tabIconWrap, isRequirementsActive && styles.tabIconWrapActive]}>
           <Layers
             size={21}
-            color={isRequirementsActive ? '#F15A24' : '#64748B'}
+            color={isRequirementsActive ? '#F4510B' : '#64748B'}
             strokeWidth={isRequirementsActive ? 2.4 : 1.8}
           />
         </View>
@@ -99,15 +99,12 @@ export const ClientBottomNavBar: React.FC<ClientBottomNavBarProps> = ({
         <View style={[styles.tabIconWrap, isQuotationsActive && styles.tabIconWrapActive]}>
           <ClipboardList
             size={21}
-            color={isQuotationsActive ? '#F15A24' : '#64748B'}
+            color={isQuotationsActive ? '#F4510B' : '#64748B'}
             strokeWidth={isQuotationsActive ? 2.4 : 1.8}
           />
         </View>
-        <Text
-          style={[styles.tabLabel, isQuotationsActive && styles.tabLabelActive]}
-          numberOfLines={1}
-        >
-          Received Quotations
+        <Text style={[styles.tabLabel, isQuotationsActive && styles.tabLabelActive]} numberOfLines={1}>
+          Receive...
         </Text>
         {isQuotationsActive && <View style={styles.activeTabIndicator} />}
       </TouchableOpacity>
@@ -124,7 +121,7 @@ export const ClientBottomNavBar: React.FC<ClientBottomNavBarProps> = ({
         <View style={[styles.tabIconWrap, isProfileActive && styles.tabIconWrapActive]}>
           <User
             size={21}
-            color={isProfileActive ? '#F15A24' : '#64748B'}
+            color={isProfileActive ? '#F4510B' : '#64748B'}
             strokeWidth={isProfileActive ? 2.4 : 1.8}
           />
         </View>
@@ -178,7 +175,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   tabLabelActive: {
-    color: '#F15A24',
+    color: '#F4510B',
     fontWeight: '800',
   },
   activeTabIndicator: {
@@ -186,7 +183,7 @@ const styles = StyleSheet.create({
     top: -6,
     width: 32,
     height: 3,
-    backgroundColor: '#F15A24',
+    backgroundColor: '#F4510B',
     borderBottomLeftRadius: 3,
     borderBottomRightRadius: 3,
   },

@@ -23,7 +23,6 @@ import {
   ArrowRight,
   Headphones,
 } from 'lucide-react-native';
-import { BottomGoldWings } from '../../../components/BottomGoldWings';
 import { driverService } from '../../../services/driverService';
 import { supabase } from '../../../supabase';
 
@@ -110,13 +109,13 @@ export const DriverVerificationStatusScreen: React.FC<DriverVerificationStatusSc
         contentContainerStyle={styles.scrollContainer}
         bounces={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#F05A22" />
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#F4510B" />
         }
       >
         <View style={styles.contentWrap}>
           {loading ? (
             <View style={{ padding: 40, alignItems: 'center' }}>
-              <ActivityIndicator size="large" color="#F05A22" />
+              <ActivityIndicator size="large" color="#F4510B" />
               <Text style={{ color: '#64748B', marginTop: 12, fontSize: 13 }}>
                 Checking real-time verification records...
               </Text>
@@ -135,7 +134,7 @@ export const DriverVerificationStatusScreen: React.FC<DriverVerificationStatusSc
                 <View style={styles.statusIconWrap}>
                   {isApproved && <CheckCircle2 size={36} color="#10B981" />}
                   {isRejected && <XCircle size={36} color="#EF4444" />}
-                  {isPending && <Clock size={36} color="#F05A22" />}
+                  {isPending && <Clock size={36} color="#F4510B" />}
                 </View>
 
                 <Text style={styles.statusTitle}>
@@ -163,7 +162,7 @@ export const DriverVerificationStatusScreen: React.FC<DriverVerificationStatusSc
               {/* Profile Details Card */}
               <View style={styles.sectionCard}>
                 <View style={styles.cardHeader}>
-                  <Truck size={16} color="#F05A22" />
+                  <Truck size={16} color="#F4510B" />
                   <Text style={styles.cardHeaderText}>Pilot Profile & Credentials</Text>
                 </View>
 
@@ -174,7 +173,7 @@ export const DriverVerificationStatusScreen: React.FC<DriverVerificationStatusSc
 
                 <View style={styles.infoRow}>
                   <Text style={styles.label}>Driving Licence No:</Text>
-                  <Text style={[styles.value, { color: '#F05A22' }]}>
+                  <Text style={[styles.value, { color: '#F4510B' }]}>
                     {driverProfile?.licenceNumber || 'Pending Submission'}
                   </Text>
                 </View>
@@ -193,40 +192,40 @@ export const DriverVerificationStatusScreen: React.FC<DriverVerificationStatusSc
               {/* Document Audit Checklist */}
               <View style={styles.sectionCard}>
                 <View style={styles.cardHeader}>
-                  <FileText size={16} color="#F05A22" />
+                  <FileText size={16} color="#F4510B" />
                   <Text style={styles.cardHeaderText}>Verification Documents Checklist</Text>
                 </View>
 
                 <View style={styles.docCheckList}>
                   <View style={styles.docItem}>
-                    <ShieldCheck size={16} color={isApproved ? '#10B981' : '#F05A22'} />
+                    <ShieldCheck size={16} color={isApproved ? '#10B981' : '#F4510B'} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.docItemName}>Commercial Driving Licence (DL)</Text>
                       <Text style={styles.docItemSub}>Verified against National Transport database</Text>
                     </View>
-                    <Text style={[styles.docItemStatus, { color: isApproved ? '#10B981' : '#F05A22' }]}>
+                    <Text style={[styles.docItemStatus, { color: isApproved ? '#10B981' : '#F4510B' }]}>
                       {isApproved ? 'VERIFIED' : 'IN AUDIT'}
                     </Text>
                   </View>
 
                   <View style={styles.docItem}>
-                    <ShieldCheck size={16} color={isApproved ? '#10B981' : '#F05A22'} />
+                    <ShieldCheck size={16} color={isApproved ? '#10B981' : '#F4510B'} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.docItemName}>Aadhaar Identity Proof</Text>
                       <Text style={styles.docItemSub}>UIDAI biometric match</Text>
                     </View>
-                    <Text style={[styles.docItemStatus, { color: isApproved ? '#10B981' : '#F05A22' }]}>
+                    <Text style={[styles.docItemStatus, { color: isApproved ? '#10B981' : '#F4510B' }]}>
                       {isApproved ? 'VERIFIED' : 'IN AUDIT'}
                     </Text>
                   </View>
 
                   <View style={styles.docItem}>
-                    <ShieldCheck size={16} color={isApproved ? '#10B981' : '#F05A22'} />
+                    <ShieldCheck size={16} color={isApproved ? '#10B981' : '#F4510B'} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.docItemName}>Fleet Authorization</Text>
                       <Text style={styles.docItemSub}>Transporter approval</Text>
                     </View>
-                    <Text style={[styles.docItemStatus, { color: isApproved ? '#10B981' : '#F05A22' }]}>
+                    <Text style={[styles.docItemStatus, { color: isApproved ? '#10B981' : '#F4510B' }]}>
                       {isApproved ? 'VERIFIED' : 'CONFIRMED'}
                     </Text>
                   </View>
@@ -260,12 +259,12 @@ export const DriverVerificationStatusScreen: React.FC<DriverVerificationStatusSc
                 <View style={styles.pendingActionWrap}>
                   {onCompleteRegistration && (
                     <TouchableOpacity
-                      style={[styles.outlineBtn, { borderColor: '#F05A22', backgroundColor: '#FFF5F0', marginBottom: 10 }]}
+                      style={[styles.outlineBtn, { borderColor: '#F4510B', backgroundColor: '#FFF5F0', marginBottom: 10 }]}
                       onPress={onCompleteRegistration}
                       activeOpacity={0.85}
                     >
-                      <Text style={[styles.outlineBtnText, { color: '#F05A22', fontWeight: '700' }]}>Complete / Update Driver Details</Text>
-                      <ArrowRight size={16} color="#F05A22" />
+                      <Text style={[styles.outlineBtnText, { color: '#F4510B', fontWeight: '700' }]}>Complete / Update Driver Details</Text>
+                      <ArrowRight size={16} color="#F4510B" />
                     </TouchableOpacity>
                   )}
                   <TouchableOpacity
@@ -274,7 +273,7 @@ export const DriverVerificationStatusScreen: React.FC<DriverVerificationStatusSc
                     activeOpacity={0.85}
                   >
                     <Text style={styles.outlineBtnText}>View Operations Preview</Text>
-                    <ArrowRight size={16} color="#F05A22" />
+                    <ArrowRight size={16} color="#F4510B" />
                   </TouchableOpacity>
                 </View>
               )}
@@ -282,8 +281,7 @@ export const DriverVerificationStatusScreen: React.FC<DriverVerificationStatusSc
           )}
         </View>
       </ScrollView>
-      <BottomGoldWings />
-    </SafeAreaView>
+          </SafeAreaView>
   );
 };
 
@@ -351,7 +349,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   statusTitle: {
-    color: '#172B4D',
+    color: '#0F172A',
     fontSize: 18,
     fontWeight: '800',
     textAlign: 'center',
@@ -377,7 +375,7 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   refreshBtnText: {
-    color: '#172B4D',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -399,7 +397,7 @@ const styles = StyleSheet.create({
     borderBottomColor: '#F1F5F9',
   },
   cardHeaderText: {
-    color: '#F05A22',
+    color: '#F4510B',
     fontSize: 13,
     fontWeight: '700',
     letterSpacing: 0.5,
@@ -414,7 +412,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   value: {
-    color: '#172B4D',
+    color: '#0F172A',
     fontSize: 12.5,
     fontWeight: '600',
     textAlign: 'right',
@@ -434,7 +432,7 @@ const styles = StyleSheet.create({
     borderColor: '#F1F5F9',
   },
   docItemName: {
-    color: '#172B4D',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -448,16 +446,16 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   goldPillBtn: {
-    backgroundColor: '#F05A22',
+    backgroundColor: '#F4510B',
     height: 50,
-    borderRadius: 25,
+    borderRadius: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    shadowColor: '#F05A22',
+    shadowColor: '#F4510B',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.1,
     shadowRadius: 8,
     elevation: 5,
     marginTop: 6,
@@ -483,7 +481,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(227, 180, 0, 0.04)',
   },
   outlineBtnText: {
-    color: '#F05A22',
+    color: '#F4510B',
     fontSize: 13.5,
     fontWeight: '700',
   },
