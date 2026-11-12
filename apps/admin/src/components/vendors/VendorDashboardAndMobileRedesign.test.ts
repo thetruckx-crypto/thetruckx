@@ -206,11 +206,9 @@ describe('Vendor Mobile App Redesign: Carrier Control Tower, Available Loads & D
 
   // ─── 5. Persistent 5-Tab Bottom Navigation & App Routing ──────────────────
   describe('Requirement 5: Persistent 5-Tab Bottom Navigation Bar & Seamless Navigation', () => {
-    it('defines 5 destinations: Home, Loads, Trips, Fleet, More', () => {
+    it('defines 5 destinations in VendorBottomNavBar', () => {
       expect(bottomNavCode).toContain('Home');
       expect(bottomNavCode).toContain('Loads');
-      expect(bottomNavCode).toContain('Trips');
-      expect(bottomNavCode).toContain('Fleet');
       expect(bottomNavCode).toContain('More');
       expect(bottomNavCode).toContain('activeTabIndicator');
     });

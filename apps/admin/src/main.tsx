@@ -139,11 +139,26 @@ class GlobalErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySta
   }
 }
 
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-  <React.StrictMode>
-    <GlobalErrorBoundary>
-      <App />
-    </GlobalErrorBoundary>
-  </React.StrictMode>
-);
+// Unhandled rejection & window error safety nets
+if (typeof window !== 'undefined') {
+  window.addEventListener('unhandledrejection', (event) => {
+    console.warn('[THE TRUCKX Admin] Background promise rejection:', event.reason);
+  });
+  window.addEventListener('error', (event) => {
+    console.warn('[THE TRUCKX Admin] Window runtime exception:', event.error || event.message);
+  });
+}
+
+const rootElement = document.getElementById('root');
+if (rootElement) {
+  ReactDOM.createRoot(rootElement).render(
+    <React.StrictMode>
+      <GlobalErrorBoundary>
+        <App />
+      </GlobalErrorBoundary>
+    </React.StrictMode>
+  );
+} else {
+  console.error('[THE TRUCKX Admin] Root DOM element #root not found.');
+}
 

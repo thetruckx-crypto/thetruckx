@@ -508,7 +508,7 @@ export const clientService = {
               registered_address: params.registeredAddress.trim(),
               city: params.city.trim(),
               pincode: params.pincode.trim(),
-              status: 'INACTIVE',
+              status: 'PENDING_APPROVAL',
               updated_at: new Date().toISOString(),
             })
             .eq('id', targetCompanyId);
@@ -587,7 +587,7 @@ export const clientService = {
             department: params.department.trim(),
             is_primary_contact: true,
             phone_verified: true,
-            status: 'PENDING_APPROVAL',
+            status: 'PENDING_VERIFICATION',
           },
         ], { onConflict: 'mobile' })
         .select('id')
@@ -603,7 +603,7 @@ export const clientService = {
               full_name: params.fullName.trim(),
               mobile: cleanContactPhone,
               email: params.email.trim().toLowerCase(),
-              status: 'PENDING_APPROVAL',
+              status: 'PENDING_VERIFICATION',
             },
           ], { onConflict: 'mobile' })
           .select('id')
@@ -844,7 +844,7 @@ export const clientService = {
     if (!bypassCache) {
       const cached = accountStatusCache.get(cacheKey);
       if (cached) {
-        const isApproved = cached.data.status === 'APPROVED' || (cached.data as any).status === 'ACTIVE';
+        const isApproved = cached.data.status === 'APPROVED';
         // Only trust cache if already approved; unapproved/pending states must recheck immediately
         if (isApproved && Date.now() - cached.timestamp < ACCOUNT_STATUS_TTL_MS) {
           return cached.data;
@@ -865,7 +865,7 @@ export const clientService = {
         });
         if (!error && data && data.status && data.status !== 'NEW_USER' && data.status !== 'NOT_FOUND') {
           const rawStatus = data.status;
-          const normalizedStatus = rawStatus === 'APPROVED' || rawStatus === 'ACTIVE' ? 'APPROVED' : rawStatus;
+          const normalizedStatus = rawStatus === 'APPROVED' ? 'APPROVED' : rawStatus;
           const result: ClientAccountStatusResult = {
             status: normalizedStatus as any,
             companyId: data.company_id,
@@ -902,7 +902,7 @@ export const clientService = {
         const data = await response.json();
         if (data && data.success) {
           const rawStatus = data.status;
-          const normalizedStatus = rawStatus === 'APPROVED' || rawStatus === 'ACTIVE' ? 'APPROVED' : rawStatus;
+          const normalizedStatus = rawStatus === 'APPROVED' ? 'APPROVED' : rawStatus;
           const result: ClientAccountStatusResult = {
             status: normalizedStatus as any,
             companyId: data.companyId,
@@ -952,15 +952,17 @@ export const clientService = {
       }
 
       if (comp || user) {
-        const rawStatus = comp?.status || user?.status || 'PENDING_APPROVAL';
+        const rawStatus = comp?.status || 'PENDING_APPROVAL';
         const normalizedStatus =
-          rawStatus === 'APPROVED' || rawStatus === 'ACTIVE'
+          rawStatus === 'APPROVED'
             ? 'APPROVED'
             : rawStatus === 'INACTIVE'
             ? 'INACTIVE'
-            : rawStatus === 'PENDING'
-            ? 'PENDING_APPROVAL'
-            : rawStatus;
+            : rawStatus === 'REJECTED'
+            ? 'REJECTED'
+            : rawStatus === 'CORRECTIONS_REQUESTED'
+            ? 'CORRECTIONS_REQUESTED'
+            : 'PENDING_APPROVAL';
 
         const missingFields: string[] = [];
         if (!comp?.company_name) missingFields.push('Company Name');
@@ -1041,7 +1043,7 @@ export const clientService = {
               message: `Account is registered as ${found.role}`,
             };
           }
-          const isApproved = found.status === 'APPROVED' || (found.status as any) === 'ACTIVE';
+          const isApproved = found.status === 'APPROVED';
           return {
             status: isApproved ? 'APPROVED' : 'PENDING_APPROVAL',
             companyName: found.companyName,

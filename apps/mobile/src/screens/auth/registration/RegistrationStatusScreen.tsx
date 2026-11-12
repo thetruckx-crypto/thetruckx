@@ -204,7 +204,7 @@ export const RegistrationStatusScreen: React.FC<RegistrationStatusScreenProps> =
         const res = await clientService.getClientAccountStatus(userId || '', true);
         setClientStatus(res);
 
-        const isApproved = res.status === 'APPROVED' || (res as any).status === 'ACTIVE';
+        const isApproved = res.status === 'APPROVED';
 
         if (isApproved && onApprovedContinue && !hasNavigatedRef.current) {
           // Instant automated transition to dashboard on Admin approval

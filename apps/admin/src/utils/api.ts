@@ -22,7 +22,7 @@ export async function apiFetch(endpoint: string, options: ApiFetchOptions = {}):
     if (token) {
       authHeaders['Authorization'] = `Bearer ${token}`;
     }
-    const adminUser = localStorage.getItem('necl_admin_profile_v2');
+    const adminUser = localStorage.getItem('necl_admin_session_v2') || localStorage.getItem('necl_admin_profile_v2');
     if (adminUser) {
       try {
         const parsed = JSON.parse(adminUser);

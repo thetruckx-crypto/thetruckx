@@ -172,4 +172,39 @@ describe('ClientDirectory - Client Management Module Requirements', () => {
       expect(directoryCode).toContain('E. Audit Information');
     });
   });
+
+  describe('10. Enterprise 12-Column Layout & Advanced Filters', () => {
+    it('should provide distinct columns for Client ID and Company Name', () => {
+      expect(directoryCode).toContain('<span>Client ID</span>');
+      expect(directoryCode).toContain('<span>Company Name</span>');
+      expect(directoryCode).toContain('<span>Contact Person</span>');
+      expect(directoryCode).toContain('<span>Verified Phone</span>');
+      expect(directoryCode).toContain('<span>Email</span>');
+      expect(directoryCode).toContain('<span>City</span>');
+      expect(directoryCode).toContain('<span>Entity Type</span>');
+      expect(directoryCode).toContain('<span>Submission Date</span>');
+      expect(directoryCode).toContain('<span>KYC Status</span>');
+      expect(directoryCode).toContain('<span>Registration Status</span>');
+    });
+
+    it('should provide KYC Status and Submission Date Range filters', () => {
+      expect(directoryCode).toContain('aria-label="Filter by KYC Status"');
+      expect(directoryCode).toContain('aria-label="Filter from submission date"');
+      expect(directoryCode).toContain('aria-label="Filter to submission date"');
+      expect(directoryCode).toContain('kycStatusFilter');
+    });
+
+    it('should provide 10, 25, 50, 100 records per page', () => {
+      expect(directoryCode).toContain('<option value={10}>10 / page</option>');
+      expect(directoryCode).toContain('<option value={25}>25 / page</option>');
+      expect(directoryCode).toContain('<option value={50}>50 / page</option>');
+      expect(directoryCode).toContain('<option value={100}>100 / page</option>');
+    });
+
+    it('should provide multi-option export dropdown (All, Selected, Filtered)', () => {
+      expect(directoryCode).toContain('Export All Clients');
+      expect(directoryCode).toContain('Export Selected');
+      expect(directoryCode).toContain('Export Current Filtered');
+    });
+  });
 });

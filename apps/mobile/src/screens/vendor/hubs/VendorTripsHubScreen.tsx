@@ -326,14 +326,16 @@ export const VendorTripsHubScreen: React.FC<VendorTripsHubScreenProps> = ({
                     <Text style={styles.teleVal}>{selectedTrip?.currentLocation || 'Jorabat Checkpoint'}</Text>
                   </View>
 
-                  <TouchableOpacity
-                    style={styles.callDriverBtn}
-                    onPress={() => Linking.openURL(`tel:${selectedTrip?.driverPhone || '9876543210'}`)}
-                    activeOpacity={0.8}
-                  >
-                    <Phone size={16} color="#FFFFFF" />
-                    <Text style={styles.callDriverBtnText}>Call Driver Pilot</Text>
-                  </TouchableOpacity>
+                  {selectedTrip?.driverPhone ? (
+                    <TouchableOpacity
+                      style={styles.callDriverBtn}
+                      onPress={() => Linking.openURL(`tel:${selectedTrip.driverPhone}`)}
+                      activeOpacity={0.8}
+                    >
+                      <Phone size={16} color="#FFFFFF" />
+                      <Text style={styles.callDriverBtnText}>Call Driver Pilot</Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
 
                 {/* Milestone Timeline */}

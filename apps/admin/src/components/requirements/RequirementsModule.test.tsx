@@ -408,6 +408,54 @@ describe('RequirementsModule - Combined Filters', () => {
   });
 });
 
+describe('RequirementsModule - Enterprise UI/UX & Lifecycle Tracker Implementation', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const modulePath = path.resolve(__dirname, 'RequirementsModule.tsx');
+  const moduleCode = fs.readFileSync(modulePath, 'utf8');
+
+  it('implements all 10 contextual actions in the requirements actions menu', () => {
+    expect(moduleCode).toContain('View Full Details');
+    expect(moduleCode).toContain('Edit Requirement');
+    expect(moduleCode).toContain('Duplicate Requirement');
+    expect(moduleCode).toContain('Assign Vendors / Send RFQ');
+    expect(moduleCode).toContain('View Vendor Responses');
+    expect(moduleCode).toContain('Compare Quotations');
+    expect(moduleCode).toContain('Create Client Quotation');
+    expect(moduleCode).toContain('View Booking');
+    expect(moduleCode).toContain('View Activity History');
+    expect(moduleCode).toContain('Cancel Requirement');
+  });
+
+  it('implements the 8-stage Requirement Lifecycle Tracker in the Details Drawer', () => {
+    expect(moduleCode).toContain('Requirement Lifecycle Tracker');
+    expect(moduleCode).toContain('Admin Review');
+    expect(moduleCode).toContain('Vendor Assigned');
+    expect(moduleCode).toContain('RFQ Sent');
+    expect(moduleCode).toContain('Quotes Received');
+    expect(moduleCode).toContain('Client Quotation');
+    expect(moduleCode).toContain('Booking Confirmed');
+    expect(moduleCode).toContain('Trip Completed');
+  });
+
+  it('implements the Active Filter Chips strip with individual remove buttons and clear-all', () => {
+    expect(moduleCode).toContain('Active Filters:');
+    expect(moduleCode).toContain('Clear all filters');
+  });
+
+  it('implements the Multi-Option Export CSV dropdown (All, Selected, Filtered)', () => {
+    expect(moduleCode).toContain('Export All Requirements');
+    expect(moduleCode).toContain('Export Selected');
+    expect(moduleCode).toContain('Export Filtered');
+  });
+
+  it('implements multi-tier fallback architecture (Supabase -> Backend API -> LocalStorage -> Baseline)', () => {
+    expect(moduleCode).toContain('BASELINE_ENTERPRISE_REQUIREMENTS');
+    expect(moduleCode).toContain('apiFetch');
+    expect(moduleCode).toContain('necl_cached_requirements');
+  });
+});
+
 /**
  * SUMMARY
  * 

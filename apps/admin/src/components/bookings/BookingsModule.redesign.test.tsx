@@ -72,4 +72,40 @@ describe('BookingsModule Redesign (Reference Image 2)', () => {
     expect(code).toContain('Update Status');
     expect(code).toContain('Cancel Booking');
   });
+
+  it('should implement 4-tier resilient fallback architecture with BASELINE_ENTERPRISE_BOOKINGS', () => {
+    expect(code).toContain('BASELINE_ENTERPRISE_BOOKINGS');
+    expect(code).toContain('TRUCKX-BK-30102026-85233');
+    expect(code).toContain('Tata Steel Logistics Hub 5233');
+    expect(code).toContain('necl_cached_bookings');
+    expect(code).toContain('/database/bookings');
+  });
+
+  it('should implement Active Filter Chips strip with individual removal and Clear All', () => {
+    expect(code).toContain('Active Filters:');
+    expect(code).toContain('Clear All');
+    expect(code).toContain('Date:');
+  });
+
+  it('should implement 5-Step Create Booking Wizard Modal', () => {
+    expect(code).toContain('showCreateWizard');
+    expect(code).toContain('createWizardStep');
+    expect(code).toContain('Create Booking • Step');
+    expect(code).toContain('Confirm & Create Booking');
+  });
+
+  it('should implement interactive Multi-Trip Management Modal', () => {
+    expect(code).toContain('showMultiTripModal');
+    expect(code).toContain('multiTripBooking');
+    expect(code).toContain('Multi-Trip Operations •');
+    expect(code).toContain('+ Add Multi-Trip Leg');
+    expect(code).toContain('Trip Progress:');
+  });
+
+  it('should implement administrative Emergency Direct Booking Bypass', () => {
+    expect(code).toContain('Emergency Bypass');
+    expect(code).toContain('Administrative Emergency Direct Booking Bypass');
+    expect(code).toContain('emergencyJustification');
+    expect(code).toContain('/api/bookings/emergency-direct-create');
+  });
 });

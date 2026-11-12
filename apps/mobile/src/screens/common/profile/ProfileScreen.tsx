@@ -89,7 +89,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const role = session?.role || 'CLIENT';
   const fullName = profileName;
-  const mobile = session?.mobile ? `+91 ${session.mobile}` : '+91 9876543210';
+  const mobile = session?.mobile ? `+91 ${session.mobile}` : '—';
   const companyName = profileOrg;
 
   // Account ID and Role-specific ID in canonical TRUCKX format

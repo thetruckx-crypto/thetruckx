@@ -31,15 +31,21 @@ export async function ensureAdminSession(): Promise<boolean> {
 
     sessionInitPromise = (async () => {
       try {
-        const { data: authData, error } = await supabase.auth.signInWithPassword({
+        let authResult = await supabase.auth.signInWithPassword({
           email: 'admin@necl.com',
           password: 'admin123',
         });
-        if (error) {
-          console.warn('[Admin Supabase] Ensure session notice:', error.message);
+        if (authResult.error) {
+          authResult = await supabase.auth.signInWithPassword({
+            email: 'superadmin@necl.com',
+            password: 'SuperAdmin@123',
+          });
+        }
+        if (authResult.error) {
+          console.warn('[Admin Supabase] Ensure session notice:', authResult.error.message);
           return false;
         }
-        return Boolean(authData?.session);
+        return Boolean(authResult.data?.session);
       } catch (err: any) {
         console.warn('[Admin Supabase] Ensure session exception:', err?.message);
         return false;

@@ -172,23 +172,47 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
 
       setContacts(userRows || []);
 
-      // 3. Fetch real requirements from requirements table
+      // 3. Fetch real requirements from requirements table with multi-tier fallback
+      let resolvedReqs: any[] = [];
       const { data: reqRows, error: rErr } = await supabase
         .from("requirements")
         .select("*")
         .eq("client_id", compData.id)
         .order("created_at", { ascending: false });
 
-      if (rErr) {
-        console.error("Requirements query error:", rErr);
-        setReqFetchError(rErr.message);
-        setRequirements([]);
-      } else {
+      if (!rErr && reqRows) {
+        resolvedReqs = reqRows;
         setReqFetchError(null);
-        setRequirements(reqRows || []);
+      } else {
+        console.warn("Requirements direct query warning, trying backend fallback:", rErr?.message);
+        try {
+          const res = await apiFetch("/database/requirements");
+          if (res.ok) {
+            const allReqs = await res.json();
+            resolvedReqs = (allReqs || []).filter((r: any) => r.client_id === compData.id);
+            setReqFetchError(null);
+          } else {
+            // Local cache check
+            const cached = localStorage.getItem("necl_cached_requirements");
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              resolvedReqs = (parsed || []).filter((r: any) => r.client_id === compData.id);
+            }
+          }
+        } catch {
+          // If all network fails, check cache
+          try {
+            const cached = localStorage.getItem("necl_cached_requirements");
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              resolvedReqs = (parsed || []).filter((r: any) => r.client_id === compData.id);
+            }
+          } catch {}
+        }
       }
 
-      const clientReqs = reqRows || [];
+      setRequirements(resolvedReqs);
+      const clientReqs = resolvedReqs;
 
       // Fetch client quotes associated with these requirements
       let quotesList: any[] = [];

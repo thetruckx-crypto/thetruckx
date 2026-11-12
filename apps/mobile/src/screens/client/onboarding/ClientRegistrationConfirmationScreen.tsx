@@ -140,7 +140,7 @@ export const ClientRegistrationConfirmationScreen: React.FC<
         if (res.submittedAt) {
           setActualSubmittedAt(res.submittedAt);
         }
-        if (res.status === 'APPROVED' || (res as any).status === 'ACTIVE') {
+        if (res.status === 'APPROVED') {
           setLiveStatus('APPROVED');
           if (!hasNavigatedRef.current && onGoToDashboard) {
             hasNavigatedRef.current = true;

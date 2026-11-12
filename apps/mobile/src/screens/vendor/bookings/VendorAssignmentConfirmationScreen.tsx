@@ -129,7 +129,7 @@ export const VendorAssignmentConfirmationScreen: React.FC<VendorAssignmentConfir
               </View>
               <View style={styles.gridRow}>
                 <Text style={styles.label}>Contact Phone:</Text>
-                <Text style={styles.value}>{driver?.mobile || '+91 98765 43210'}</Text>
+                <Text style={styles.value}>{driver?.mobile || '—'}</Text>
               </View>
               <View style={styles.gridRow}>
                 <Text style={styles.label}>Driving Licence:</Text>

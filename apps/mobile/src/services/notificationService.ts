@@ -345,6 +345,7 @@ class MobileNotificationService {
     fullName?: string;
     sessionToken?: string;
     isExplicitLogin?: boolean;
+    accountStatus?: string;
   }): Promise<{
     isFirstTime: boolean;
     title: string;
@@ -414,7 +415,12 @@ class MobileNotificationService {
     } else {
       // CLIENT Role
       const displayName = params.fullName?.trim() || 'Valued Client';
-      if (isFirstTime) {
+      if (params.accountStatus && params.accountStatus !== 'APPROVED') {
+        title = 'Application Under Review 📋';
+        subtitle = 'Your registration documents are currently under review by Admin.';
+        content =
+          'Thank you for registering with THE TRUCKX! 📋 Your company profile and KYC documents have been submitted to compliance. You will be notified immediately once approved by the Admin.';
+      } else if (isFirstTime) {
         title = 'Welcome to THE TRUCKX Client Portal! 🚚';
         subtitle = 'Your transport portal is ready. Post requirements and track consignments.';
         content =
@@ -515,6 +521,7 @@ class MobileNotificationService {
     fullName?: string;
     sessionToken?: string;
     isExplicitLogin?: boolean;
+    accountStatus?: string;
   }): Promise<{
     granted: boolean;
     token?: string;

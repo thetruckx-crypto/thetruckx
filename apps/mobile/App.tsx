@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, StyleSheet, Alert, Text, TouchableOpacity } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
-import { Clock, X, Bell } from 'lucide-react-native';
+import { Clock, X } from 'lucide-react-native';
 import {
   ScreenId,
   MobileRole,
@@ -492,36 +492,18 @@ export default function App() {
 
   const effectiveDriverId = (session as any)?.driverId || session?.userId || registeredDriverId;
 
-  // In-App Floating Notification Banner State
-  const [inAppToast, setInAppToast] = useState<{
-    visible: boolean;
-    title: string;
-    subtitle: string;
-    role?: MobileRole;
-  } | null>(null);
-
-  // Initialize notifications for Client, Vendor, or Driver
   // Initialize notifications for Client, Vendor, or Driver strictly on explicit successful login
   const triggerLoginNotification = useCallback(async (userSession: AuthSessionData) => {
     try {
-      const res = await mobileNotificationService.initializeLoginNotifications({
+      await mobileNotificationService.initializeLoginNotifications({
         userId: userSession.userId,
         role: userSession.role,
         mobile: userSession.mobile,
         fullName: userSession.fullName || userSession.companyName,
         sessionToken: userSession.token,
         isExplicitLogin: true,
+        accountStatus: userSession.accountStatus,
       });
-      // Show in-app banner only if newly added for this active session (avoids duplicate system tray notifications)
-      if (res?.welcome?.wasAdded && res?.welcome?.title) {
-        setInAppToast({
-          visible: true,
-          title: res.welcome.title,
-          subtitle: res.welcome.body,
-          role: userSession.role || 'CLIENT',
-        });
-        setTimeout(() => setInAppToast(null), 4500);
-      }
     } catch (e) {
       console.warn('Failed to initialize notifications:', e);
     }
@@ -611,23 +593,20 @@ export default function App() {
         return;
       }
       const checkPhone = (mobileNumber || session?.mobile || '').replace(/[^0-9]/g, '').slice(-10);
-      if (checkPhone && verifiedClientPhoneRef.current === checkPhone) {
-        return;
-      }
-      if (session?.accountStatus === 'APPROVED' && session?.isRegistrationComplete) {
-        if (checkPhone) verifiedClientPhoneRef.current = checkPhone;
-        return;
-      }
       (async () => {
         if (!checkPhone) {
-          if (session?.role === 'CLIENT' && session.userId) {
+          if (session?.role === 'CLIENT' && session.userId && session.accountStatus === 'APPROVED') {
             return;
           }
           setCurrentScreen('LOGIN');
           return;
         }
         const statusRes = await clientService.getClientAccountStatus(checkPhone, true);
-        if (statusRes.status !== 'APPROVED' && (statusRes as any).status !== 'ACTIVE') {
+        if (statusRes.status !== 'APPROVED') {
+          verifiedClientPhoneRef.current = '';
+          if (session && session.accountStatus === 'APPROVED') {
+            setSession((prev) => prev ? { ...prev, accountStatus: statusRes.status as any } : prev);
+          }
           setRegisteredClientId(statusRes.companyId || statusRes.clientCode || '');
           if (statusRes.profileCompletionStatus === 'INCOMPLETE' || statusRes.status === 'INACTIVE' || statusRes.status === 'ONBOARDING_INCOMPLETE') {
             setIsResumingRegistration(true);
@@ -667,7 +646,7 @@ export default function App() {
         if (currentScreen === 'CLIENT_REG_CONFIRM' || currentScreen === 'REGISTRATION_STATUS') {
           if (clientPhone) {
             const statusRes = await clientService.getClientAccountStatus(clientPhone, true);
-            if (statusRes.status === 'APPROVED' || (statusRes as any).status === 'ACTIVE') {
+            if (statusRes.status === 'APPROVED') {
               verifiedClientPhoneRef.current = clientPhone;
               setSession((prev) => prev ? { ...prev, accountStatus: 'APPROVED' } : prev);
               setCurrentScreen('CLIENT_DASHBOARD');
@@ -679,7 +658,7 @@ export default function App() {
         if (currentScreen === 'CLIENT_REG_CONFIRM' || currentScreen === 'REGISTRATION_STATUS') {
           if (clientPhone) {
             const statusRes = await clientService.getClientAccountStatus(clientPhone, true);
-            if (statusRes.status === 'APPROVED' || (statusRes as any).status === 'ACTIVE') {
+            if (statusRes.status === 'APPROVED') {
               verifiedClientPhoneRef.current = clientPhone;
               setSession((prev) => prev ? { ...prev, accountStatus: 'APPROVED' } : prev);
               setCurrentScreen('CLIENT_DASHBOARD');
@@ -697,7 +676,7 @@ export default function App() {
         if (!pMobile || !clientPhone || pMobile === clientPhone || pCompId === clientId) {
           if (clientPhone) {
             const statusRes = await clientService.getClientAccountStatus(clientPhone, true);
-            if (statusRes.status === 'APPROVED' || (statusRes as any).status === 'ACTIVE') {
+            if (statusRes.status === 'APPROVED') {
               verifiedClientPhoneRef.current = clientPhone;
               setSession((prev) => prev ? { ...prev, accountStatus: 'APPROVED' } : prev);
               setCurrentScreen('CLIENT_DASHBOARD');
@@ -794,8 +773,12 @@ export default function App() {
     setMobileNumber(existing.mobile);
     setSelectedRole(existing.role);
 
-    // If session is already approved or active, restore last active screen directly without forced resets
-    if (existing.accountStatus === 'APPROVED' || existing.accountStatus === 'ACTIVE') {
+    // If session is already approved, restore last active screen directly without forced resets
+    const isApprovedSession = existing.role === 'CLIENT'
+      ? existing.accountStatus === 'APPROVED'
+      : (existing.accountStatus === 'APPROVED' || existing.accountStatus === 'ACTIVE');
+
+    if (isApprovedSession) {
       setIsResumingRegistration(false);
       try {
         const savedScreen = await AsyncStorage.getItem('@necl_last_active_screen');
@@ -810,7 +793,11 @@ export default function App() {
 
     try {
       const completion = await authService.checkRegistrationCompletion(existing.role, existing.mobile, existing);
-      if (completion.accountStatus === 'APPROVED' || completion.accountStatus === 'ACTIVE') {
+      const isRoleApproved = existing.role === 'CLIENT'
+        ? completion.accountStatus === 'APPROVED'
+        : (completion.accountStatus === 'APPROVED' || completion.accountStatus === 'ACTIVE');
+
+      if (isRoleApproved) {
         setIsResumingRegistration(false);
         try {
           const savedScreen = await AsyncStorage.getItem('@necl_last_active_screen');
@@ -849,7 +836,11 @@ export default function App() {
         }
       }
     } catch {
-      routeRoleDestination(existing.role);
+      if (existing.role === 'CLIENT') {
+        setCurrentScreen('REGISTRATION_STATUS');
+      } else {
+        routeRoleDestination(existing.role);
+      }
     }
   };
 
@@ -914,7 +905,11 @@ export default function App() {
 
     try {
       const completion = await authService.checkRegistrationCompletion(newSession.role, newSession.mobile, newSession);
-      if (completion.accountStatus === 'APPROVED' || completion.accountStatus === 'ACTIVE') {
+      const isRoleApproved = newSession.role === 'CLIENT'
+        ? completion.accountStatus === 'APPROVED'
+        : (completion.accountStatus === 'APPROVED' || completion.accountStatus === 'ACTIVE');
+
+      if (isRoleApproved) {
         setIsResumingRegistration(false);
         try {
           const savedScreen = await AsyncStorage.getItem('@necl_last_active_screen');
@@ -938,7 +933,11 @@ export default function App() {
         }
       }
     } catch {
-      routeRoleDestination(newSession.role);
+      if (newSession.role === 'CLIENT') {
+        setCurrentScreen('REGISTRATION_STATUS');
+      } else {
+        routeRoleDestination(newSession.role);
+      }
     }
   };
 
@@ -991,7 +990,9 @@ export default function App() {
       `${role.toLowerCase()}-${cleanPhone}`;
 
     const rawStatus = accountStatus || profile?.status || 'PENDING';
-    const normalizedStatus = (rawStatus === 'ACTIVE' || rawStatus === 'APPROVED') ? 'APPROVED' : rawStatus;
+    const normalizedStatus = role === 'CLIENT'
+      ? (rawStatus === 'APPROVED' ? 'APPROVED' : rawStatus === 'REJECTED' ? 'REJECTED' : rawStatus === 'CORRECTIONS_REQUESTED' ? 'CORRECTIONS_REQUESTED' : 'PENDING_APPROVAL')
+      : ((rawStatus === 'ACTIVE' || rawStatus === 'APPROVED') ? 'APPROVED' : rawStatus);
 
     const activeSession: AuthSessionData = {
       userId: resolvedId,
@@ -1022,7 +1023,11 @@ export default function App() {
 
     if (role === 'CLIENT') {
       setRegisteredClientId(resolvedId);
-      routeRoleDestination(role);
+      if (normalizedStatus === 'APPROVED') {
+        routeRoleDestination(role);
+      } else {
+        setCurrentScreen('CLIENT_REG_CONFIRM');
+      }
     } else if (role === 'VENDOR') {
       setRegisteredVendorId(resolvedId);
       if (normalizedStatus === 'APPROVED') {
@@ -1075,7 +1080,7 @@ export default function App() {
             businessType: sub.businessType,
             token: 'auth-session-client-' + Date.now(),
             createdAt: new Date().toISOString(),
-            accountStatus: 'APPROVED',
+            accountStatus: 'PENDING_APPROVAL',
             isRegistrationComplete: true,
           };
           await authService.saveSession(newSession);
@@ -1084,8 +1089,8 @@ export default function App() {
 
           await clientService.clearRegistrationDraft();
           setPendingRegistration(null);
-          // Directly navigate to client home screen!
-          setCurrentScreen('CLIENT_DASHBOARD');
+          // Navigate to Client Registration Confirmation screen awaiting Admin review & approval
+          setCurrentScreen('CLIENT_REG_CONFIRM');
           return;
         } catch (err: any) {
           Alert.alert('Registration Submission Error', err.message || 'Failed to submit client application.');
@@ -1163,9 +1168,9 @@ export default function App() {
       }
     }
 
-    // Default fallback: Auto-provision approved session and route directly to home screen
+    // For new users without pending registration, route to their mandatory role registration flow
     const resolvedId = `${selectedRole.toLowerCase()}-${cleanPhone}`;
-    const newSession: AuthSessionData = {
+    const initialSession: AuthSessionData = {
       userId: resolvedId,
       mobile: cleanPhone,
       role: selectedRole,
@@ -1173,13 +1178,19 @@ export default function App() {
       companyName: selectedRole === 'CLIENT' ? 'Client Enterprise' : 'Transport Firm',
       token: 'auth-session-' + selectedRole.toLowerCase() + '-' + Date.now(),
       createdAt: new Date().toISOString(),
-      accountStatus: 'APPROVED',
-      isRegistrationComplete: true,
+      accountStatus: 'PENDING_APPROVAL',
+      isRegistrationComplete: false,
     };
-    await authService.saveSession(newSession);
-    setSession(newSession);
-    triggerLoginNotification(newSession);
-    routeRoleDestination(selectedRole);
+    await authService.saveSession(initialSession);
+    setSession(initialSession);
+
+    if (selectedRole === 'CLIENT') {
+      setCurrentScreen('CLIENT_PROFILE');
+    } else if (selectedRole === 'VENDOR') {
+      setCurrentScreen('VENDOR_REGISTRATION');
+    } else {
+      setCurrentScreen('DRIVER_REGISTRATION');
+    }
   };
 
   const handleShowTermsNotice = () => {
@@ -1228,42 +1239,6 @@ export default function App() {
         backgroundColor={isLightStatusBar ? '#0A1931' : '#FFFFFF'}
         translucent={false}
       />
-
-      {/* Floating In-App Push Notification / Welcome Banner */}
-      {inAppToast?.visible && (
-        <TouchableOpacity
-          activeOpacity={0.92}
-          onPress={() => {
-            setInAppToast(null);
-            setCurrentScreen('NOTIFICATIONS');
-          }}
-          style={styles.floatingToastCard}
-        >
-          <View style={styles.floatingToastIconWrap}>
-            <Bell size={20} color="#F05A22" strokeWidth={2.4} />
-          </View>
-          <View style={styles.floatingToastTextCol}>
-            <View style={styles.floatingToastHeaderRow}>
-              <Text style={styles.floatingToastRoleBadge}>
-                {inAppToast.role || 'THE TRUCKX'}
-              </Text>
-              <Text style={styles.floatingToastTime}>Just now</Text>
-            </View>
-            <Text style={styles.floatingToastTitle} numberOfLines={1}>
-              {inAppToast.title}
-            </Text>
-            <Text style={styles.floatingToastSubtitle} numberOfLines={2}>
-              {inAppToast.subtitle}
-            </Text>
-          </View>
-          <TouchableOpacity
-            style={styles.floatingToastCloseBtn}
-            onPress={() => setInAppToast(null)}
-          >
-            <X size={16} color="#94A3B8" />
-          </TouchableOpacity>
-        </TouchableOpacity>
-      )}
 
       {isResumingRegistration &&
         !session?.isRegistrationComplete &&
@@ -1372,13 +1347,23 @@ export default function App() {
             let targetName = approvedData?.fullName || profileData?.fullName || 'Client Representative';
 
             let statusRes = approvedData;
-            if (!statusRes || (statusRes.status !== 'APPROVED' && (statusRes as any).status !== 'ACTIVE')) {
+            if (!statusRes || statusRes.status !== 'APPROVED') {
               if (checkPhone) {
                 statusRes = await clientService.getClientAccountStatus(checkPhone, true);
               }
             }
 
-            if (statusRes && (statusRes.status === 'APPROVED' || (statusRes as any).status === 'ACTIVE')) {
+            if (selectedRole === 'CLIENT') {
+              if (!statusRes || statusRes.status !== 'APPROVED') {
+                Alert.alert(
+                  'Verification Pending',
+                  'Your client account is currently under compliance review. The dashboard will be unlocked once approved by Admin.'
+                );
+                return;
+              }
+            }
+
+            if (statusRes && statusRes.status === 'APPROVED') {
               if (statusRes.companyName) targetComp = statusRes.companyName;
               if (statusRes.clientCode || statusRes.companyId) targetCode = statusRes.clientCode || statusRes.companyId || 'CLI-APPROVED';
               if (statusRes.fullName) targetName = statusRes.fullName;
@@ -1770,13 +1755,23 @@ export default function App() {
             let targetName = approvedData?.fullName || profileData?.fullName || 'Client Representative';
 
             let statusRes = approvedData;
-            if (!statusRes || (statusRes.status !== 'APPROVED' && (statusRes as any).status !== 'ACTIVE')) {
+            if (!statusRes || statusRes.status !== 'APPROVED') {
               if (checkPhone) {
                 statusRes = await clientService.getClientAccountStatus(checkPhone, true);
               }
             }
 
-            if (statusRes && (statusRes.status === 'APPROVED' || (statusRes as any).status === 'ACTIVE')) {
+            if (selectedRole === 'CLIENT') {
+              if (!statusRes || statusRes.status !== 'APPROVED') {
+                Alert.alert(
+                  'Verification Pending',
+                  'Your client account is currently under compliance review. The dashboard will be unlocked once approved by Admin.'
+                );
+                return;
+              }
+            }
+
+            if (statusRes && statusRes.status === 'APPROVED') {
               if (statusRes.companyName) targetComp = statusRes.companyName;
               if (statusRes.clientCode || statusRes.companyId) targetCode = statusRes.clientCode || statusRes.companyId || 'CLI-APPROVED';
               if (statusRes.fullName) targetName = statusRes.fullName;
@@ -3414,72 +3409,5 @@ const styles = StyleSheet.create({
     color: '#92400E',
     flex: 1,
     lineHeight: 16,
-  },
-  floatingToastCard: {
-    position: 'absolute',
-    top: 14,
-    left: 14,
-    right: 14,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    shadowColor: '#0B192C',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.16,
-    shadowRadius: 16,
-    elevation: 12,
-    zIndex: 9999,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderLeftWidth: 4,
-    borderLeftColor: '#F05A22',
-  },
-  floatingToastIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#FFF4EE',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-    borderWidth: 1,
-    borderColor: '#FFD8C2',
-  },
-  floatingToastTextCol: {
-    flex: 1,
-  },
-  floatingToastHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 2,
-  },
-  floatingToastRoleBadge: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#F05A22',
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-  },
-  floatingToastTime: {
-    fontSize: 10,
-    color: '#64748B',
-  },
-  floatingToastTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0B192C',
-    marginBottom: 2,
-  },
-  floatingToastSubtitle: {
-    fontSize: 11,
-    color: '#475569',
-    lineHeight: 15,
-  },
-  floatingToastCloseBtn: {
-    padding: 6,
-    marginLeft: 6,
   },
 });

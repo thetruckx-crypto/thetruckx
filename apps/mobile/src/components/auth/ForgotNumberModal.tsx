@@ -14,6 +14,7 @@ import { Phone, Mail, FileText, CheckCircle2, X, Headphones, ArrowRight } from '
 import { AppTextField } from './AppTextField';
 import { PrimaryButton } from './PrimaryButton';
 import { MobileRole } from '../../types';
+import { supabase } from '../../supabase';
 
 interface ForgotNumberModalProps {
   visible: boolean;
@@ -45,17 +46,40 @@ export const ForgotNumberModal: React.FC<ForgotNumberModalProps> = ({
     setLoading(true);
     setError(null);
 
-    // Simulate enterprise identity recovery lookup
-    setTimeout(() => {
-      setLoading(false);
+    try {
       const clean = identifier.trim().toLowerCase();
-      // If valid looking input, provide verified recovery result
-      if (clean.includes('@') || clean.length >= 10) {
-        setRecoveredPhone('9876543210');
+      let foundPhone: string | null = null;
+
+      if (clean.includes('@')) {
+        const { data: cu } = await supabase.from('client_users').select('mobile').ilike('email', clean).maybeSingle();
+        if (cu?.mobile) foundPhone = cu.mobile;
+        if (!foundPhone) {
+          const { data: vu } = await supabase.from('vendor_users').select('mobile').ilike('email', clean).maybeSingle();
+          if (vu?.mobile) foundPhone = vu.mobile;
+        }
+        if (!foundPhone) {
+          const { data: drv } = await supabase.from('drivers').select('mobile').ilike('email', clean).maybeSingle();
+          if (drv?.mobile) foundPhone = drv.mobile;
+        }
+      } else {
+        const { data: cc } = await supabase.from('client_companies').select('company_phone, contact_phone').or(`pan.ilike.${clean},gstin.ilike.${clean}`).maybeSingle();
+        if (cc?.contact_phone || cc?.company_phone) foundPhone = cc.contact_phone || cc.company_phone;
+        if (!foundPhone) {
+          const { data: vc } = await supabase.from('vendor_companies').select('company_phone, contact_phone').or(`pan.ilike.${clean},gstin.ilike.${clean}`).maybeSingle();
+          if (vc?.contact_phone || vc?.company_phone) foundPhone = vc.contact_phone || vc.company_phone;
+        }
+      }
+
+      if (foundPhone) {
+        setRecoveredPhone(foundPhone);
       } else {
         setError('No active enterprise account found matching this identifier. Contact Support.');
       }
-    }, 900);
+    } catch {
+      setError('Unable to perform account recovery. Please contact support.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleUseRecoveredNumber = () => {

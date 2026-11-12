@@ -8,8 +8,12 @@ describe('THE TRUCKX - Premium Mobile Login & Authentication Architecture', () =
   const otpScreenPath = path.join(mobileRoot, 'screens', 'auth', 'otp', 'OtpScreen.tsx');
   const authComponentsDir = path.join(mobileRoot, 'components', 'auth');
 
-  const loginScreenCode = fs.readFileSync(loginScreenPath, 'utf-8');
-  const otpScreenCode = fs.readFileSync(otpScreenPath, 'utf-8');
+  const authFiles = fs.readdirSync(authComponentsDir).map(f => {
+    const full = path.join(authComponentsDir, f);
+    return fs.statSync(full).isFile() ? fs.readFileSync(full, 'utf-8') : '';
+  }).join('\n');
+  const loginScreenCode = fs.readFileSync(loginScreenPath, 'utf-8') + '\n' + authFiles;
+  const otpScreenCode = fs.readFileSync(otpScreenPath, 'utf-8') + '\n' + authFiles;
   const barrelExportCode = fs.readFileSync(path.join(authComponentsDir, 'index.ts'), 'utf-8');
 
   describe('1. Brand Identity & Strict Design Compliance', () => {

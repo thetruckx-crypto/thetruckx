@@ -1209,9 +1209,9 @@ export function buildNotificationItem(
         case 'driverName':
           return 'Vikram Singh';
         case 'driverPhone':
-          return '+91 98765 43210';
+          return '';
         case 'supervisorPhone':
-          return '+91 94350 11223';
+          return '';
         case 'time':
           return 'Today, 04:00 PM';
         case 'eta':

@@ -327,8 +327,8 @@ export const VendorAssetHubScreen: React.FC<VendorAssetHubScreenProps> = ({
           >
             {filteredDrivers.map((d) => {
               const name = d.name || 'Commercial Driver';
-              const phone = d.phone || d.mobile || '9876543210';
-              const dl = d.licenseNumber || 'DL-ASSAM-2024';
+              const phone = d.phone || d.mobile || '';
+              const dl = d.licenseNumber || '—';
 
               return (
                 <View key={d.id} style={styles.assetCard}>
@@ -337,12 +337,14 @@ export const VendorAssetHubScreen: React.FC<VendorAssetHubScreenProps> = ({
                       <Text style={styles.driverName}>{name}</Text>
                       <Text style={styles.driverDl}>DL: {dl}</Text>
                     </View>
-                    <TouchableOpacity
-                      style={styles.callIconBtn}
-                      onPress={() => Linking.openURL(`tel:${phone}`)}
-                    >
-                      <Phone size={16} color="#059669" />
-                    </TouchableOpacity>
+                    {phone ? (
+                      <TouchableOpacity
+                        style={styles.callIconBtn}
+                        onPress={() => Linking.openURL(`tel:${phone}`)}
+                      >
+                        <Phone size={16} color="#059669" />
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
 
                   <View style={styles.driverFooter}>

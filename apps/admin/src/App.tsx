@@ -261,6 +261,76 @@ function RequireSuperAdmin({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+// ─── Module Error Boundary (Prevents Whole App White-Screening on Dynamic Module Crash) ───
+class ModuleErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; error: Error | null }
+> {
+  state: { hasError: boolean; error: Error | null } = { hasError: false, error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, error };
+  }
+  componentDidCatch(error: Error, info: any) {
+    console.error('[THE TRUCKX Module Error Caught]:', error, info);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{
+          padding: '3rem 2rem',
+          margin: '2rem',
+          background: '#FFFFFF',
+          borderRadius: '12px',
+          border: '1px solid #E2E8F0',
+          textAlign: 'center',
+          boxShadow: '0 4px 12px rgba(0,0,0,0.04)',
+        }}>
+          <div style={{
+            width: 48, height: 48, borderRadius: 12, background: 'rgba(239, 68, 68, 0.1)',
+            color: '#DC2626', display: 'flex', alignItems: 'center', justifyContent: 'center',
+            margin: '0 auto 1rem', fontSize: 22
+          }}>
+            ⚠️
+          </div>
+          <h3 style={{ fontSize: '1.2rem', fontWeight: 700, color: '#0F172A', marginBottom: '0.5rem' }}>
+            Operations Module Display Recovery
+          </h3>
+          <p style={{ color: '#64748B', fontSize: '0.9rem', maxWidth: 460, margin: '0 auto 1.5rem', lineHeight: 1.5 }}>
+            This operations module encountered an unexpected display issue. Your database connection and administrative session remain fully intact.
+          </p>
+          <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button
+              onClick={() => {
+                this.setState({ hasError: false, error: null });
+                window.location.reload();
+              }}
+              style={{
+                padding: '9px 18px', background: '#F4510B', color: '#FFFFFF',
+                border: 'none', borderRadius: '8px', fontWeight: 600, fontSize: '0.9rem', cursor: 'pointer'
+              }}
+            >
+              Reload Page
+            </button>
+            <button
+              onClick={() => {
+                this.setState({ hasError: false, error: null });
+                window.location.href = '/admin/dashboard';
+              }}
+              style={{
+                padding: '9px 18px', background: '#FFFFFF', color: '#334155',
+                border: '1px solid #CBD5E1', borderRadius: '8px', fontWeight: 600, fontSize: '0.9rem', cursor: 'pointer'
+              }}
+            >
+              Back to Operations Dashboard
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 // ─── Login Page ───────────────────────────────────────────────────────────────
 function LoginPage() {
   const { adminProfile, authLoading, loginAsAdmin } = useAuth();
@@ -281,6 +351,7 @@ function LoginPage() {
       realRole: user.role,
       isActive: true,
       permissions: user.role === 'ADMIN' ? {
+        dashboard: { enabled: true, actions: { view: true, export: true } },
         clients: { enabled: true, actions: { view: true, create: true, edit: true } },
         vendors: { enabled: true, actions: { view: true, create: true } },
         fleet: { enabled: true, actions: { view: true, create: true } },
@@ -699,6 +770,8 @@ function AdminShell() {
       refreshBadges();
     }).then((unsub) => {
       cleanupFn = unsub;
+    }).catch((err) => {
+      console.warn('[FCM] Notification listener note:', err);
     });
 
     return () => {
@@ -1217,14 +1290,17 @@ function AdminShell() {
               chats: unreadChatCount,
             }}
           />
-          <Suspense fallback={
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '400px', gap: '14px' }}>
-              <div style={{ width: '36px', height: '36px', border: '3px solid #E2E8F0', borderTop: '3px solid #F05A22', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-              <span style={{ fontSize: '13px', fontWeight: 600, color: '#64748B', letterSpacing: '0.3px' }}>Loading module…</span>
-            </div>
-          }>
-            <Routes>
-              <Route path="dashboard" element={
+          <ModuleErrorBoundary>
+            <Suspense fallback={
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '400px', gap: '14px' }}>
+                <div style={{ width: '36px', height: '36px', border: '3px solid #E2E8F0', borderTop: '3px solid #F05A22', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                <span style={{ fontSize: '13px', fontWeight: 600, color: '#64748B', letterSpacing: '0.3px' }}>Loading module…</span>
+              </div>
+            }>
+              <Routes>
+                <Route index element={<Navigate to="/admin/dashboard" replace />} />
+                <Route path="" element={<Navigate to="/admin/dashboard" replace />} />
+                <Route path="dashboard" element={
                 <RequirePermission module="dashboard">
                   <DashboardScreen
                     onOpenSearch={() => setIsSearchOpen(true)}
@@ -1557,6 +1633,7 @@ function AdminShell() {
               <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
             </Routes>
           </Suspense>
+          </ModuleErrorBoundary>
         </div>
       </main>
 

@@ -133,7 +133,7 @@ export const VendorAssignDriverScreen: React.FC<VendorAssignDriverScreenProps> =
 
                       <View style={styles.metaRow}>
                         <Phone size={11} color="#8A8D96" />
-                        <Text style={styles.metaText}>{d.mobile || '+91 98765 43210'}</Text>
+                        <Text style={styles.metaText}>{d.mobile || '—'}</Text>
                       </View>
 
                       <View style={styles.metaRow}>

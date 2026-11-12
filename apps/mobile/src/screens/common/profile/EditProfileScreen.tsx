@@ -402,7 +402,7 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
               <Lock size={16} color="#94A3B8" style={styles.leadingIcon} />
               <TextInput
                 style={[styles.textInput, styles.readOnlyText]}
-                value={session?.mobile ? `+91 ${session.mobile}` : '+91 98765 43210'}
+                value={session?.mobile ? `+91 ${session.mobile}` : '—'}
                 editable={false}
               />
             </View>

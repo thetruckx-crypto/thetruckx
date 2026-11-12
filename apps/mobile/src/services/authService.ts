@@ -1015,16 +1015,17 @@ export const authService = {
     try {
       const apiRes = await callBackendApi<any>(`/auth/registration-status?mobile=${cleanPhone}&role=${role}`);
       if (apiRes && apiRes.success) {
-        let fallbackScreen: ScreenId = role === 'CLIENT' ? 'CLIENT_DASHBOARD' : role === 'VENDOR' ? 'VENDOR_DASHBOARD' : 'DRIVER_DASHBOARD';
+        const isRoleApproved = role === 'CLIENT' ? apiRes.accountStatus === 'APPROVED' : (apiRes.accountStatus === 'APPROVED' || apiRes.accountStatus === 'ACTIVE');
+        let fallbackScreen: ScreenId = isRoleApproved
+          ? (role === 'CLIENT' ? 'CLIENT_DASHBOARD' : role === 'VENDOR' ? 'VENDOR_DASHBOARD' : 'DRIVER_DASHBOARD')
+          : (role === 'CLIENT' ? 'REGISTRATION_STATUS' : role === 'VENDOR' ? 'VENDOR_VERIFICATION_STATUS' : 'DRIVER_VERIFICATION_STATUS');
         if (!apiRes.isRegistrationComplete) {
           fallbackScreen = (apiRes.nextStep as ScreenId) || (role === 'CLIENT' ? 'CLIENT_BUSINESS_DETAILS' : role === 'VENDOR' ? 'VENDOR_REGISTRATION' : 'DRIVER_REGISTRATION');
-        } else if (apiRes.accountStatus !== 'APPROVED' && apiRes.accountStatus !== 'ACTIVE') {
-          fallbackScreen = role === 'CLIENT' ? 'REGISTRATION_STATUS' : role === 'VENDOR' ? 'VENDOR_VERIFICATION_STATUS' : 'DRIVER_VERIFICATION_STATUS';
         }
 
         return {
           isComplete: apiRes.isRegistrationComplete ?? true,
-          accountStatus: apiRes.accountStatus || 'ACTIVE',
+          accountStatus: apiRes.accountStatus || (isRoleApproved ? 'APPROVED' : 'PENDING_APPROVAL'),
           profileCompletionStatus: apiRes.profileCompletionStatus || (apiRes.isRegistrationComplete ? 'COMPLETE' : 'INCOMPLETE'),
           missingFields: apiRes.missingFields || [],
           nextScreen: fallbackScreen,
@@ -1037,7 +1038,7 @@ export const authService = {
     if (role === 'CLIENT') {
       const { clientService } = require('./clientService');
       const statusRes = await clientService.getClientAccountStatus(cleanPhone, true);
-      const isApproved = statusRes.status === 'APPROVED' || (statusRes as any).status === 'ACTIVE';
+      const isApproved = statusRes.status === 'APPROVED';
 
       if (isApproved) {
         return {
@@ -1487,7 +1488,7 @@ export const authService = {
         },
       ]);
 
-      if (insertErr && !insertErr.message.includes('schema cache')) {
+      if (insertErr && !insertErr.message.includes('schema cache') && !insertErr.message.includes('permission denied')) {
         console.warn('Supabase OTP log notice:', insertErr.message);
       }
 
@@ -1564,7 +1565,9 @@ export const authService = {
               : (apiRes.userProfile?.vendorId || apiRes.userProfile?.id || `ven-${cleanPhone}`);
 
           const rawStatus = apiRes.accountStatus || 'PENDING';
-          const normalizedStatus = (rawStatus === 'ACTIVE' || rawStatus === 'APPROVED') ? 'APPROVED' : rawStatus;
+          const normalizedStatus = requestedRole === 'CLIENT'
+            ? (rawStatus === 'APPROVED' ? 'APPROVED' : rawStatus === 'REJECTED' ? 'REJECTED' : rawStatus === 'CORRECTIONS_REQUESTED' ? 'CORRECTIONS_REQUESTED' : 'PENDING_APPROVAL')
+            : ((rawStatus === 'ACTIVE' || rawStatus === 'APPROVED') ? 'APPROVED' : rawStatus);
           const isComp = apiRes.isRegistrationComplete ?? true;
 
           const resolvedAccountId =
@@ -1714,7 +1717,9 @@ export const authService = {
     const userCompanyName = userProfile?.companyName || userProfile?.company || (existingRole === 'CLIENT' ? 'Client Enterprise' : 'Transport Firm');
 
     const rawFbStatus = regCheck.status || userProfile?.status || 'PENDING';
-    const normalizedFbStatus = (rawFbStatus === 'ACTIVE' || rawFbStatus === 'APPROVED') ? 'APPROVED' : rawFbStatus;
+    const normalizedFbStatus = existingRole === 'CLIENT'
+      ? (rawFbStatus === 'APPROVED' ? 'APPROVED' : rawFbStatus === 'REJECTED' ? 'REJECTED' : rawFbStatus === 'CORRECTIONS_REQUESTED' ? 'CORRECTIONS_REQUESTED' : 'PENDING_APPROVAL')
+      : ((rawFbStatus === 'ACTIVE' || rawFbStatus === 'APPROVED') ? 'APPROVED' : rawFbStatus);
     const isFbComp = regCheck.isRegistrationComplete ?? true;
 
     const resolvedAccountId =

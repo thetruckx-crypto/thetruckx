@@ -224,7 +224,7 @@ export const SavedAddressesScreen: React.FC<SavedAddressesScreenProps> = ({
             <View style={styles.contactRow}>
               <User size={13} color="#64748B" />
               <Text style={styles.contactText}>
-                {item.contactPerson || 'Dispatch Officer'} • {item.phone || '+91 98765 12345'}
+                {item.contactPerson || 'Dispatch Officer'}{item.phone ? ` • ${item.phone}` : ''}
               </Text>
             </View>
 

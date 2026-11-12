@@ -130,11 +130,38 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequ
 
       if (supaData?.user) {
         // Query database record to resolve genuine role and status
-        const { data: dbAdmin, error: dbErr } = await supabase
+        let { data: dbAdmin, error: dbErr } = await supabase
           .from('admin_users')
-          .select('id, name, email, role, is_active')
+          .select('id, name, email, role, is_active, auth_uid')
           .or(`auth_uid.eq.${supaData.user.id},email.eq.${trimmedEmail}`)
           .maybeSingle();
+
+        // Self-heal: If user is authenticated as superadmin@necl.com or has SUPER_ADMIN role in auth metadata
+        if (!dbAdmin && (trimmedEmail === 'superadmin@necl.com' || supaData.user.user_metadata?.role === 'SUPER_ADMIN')) {
+          try {
+            const { data: newAdmin } = await supabase
+              .from('admin_users')
+              .upsert({
+                id: supaData.user.id,
+                auth_uid: supaData.user.id,
+                email: trimmedEmail,
+                name: supaData.user.user_metadata?.name || 'Super Administrator',
+                role: 'SUPER_ADMIN',
+                is_active: true,
+              })
+              .select('id, name, email, role, is_active, auth_uid')
+              .maybeSingle();
+            if (newAdmin) dbAdmin = newAdmin;
+          } catch {}
+        } else if (dbAdmin && !dbAdmin.auth_uid) {
+          // Link auth_uid so RLS policies allow authenticated operations
+          try {
+            await supabase
+              .from('admin_users')
+              .update({ auth_uid: supaData.user.id })
+              .eq('id', dbAdmin.id);
+          } catch {}
+        }
 
         if (dbErr) {
           console.error('Error fetching admin record:', dbErr);

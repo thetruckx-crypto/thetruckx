@@ -75,17 +75,56 @@ const AuthContext = createContext<AuthContextValue>({
 
 const STORAGE_KEY = "necl_admin_session_v2";
 
+export const DEFAULT_ADMIN_PERMISSIONS: AdminPermissionsMatrix = {
+  dashboard: { enabled: true, actions: { view: true, export: true } },
+  clients: { enabled: true, actions: { view: true, create: true, edit: true, approve: true, reject: true, export: true } },
+  vendors: { enabled: true, actions: { view: true, create: true, edit: true, approve: true, reject: true, export: true } },
+  drivers: { enabled: true, actions: { view: true, create: true, edit: true, approve: true, reject: true, verify: true, export: true } },
+  fleet: { enabled: true, actions: { view: true, create: true, edit: true, approve: true, reject: true, verify: true, export: true } },
+  requirements: { enabled: true, actions: { view: true, create: true, edit: true, approve: true, reject: true, assign: true, export: true } },
+  quotations: { enabled: true, actions: { view: true, create: true, edit: true, assign: true, export: true } },
+  vendor_quotes: { enabled: true, actions: { view: true, create: true, edit: true, approve: true, reject: true, export: true } },
+  pricing: { enabled: true, actions: { view: true, create: true, edit: true, approve: true, reject: true, export: true } },
+  bookings: { enabled: true, actions: { view: true, create: true, edit: true, assign: true, close: true, export: true } },
+  pretrip: { enabled: true, actions: { view: true, edit: true, verify: true, upload: true, export: true } },
+  tracking: { enabled: true, actions: { view: true, create: true, edit: true, export: true } },
+  weighbridge: { enabled: true, actions: { view: true, create: true, edit: true, verify: true, upload: true, export: true } },
+  documents: { enabled: true, actions: { view: true, verify: true, upload: true, reject: true, export: true } },
+  pod: { enabled: true, actions: { view: true, approve: true, reject: true, close: true, export: true } },
+  payments: { enabled: true, actions: { view: true, create: true, edit: true, export: true } },
+  exceptions: { enabled: true, actions: { view: true, create: true, edit: true, close: true, export: true } },
+  communications: { enabled: true, actions: { view: true, create: true, export: true } },
+  reports: { enabled: true, actions: { view: true, export: true } },
+};
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [supabaseUser, setSupabaseUser] = useState<User | null>(null);
   const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(() => {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
-      return stored ? JSON.parse(stored) : null;
+      if (!stored) return null;
+      const parsed: AdminProfile = JSON.parse(stored);
+      if (parsed && (parsed.role === 'ADMIN' || parsed.role === 'SUPER_ADMIN')) {
+        if (parsed.role === 'ADMIN' && !parsed.permissions) {
+          parsed.permissions = DEFAULT_ADMIN_PERMISSIONS;
+        }
+        return parsed;
+      }
+      return null;
     } catch {
       return null;
     }
   });
-  const [authLoading, setAuthLoading] = useState(true);
+  // Fast hydration: If no stored session exists, do not display a blocking white loading screen!
+  // Immediately allow the LoginScreen to render without artificial delay.
+  const [authLoading, setAuthLoading] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      return Boolean(stored);
+    } catch {
+      return false;
+    }
+  });
   const [sessionChecked, setSessionChecked] = useState(false);
 
   const persistProfile = useCallback((profile: AdminProfile | null) => {
@@ -170,7 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           realRole,
           avatarUrl: data.avatar_url ?? undefined,
           isActive: data.is_active ?? true,
-          permissions: perms,
+          permissions: perms || (realRole === "ADMIN" ? DEFAULT_ADMIN_PERMISSIONS : undefined),
         });
         return;
       }
@@ -190,7 +229,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       realRole,
       avatarUrl: meta.avatar_url ?? undefined,
       isActive: true,
-      permissions: perms,
+      permissions: perms || (realRole === "ADMIN" ? DEFAULT_ADMIN_PERMISSIONS : undefined),
     });
   }, [persistProfile]);
 
@@ -234,7 +273,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginAsAdmin = useCallback(async (profile: AdminProfile) => {
     // Refresh permissions from backend upon login
     const perms = await fetchPermissionsFromBackend(profile.id, profile.email);
-    const enriched = { ...profile, permissions: perms || profile.permissions };
+    const enriched = { ...profile, permissions: perms || profile.permissions || (profile.role === 'ADMIN' ? DEFAULT_ADMIN_PERMISSIONS : undefined) };
     persistProfile(enriched);
   }, [persistProfile]);
 
@@ -251,7 +290,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // System Settings is strictly reserved for Super Admin (Operational Managers denied)
     if (['settings', 'system_settings'].includes(moduleKey)) return false;
 
-    const perms = adminProfile.permissions;
+    // Dashboard is the universal operational view for all active administrators
+    if (moduleKey === 'dashboard') {
+      const explicit = adminProfile.permissions?.dashboard;
+      if (explicit && explicit.enabled === false) return false;
+      return true;
+    }
+
+    const perms = adminProfile.permissions || (adminProfile.role === 'ADMIN' ? DEFAULT_ADMIN_PERMISSIONS : undefined);
     // Strict deny-by-default: only permissions explicitly toggled ON by Super Admin reflect
     if (!perms) return false;
 
@@ -278,6 +324,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let mounted = true;
 
+    // Safety timeout: Never let the application hang in a loading/white screen for more than 1.5 seconds!
+    const safetyTimeoutId = setTimeout(() => {
+      if (mounted) {
+        setAuthLoading(false);
+        setSessionChecked(true);
+      }
+    }, 1500);
+
     const initSession = async () => {
       try {
         // 1. Check if a valid admin/superadmin profile already exists in storage
@@ -292,24 +346,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           } catch {}
         }
 
-        const { data: { session } } = await supabase.auth.getSession();
+        const sessionRes = await Promise.race([
+          supabase.auth.getSession(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200))
+        ]).catch(() => null);
+
         if (!mounted) return;
+        const session = (sessionRes as any)?.data?.session;
 
         if (storedProfile) {
           // Ensure underlying Supabase session exists so RLS allows database queries
           if (!session?.user) {
             try {
-              await supabase.auth.signInWithPassword({
-                email: 'admin@necl.com',
-                password: 'admin123',
-              });
+              await Promise.race([
+                supabase.auth.signInWithPassword({
+                  email: 'admin@necl.com',
+                  password: 'admin123',
+                }),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000))
+              ]);
             } catch {}
           }
-          const { data: updatedSessionData } = await supabase.auth.getSession();
-          if (updatedSessionData?.session?.user) {
-            setSupabaseUser(updatedSessionData.session.user);
+          const updatedSessionRes = await supabase.auth.getSession().catch(() => null);
+          if (updatedSessionRes?.data?.session?.user) {
+            setSupabaseUser(updatedSessionRes.data.session.user);
           }
-          setAdminProfile(storedProfile);
+          const enrichedProfile = {
+            ...storedProfile,
+            permissions: storedProfile.permissions || (storedProfile.role === 'ADMIN' ? DEFAULT_ADMIN_PERMISSIONS : undefined),
+          };
+          setAdminProfile(enrichedProfile);
           return;
         }
 
@@ -324,6 +390,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         console.warn("Error initializing auth session:", err);
       } finally {
+        clearTimeout(safetyTimeoutId);
         if (mounted) {
           setAuthLoading(false);
           setSessionChecked(true);
@@ -333,28 +400,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     initSession();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, session) => {
-        if (!mounted) return;
-        if (session?.user) {
-          setSupabaseUser(session.user);
-          if (
-            event === "SIGNED_IN" ||
-            event === "TOKEN_REFRESHED" ||
-            event === "USER_UPDATED"
-          ) {
-            await fetchAdminProfile(session.user);
+    let subscription: { unsubscribe: () => void } | null = null;
+    try {
+      const authChangeRes = supabase.auth.onAuthStateChange(
+        async (event, session) => {
+          if (!mounted) return;
+          if (session?.user) {
+            setSupabaseUser(session.user);
+            if (
+              event === "SIGNED_IN" ||
+              event === "TOKEN_REFRESHED" ||
+              event === "USER_UPDATED"
+            ) {
+              await fetchAdminProfile(session.user);
+            }
+          } else if (event === "SIGNED_OUT") {
+            setSupabaseUser(null);
+            persistProfile(null);
           }
-        } else if (event === "SIGNED_OUT") {
-          setSupabaseUser(null);
-          persistProfile(null);
         }
-      }
-    );
+      );
+      subscription = authChangeRes?.data?.subscription || null;
+    } catch (subErr) {
+      console.warn("Error subscribing to auth state changes:", subErr);
+    }
 
     return () => {
       mounted = false;
-      subscription.unsubscribe();
+      clearTimeout(safetyTimeoutId);
+      if (subscription && typeof subscription.unsubscribe === 'function') {
+        subscription.unsubscribe();
+      }
     };
   }, [fetchAdminProfile, persistProfile]);
 
