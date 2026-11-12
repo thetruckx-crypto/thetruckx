@@ -34,69 +34,13 @@ interface VendorVerificationRequestsProps {
   onNavigateToVendorProfile: (vendorId: string) => void;
 }
 
-export const BASELINE_VERIFICATION_REQUESTS = [
-  {
-    id: "00000000-0000-0000-0000-000000000010",
-    vendorIdDisplay: "VND-NE-001",
-    vendorName: "Brahmaputra Freight Carriers",
-    vendorType: "Fleet Owner",
-    contactPerson: "Ranjit Barman",
-    contactPhone: "+91 98640 99999",
-    contactEmail: "ranjit@brahmaputrafreight.com",
-    location: "Guwahati, Assam",
-    submittedOn: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
-    submittedTime: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-    status: "Pending Review" as const,
-    rawStatus: "PENDING",
-    rawCompany: {
-      id: "00000000-0000-0000-0000-000000000010",
-      vendor_name: "Brahmaputra Freight Carriers",
-      pan: "ABCDE1234F",
-      gstin: "18ABCDE1234F1Z5",
-      address: "Transport Nagar, Guwahati, Assam - 781001",
-      status: "PENDING",
-      onboarding_source: "MOBILE_APP"
-    }
-  },
-  {
-    id: "00000000-0000-0000-0000-000000000011",
-    vendorIdDisplay: "VND-NE-002",
-    vendorName: "Assam Express Logistics",
-    vendorType: "Logistics Partner",
-    contactPerson: "Anup Saikia",
-    contactPhone: "+91 94350 88888",
-    contactEmail: "anup@assamexpress.in",
-    location: "Jorhat, Assam",
-    submittedOn: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
-    submittedTime: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-    status: "Under Verification" as const,
-    rawStatus: "UNDER_REVIEW",
-    rawCompany: {
-      id: "00000000-0000-0000-0000-000000000011",
-      vendor_name: "Assam Express Logistics",
-      pan: "PQXYZ9876K",
-      gstin: "18PQXYZ9876K1Z9",
-      address: "Borbheta Road, Jorhat, Assam - 785001",
-      status: "UNDER_REVIEW",
-      onboarding_source: "MOBILE_APP"
-    }
-  }
-];
+export const BASELINE_VERIFICATION_REQUESTS: any[] = [];
 
 export const VendorVerificationRequests: React.FC<VendorVerificationRequestsProps> = ({
   onNavigateToDocumentApprovals,
   onNavigateToVendorProfile,
 }) => {
-  const [requests, setRequests] = useState<any[]>(() => {
-    try {
-      const cached = localStorage.getItem('necl_cached_vendor_verification_requests');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return BASELINE_VERIFICATION_REQUESTS;
-  });
+  const [requests, setRequests] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [inspectVendorId, setInspectVendorId] = useState<string | null>(null);
@@ -198,9 +142,11 @@ export const VendorVerificationRequests: React.FC<VendorVerificationRequestsProp
       } catch {}
     }
 
-    // TIER 4: Baseline Mock Verification Requests
     if (!resolvedCompanies || resolvedCompanies.length === 0) {
-      setRequests(BASELINE_VERIFICATION_REQUESTS);
+      try {
+        localStorage.removeItem('necl_cached_vendor_verification_requests');
+      } catch {}
+      setRequests([]);
       setLoading(false);
       return;
     }
@@ -255,14 +201,13 @@ export const VendorVerificationRequests: React.FC<VendorVerificationRequestsProp
           };
         });
 
-      const finalRequests = verificationRequests.length > 0 ? verificationRequests : BASELINE_VERIFICATION_REQUESTS;
-      setRequests(finalRequests);
+      setRequests(verificationRequests);
       try {
-        localStorage.setItem('necl_cached_vendor_verification_requests', JSON.stringify(finalRequests));
+        localStorage.setItem('necl_cached_vendor_verification_requests', JSON.stringify(verificationRequests));
       } catch {}
     } catch (err: any) {
       console.error('Failed to parse vendor verification requests:', err);
-      setRequests(BASELINE_VERIFICATION_REQUESTS);
+      setRequests([]);
     } finally {
       setLoading(false);
     }

@@ -139,6 +139,25 @@ class GlobalErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySta
   }
 }
 
+// Purge legacy test data caches from browser localStorage to guarantee a clean state
+if (typeof window !== 'undefined') {
+  const legacyStorageKeys = [
+    'necl_cached_bookings',
+    'necl_cached_requirements',
+    'necl_cached_client_quotes',
+    'necl_cached_vendor_quotes',
+    'necl_cached_vendor_verification_requests',
+    'necl_cached_client_directory',
+    'necl_cached_drivers',
+    'necl_cached_vehicles',
+  ];
+  legacyStorageKeys.forEach((key) => {
+    try {
+      localStorage.removeItem(key);
+    } catch {}
+  });
+}
+
 // Unhandled rejection & window error safety nets
 if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', (event) => {

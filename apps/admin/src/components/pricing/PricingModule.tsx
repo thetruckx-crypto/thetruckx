@@ -158,237 +158,7 @@ export interface ClientQuote {
   activity_logs?: QuoteActivityLog[];
 }
 
-export const BASELINE_ENTERPRISE_QUOTES: ClientQuote[] = [
-  {
-    id: "CQ-20261111-0001",
-    quote_number: "TRUCKX-QT-202611-0001",
-    requirement_id: "REQ-20261111-0001",
-    version: 1,
-    vendor_base_cost: 65000,
-    admin_margin: 6500,
-    margin_percent: 10,
-    gst_rate_percent: 18,
-    gst_amount: 12870,
-    total_client_amount: 84370,
-    validity_expires_at: new Date(Date.now() + 86400000 * 5).toISOString(),
-    status: "READY_TO_ISSUE",
-    created_at: new Date().toISOString(),
-    charge_lines: [
-      { id: "chg-1", charge_type: "LOADING_CHARGES", description: "Mechanised forklift loading", amount: 1500 },
-      { id: "chg-2", charge_type: "INSURANCE", description: "Comprehensive transit risk cover", amount: 2000 }
-    ],
-    gst_applicable: true,
-    gst_rate: 18,
-    payment_terms: "50% Advance on loading, 50% on Delivery",
-    inclusions: [
-      "Fuel Surcharge included",
-      "Toll & Highway taxes included",
-      "Transit Insurance coverage"
-    ],
-    exclusions: [
-      "Detention charges beyond 24 hours at loading/unloading (₹2,500/day)",
-      "Multiple point loading/unloading"
-    ],
-    notes: "Guaranteed 48-72h transit. Valid for 7 calendar days.",
-    requirement: {
-      id: "REQ-20261111-0001",
-      requirement_reference: "TRUCKX-REQ-20261111-0001",
-      client_id: "00000000-0000-0000-0000-000000000001",
-      pickup_address: "Guwahati Logistics Hub, Assam - 781001",
-      destination_address: "Kolkata Port Terminal, West Bengal - 700024",
-      origin: "Guwahati, Assam",
-      destination: "Kolkata, West Bengal",
-      vehicle_type: "32 FT Multi-Axle (20 MT)",
-      cargo_description: "Industrial Machinery & Parts",
-      required_capacity_mt: 20,
-      status: "UNDER_REVIEW",
-      created_at: new Date().toISOString(),
-      client_company: {
-        id: "00000000-0000-0000-0000-000000000001",
-        company_name: "Tyju Logistics Pvt Ltd",
-        client_code: "CLI-NE-001",
-        contact_phone: "+91 98640 12345",
-        contact_email: "dispatch@tyju.in",
-        city: "Guwahati",
-        state: "Assam"
-      }
-    },
-    vendor_info: {
-      id: "00000000-0000-0000-0000-000000000010",
-      vendor_name: "Brahmaputra Freight Carriers",
-      vendor_code: "VND-NE-001",
-      contact_phone: "+91 98640 99999",
-      contact_email: "ranjit@brahmaputrafreight.com",
-      city: "Guwahati",
-      state: "Assam",
-      rating: 4.9
-    },
-    activity_logs: [
-      { id: "act-1", action: "Draft Created", actor: "Operations Desk", timestamp: new Date(Date.now() - 3600000 * 3).toISOString(), details: "Worksheet initialized from reverse auction bids." },
-      { id: "act-2", action: "Carrier Bid Selected", actor: "Brahmaputra Freight Carriers", timestamp: new Date(Date.now() - 3600000 * 2).toISOString(), details: "Selected L1 carrier bid ₹65,000." },
-      { id: "act-3", action: "Approved & Ready", actor: "Pricing Manager", timestamp: new Date(Date.now() - 3600000).toISOString(), details: "Commercial margin of 10% verified and approved." }
-    ]
-  },
-  {
-    id: "CQ-20261111-0002",
-    quote_number: "TRUCKX-QT-202611-0002",
-    requirement_id: "REQ-20261111-0002",
-    version: 1,
-    vendor_base_cost: 42000,
-    admin_margin: 5040,
-    margin_percent: 12,
-    gst_rate_percent: 18,
-    gst_amount: 8467,
-    total_client_amount: 55507,
-    validity_expires_at: new Date(Date.now() + 86400000 * 6).toISOString(),
-    status: "ISSUED",
-    created_at: new Date(Date.now() - 3600000 * 4).toISOString(),
-    charge_lines: [],
-    gst_applicable: true,
-    gst_rate: 18,
-    payment_terms: "100% on delivery with 15-day credit terms",
-    inclusions: ["Toll & taxes included", "Standard transit insurance"],
-    exclusions: ["Unloading detention exceeding 24 hours"],
-    notes: "Consignment dispatched under priority express corridor.",
-    requirement: {
-      id: "REQ-20261111-0002",
-      requirement_reference: "TRUCKX-REQ-20261111-0002",
-      client_id: "00000000-0000-0000-0000-000000000002",
-      pickup_address: "Siliguri Distribution Yard, West Bengal - 734001",
-      destination_address: "Jorhat Commercial Depot, Assam - 785001",
-      origin: "Siliguri, West Bengal",
-      destination: "Jorhat, Assam",
-      vehicle_type: "20 FT Container (10 MT)",
-      cargo_description: "Automotive Components",
-      required_capacity_mt: 10,
-      status: "CLIENT_QUOTED",
-      created_at: new Date(Date.now() - 3600000 * 5).toISOString(),
-      client_company: {
-        id: "00000000-0000-0000-0000-000000000002",
-        company_name: "Tata Steel Northeast Distribution",
-        client_code: "CLI-NE-002",
-        contact_phone: "+91 94350 12345",
-        contact_email: "logistics@tatasteel.com",
-        city: "Kolkata",
-        state: "West Bengal"
-      }
-    },
-    vendor_info: {
-      id: "00000000-0000-0000-0000-000000000011",
-      vendor_name: "Assam Express Logistics",
-      vendor_code: "VND-NE-002",
-      contact_phone: "+91 94350 88888",
-      contact_email: "anup@assamexpress.in",
-      city: "Jorhat",
-      state: "Assam",
-      rating: 4.8
-    },
-    activity_logs: [
-      { id: "act-4", action: "Draft Created", actor: "Operations Desk", timestamp: new Date(Date.now() - 3600000 * 5).toISOString(), details: "Worksheet generated." },
-      { id: "act-5", action: "Approved & Ready", actor: "Pricing Manager", timestamp: new Date(Date.now() - 3600000 * 4).toISOString(), details: "Commercial terms approved." },
-      { id: "act-6", action: "Issued to Client", actor: "Email / Portal Dispatch", timestamp: new Date(Date.now() - 3600000 * 3).toISOString(), details: "Transmitted to Tata Steel portal." }
-    ]
-  },
-  {
-    id: "CQ-20261111-0003",
-    quote_number: "TRUCKX-QT-202611-0003",
-    requirement_id: "REQ-20261111-0003",
-    version: 1,
-    vendor_base_cost: 95000,
-    admin_margin: 11400,
-    margin_percent: 12,
-    gst_rate_percent: 18,
-    gst_amount: 19152,
-    total_client_amount: 125552,
-    validity_expires_at: new Date(Date.now() + 86400000 * 3).toISOString(),
-    status: "PENDING_REVIEW",
-    created_at: new Date(Date.now() - 3600000 * 2).toISOString(),
-    charge_lines: [],
-    gst_applicable: true,
-    gst_rate: 18,
-    payment_terms: "50% Advance on loading, 50% on Delivery",
-    requirement: {
-      id: "REQ-20261111-0003",
-      requirement_reference: "TRUCKX-REQ-20261111-0003",
-      client_id: "00000000-0000-0000-0000-000000000003",
-      pickup_address: "Bongaigaon Refinery, Assam - 783380",
-      destination_address: "Durgapur Steel Complex, West Bengal - 713203",
-      origin: "Bongaigaon, Assam",
-      destination: "Durgapur, West Bengal",
-      vehicle_type: "40 FT Flatbed Trailer (28 MT)",
-      cargo_description: "Refined Petrochemicals & Coils",
-      required_capacity_mt: 28,
-      status: "UNDER_REVIEW",
-      created_at: new Date().toISOString(),
-      client_company: {
-        id: "00000000-0000-0000-0000-000000000003",
-        company_name: "Indian Oil Cargo Consortium",
-        client_code: "CLI-NE-003",
-        contact_phone: "+91 94351 77777",
-        contact_email: "fleet@iocl.co.in",
-        city: "Bongaigaon",
-        state: "Assam"
-      }
-    },
-    vendor_info: {
-      id: "00000000-0000-0000-0000-000000000012",
-      vendor_name: "Eastern Heavy Haulage",
-      vendor_code: "VND-NE-003",
-      city: "Bongaigaon",
-      state: "Assam",
-      rating: 4.7
-    },
-    activity_logs: [
-      { id: "act-7", action: "Draft Created", actor: "Operations Desk", timestamp: new Date(Date.now() - 3600000 * 2).toISOString(), details: "Submitted for manager authorization." }
-    ]
-  },
-  {
-    id: "CQ-20261111-0004",
-    quote_number: "TRUCKX-QT-202611-0004",
-    requirement_id: "REQ-20261111-0004",
-    version: 1,
-    vendor_base_cost: 38000,
-    admin_margin: 4560,
-    margin_percent: 12,
-    gst_rate_percent: 18,
-    gst_amount: 7660,
-    total_client_amount: 50220,
-    validity_expires_at: new Date(Date.now() + 86400000 * 10).toISOString(),
-    status: "ACCEPTED",
-    created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
-    charge_lines: [],
-    gst_applicable: true,
-    gst_rate: 18,
-    payment_terms: "Direct bank transfer upon delivery confirmation",
-    requirement: {
-      id: "REQ-20261111-0004",
-      requirement_reference: "TRUCKX-REQ-20261111-0004",
-      client_id: "00000000-0000-0000-0000-000000000001",
-      pickup_address: "Dibrugarh Tea Terminal, Assam - 786001",
-      destination_address: "Kolkata Auction Center, West Bengal - 700001",
-      origin: "Dibrugarh, Assam",
-      destination: "Kolkata, West Bengal",
-      vehicle_type: "32 FT Single Axle (14 MT)",
-      cargo_description: "Packaged Orthodox Tea Consignment",
-      required_capacity_mt: 14,
-      status: "BOOKED",
-      created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
-      client_company: {
-        id: "00000000-0000-0000-0000-000000000001",
-        company_name: "Tyju Logistics Pvt Ltd",
-        client_code: "CLI-NE-001"
-      }
-    },
-    vendor_info: {
-      id: "00000000-0000-0000-0000-000000000010",
-      vendor_name: "Brahmaputra Freight Carriers",
-      vendor_code: "VND-NE-001"
-    },
-    activity_logs: [
-      { id: "act-8", action: "Accepted by Client", actor: "Tyju Logistics Portal", timestamp: new Date(Date.now() - 86400000).toISOString(), details: "Formal booking confirmation issued." }
-    ]
-  }
-];
+export const BASELINE_ENTERPRISE_QUOTES: ClientQuote[] = [];
 
 export interface PricingModuleProps {
   onNavigateToRequirement?: (requirementId: string) => void;
@@ -474,17 +244,8 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
   const toast = useToast();
   const { canViewMargins, hasPermission } = useAuth();
 
-  // Primary data state with resilient cache recovery
-  const [quotes, setQuotes] = useState<ClientQuote[]>(() => {
-    try {
-      const cached = localStorage.getItem('necl_cached_client_quotes');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return BASELINE_ENTERPRISE_QUOTES;
-  });
+  // Primary data state
+  const [quotes, setQuotes] = useState<ClientQuote[]>([]);
   const [eligibleRequirements, setEligibleRequirements] = useState<Requirement[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [selectedQuoteId, setSelectedQuoteId] = useState<string | null>(null);
@@ -789,15 +550,19 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
       } catch {}
     }
 
-    // TIER 4: Baseline Enterprise Quotes
     if (!resolvedQuotes || resolvedQuotes.length === 0) {
-      resolvedQuotes = BASELINE_ENTERPRISE_QUOTES;
+      try {
+        localStorage.removeItem('necl_cached_client_quotes');
+      } catch {}
+      resolvedQuotes = [];
     }
 
     setQuotes(resolvedQuotes);
-    try {
-      localStorage.setItem('necl_cached_client_quotes', JSON.stringify(resolvedQuotes));
-    } catch {}
+    if (resolvedQuotes.length > 0) {
+      try {
+        localStorage.setItem('necl_cached_client_quotes', JSON.stringify(resolvedQuotes));
+      } catch {}
+    }
 
     if (resolvedQuotes.length > 0 && !selectedQuoteId) {
       setSelectedQuoteId(resolvedQuotes[0].id);

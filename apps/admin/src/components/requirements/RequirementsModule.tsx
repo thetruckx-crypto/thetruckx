@@ -209,88 +209,14 @@ export function truncateText(text?: string | null, maxLength: number = 30): stri
 type SortField = "id" | "client_name" | "required_date" | "created_at" | "status";
 type SortOrder = "asc" | "desc";
 
-export const BASELINE_ENTERPRISE_REQUIREMENTS: Requirement[] = [
-  {
-    id: "REQ-20261111-0001",
-    requirement_code: "TRUCKX-REQ-20261111-0001",
-    displayId: "TRUCKX-REQ-20261111-0001",
-    requirement_reference: "TRUCKX-REQ-20261111-0001",
-    client_id: "00000000-0000-0000-0000-000000000001",
-    origin: "Guwahati Logistics Hub, Assam",
-    pickup_address: "Guwahati Logistics Hub, Assam - 781001",
-    pickup_city: "Guwahati",
-    pickup_pincode: "781001",
-    destination: "Kolkata Port Terminal, West Bengal",
-    destination_address: "Kolkata Port Terminal, West Bengal - 700024",
-    destination_city: "Kolkata",
-    destination_pincode: "700024",
-    vehicle_type: "32 FT Multi-Axle (20 MT)",
-    vehicle_type_required: "32 FT Multi-Axle (20 MT)",
-    required_capacity_mt: 20,
-    material_type: "Industrial Machinery & Parts",
-    cargo_description: "Industrial Machinery & Parts",
-    loading_datetime: new Date().toISOString(),
-    required_date: new Date().toISOString(),
-    status: "UNDER_REVIEW",
-    created_at: new Date().toISOString(),
-    client_company: {
-      id: "00000000-0000-0000-0000-000000000001",
-      client_code: "CLI-NE-001",
-      company_name: "Tyju Logistics Pvt Ltd",
-      city: "Guwahati",
-      pincode: "781001",
-      gstin: "18AABCA1234F1Z1"
-    }
-  },
-  {
-    id: "REQ-20261111-0002",
-    requirement_code: "TRUCKX-REQ-20261111-0002",
-    displayId: "TRUCKX-REQ-20261111-0002",
-    requirement_reference: "TRUCKX-REQ-20261111-0002",
-    client_id: "00000000-0000-0000-0000-000000000002",
-    origin: "Siliguri Distribution Yard, West Bengal",
-    pickup_address: "Siliguri Distribution Yard, West Bengal - 734001",
-    pickup_city: "Siliguri",
-    pickup_pincode: "734001",
-    destination: "Jorhat Commercial Depot, Assam",
-    destination_address: "Jorhat Commercial Depot, Assam - 785001",
-    destination_city: "Jorhat",
-    destination_pincode: "785001",
-    vehicle_type: "20 FT Container (10 MT)",
-    vehicle_type_required: "20 FT Container (10 MT)",
-    required_capacity_mt: 10,
-    material_type: "Automotive Components",
-    cargo_description: "Automotive Components",
-    loading_datetime: new Date().toISOString(),
-    required_date: new Date().toISOString(),
-    status: "RFQ_SENT",
-    created_at: new Date(Date.now() - 3600000).toISOString(),
-    client_company: {
-      id: "00000000-0000-0000-0000-000000000002",
-      client_code: "CLI-NE-002",
-      company_name: "Tata Steel Northeast Distribution",
-      city: "Kolkata",
-      pincode: "700001",
-      gstin: "19AAACT2727Q1ZW"
-    }
-  }
-];
+export const BASELINE_ENTERPRISE_REQUIREMENTS: Requirement[] = [];
 
 export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
   onNavigateToCreate,
   onNavigateToDetail
 }) => {
-  // Main Data States with initial cache recovery
-  const [requirements, setRequirements] = useState<Requirement[]>(() => {
-    try {
-      const cached = localStorage.getItem("necl_cached_requirements");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return BASELINE_ENTERPRISE_REQUIREMENTS;
-  });
+  // Main Data States
+  const [requirements, setRequirements] = useState<Requirement[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -548,9 +474,11 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
       } catch {}
     }
 
-    // TIER 5: Baseline Enterprise Seed Data
     if (!rawData || rawData.length === 0) {
-      rawData = BASELINE_ENTERPRISE_REQUIREMENTS;
+      try {
+        localStorage.removeItem("necl_cached_requirements");
+      } catch {}
+      rawData = [];
     }
 
     try {
@@ -619,8 +547,7 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
       setVehicleTypeOptions(Array.from(vehicleSet));
     } catch (err: any) {
       console.error("Error processing requirements:", err?.message);
-      // Even if transform has issues, provide baseline
-      setRequirements(BASELINE_ENTERPRISE_REQUIREMENTS);
+      setRequirements([]);
     } finally {
       setLoading(false);
     }

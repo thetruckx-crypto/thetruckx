@@ -69,51 +69,14 @@ export interface VendorQuoteItem {
 
 const ITEMS_PER_PAGE = 12;
 
-export const BASELINE_VENDOR_QUOTES: VendorQuoteItem[] = [
-  {
-    id: "VQ-20261111-0001",
-    quotation_code: "TRUCKX-VQ-20261111-0001",
-    quoted_rate: 65000,
-    version: 1,
-    is_locked: false,
-    submitted_at: new Date().toISOString(),
-    requirement_id: "REQ-20261111-0001",
-    requirement_code: "TRUCKX-REQ-20261111-0001",
-    pickup_address: "Guwahati Logistics Hub, Assam - 781001",
-    destination_address: "Kolkata Port Terminal, West Bengal - 700024",
-    vehicle_type_required: "32 FT Multi-Axle (20 MT)",
-    required_capacity_mt: 20,
-    client_company_name: "Tyju Logistics Pvt Ltd",
-    vendor_id: "00000000-0000-0000-0000-000000000010",
-    vendor_name: "Brahmaputra Freight Carriers",
-    vendor_code: "VND-NE-001",
-    vendor_address: "Transport Nagar, Guwahati - 781001",
-    vendor_status: "APPROVED",
-    vehicle_registration: "AS-01-GC-4921",
-    vehicle_type: "32 FT Multi-Axle",
-    rated_capacity_mt: 20,
-    driver_name: "Bikram Das",
-    driver_mobile: "+91 98640 12345",
-    driver_licence: "AS-012018004921",
-    request_status: "QUOTED",
-  }
-];
+export const BASELINE_VENDOR_QUOTES: VendorQuoteItem[] = [];
 
 export const VendorQuotationsModule: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const toast = useToast();
 
-  const [quotes, setQuotes] = useState<VendorQuoteItem[]>(() => {
-    try {
-      const cached = localStorage.getItem('necl_cached_vendor_quotes');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return BASELINE_VENDOR_QUOTES;
-  });
+  const [quotes, setQuotes] = useState<VendorQuoteItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'QUOTED' | 'SELECTED' | 'LOCKED'>('ALL');
@@ -222,9 +185,13 @@ export const VendorQuotationsModule: React.FC = () => {
       } catch {}
     }
 
-    // TIER 4: Baseline mock quotes
     if (!rawData || rawData.length === 0) {
-      rawData = BASELINE_VENDOR_QUOTES;
+      try {
+        localStorage.removeItem('necl_cached_vendor_quotes');
+      } catch {}
+      setQuotes([]);
+      setLoading(false);
+      return;
     }
 
     try {
@@ -283,7 +250,7 @@ export const VendorQuotationsModule: React.FC = () => {
       } catch {}
     } catch (err: any) {
       console.error('Unexpected error parsing vendor quotes:', err);
-      setQuotes(BASELINE_VENDOR_QUOTES);
+      setQuotes([]);
     } finally {
       setLoading(false);
     }

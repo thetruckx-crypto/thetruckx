@@ -1233,6 +1233,12 @@ export const authService = {
           return null;
         }
 
+        if (!reg.isRegistered) {
+          // User is not present in live database -> clear stale local session
+          await this.clearSession();
+          return null;
+        }
+
         if (reg.isRegistered) {
           if (parsed.role === 'CLIENT') {
             const resolvedClientCode = reg.userProfile?.clientCode || reg.userProfile?.clientId || parsed.clientCode || parsed.clientId;

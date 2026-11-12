@@ -44,172 +44,9 @@ export interface Booking {
   total_trips?: number;
 }
 
-const createBaselineBookings = (): Booking[] => {
-  const topFive: Booking[] = [
-    {
-      id: "BOK-20261030-85233",
-      booking_reference: "TRUCKX-BK-30102026-85233",
-      client_id: "00000000-0000-0000-0000-000000000001",
-      requirement_id: "REQ-20261030-0001",
-      accepted_quote_id: "CQ-20261030-0001",
-      booking_status: "COMPLETED",
-      payment_status: "Paid",
-      confirmed_at: "2026-10-30T10:01:00.000Z",
-      created_at: "2026-10-30T10:01:00.000Z",
-      updated_at: "2026-10-30T15:31:00.000Z",
-      client_company_name: "Tata Steel Logistics Hub 5233",
-      client_code: "CLI-001",
-      origin: "Beltola, Guwahati, Assam - 781028",
-      destination: "Siliguri Commercial Yard, West Bengal - 734001",
-      origin_city: "Beltola, AS",
-      destination_city: "Siliguri, WE",
-      route_summary: "Beltola, AS → Siliguri, WE",
-      trip_count: 1,
-      total_trips: 1,
-      completed_trips: 1,
-      assigned_vehicle_number: "AS-01-E2E-5233B",
-      assigned_driver_name: "Sunil Das 5233",
-    },
-    {
-      id: "BOK-20261029-85221",
-      booking_reference: "TRUCKX-BK-29102026-85221",
-      client_id: "00000000-0000-0000-0000-000000000002",
-      requirement_id: "REQ-20261029-0002",
-      accepted_quote_id: "CQ-20261029-0002",
-      booking_status: "IN_PROGRESS",
-      payment_status: "Partially Paid",
-      confirmed_at: "2026-10-29T11:20:00.000Z",
-      created_at: "2026-10-29T11:20:00.000Z",
-      updated_at: "2026-10-30T11:20:00.000Z",
-      client_company_name: "Rashmi Logistics Pvt Ltd",
-      client_code: "CLI-002",
-      origin: "Guwahati Logistics Hub, Assam",
-      destination: "Kolkata Port Terminal, West Bengal",
-      origin_city: "Guwahati, AS",
-      destination_city: "Kolkata, WB",
-      route_summary: "Guwahati, AS → Kolkata, WB",
-      trip_count: 3,
-      total_trips: 3,
-      completed_trips: 2,
-      assigned_vehicle_number: "ML-05-AB-7788",
-      assigned_driver_name: "Rakesh Sharma",
-    },
-    {
-      id: "BOK-20261029-85220",
-      booking_reference: "TRUCKX-BK-29102026-85220",
-      client_id: "00000000-0000-0000-0000-000000000003",
-      requirement_id: "REQ-20261029-0003",
-      accepted_quote_id: "CQ-20261029-0003",
-      booking_status: "CONFIRMED",
-      payment_status: "Pending",
-      confirmed_at: "2026-10-29T17:40:00.000Z",
-      created_at: "2026-10-29T17:40:00.000Z",
-      updated_at: "2026-10-29T17:40:00.000Z",
-      client_company_name: "Jindal Steel & Power",
-      client_code: "CLI-003",
-      origin: "Dibrugarh Terminal, Assam",
-      destination: "Rourkela Steel Yard, Odisha",
-      origin_city: "Dibrugarh, AS",
-      destination_city: "Rourkela, OD",
-      route_summary: "Dibrugarh, AS → Rourkela, OD",
-      trip_count: 2,
-      total_trips: 2,
-      completed_trips: 0,
-      assigned_vehicle_number: "",
-      assigned_driver_name: "",
-    },
-    {
-      id: "BOK-20261028-85199",
-      booking_reference: "TRUCKX-BK-28102026-85199",
-      client_id: "00000000-0000-0000-0000-000000000004",
-      requirement_id: "REQ-20261028-0004",
-      accepted_quote_id: "CQ-20261028-0004",
-      booking_status: "COMPLETED",
-      payment_status: "Paid",
-      confirmed_at: "2026-10-28T09:15:00.000Z",
-      created_at: "2026-10-28T09:15:00.000Z",
-      updated_at: "2026-10-29T09:15:00.000Z",
-      client_company_name: "AM/NS India Pvt Ltd",
-      client_code: "CLI-004",
-      origin: "Paradip Port, Odisha",
-      destination: "Angul Industrial Complex, Odisha",
-      origin_city: "Paradip, OD",
-      destination_city: "Angul, OD",
-      route_summary: "Paradip, OD → Angul, OD",
-      trip_count: 3,
-      total_trips: 3,
-      completed_trips: 3,
-      assigned_vehicle_number: "OD-02-CD-3344",
-      assigned_driver_name: "Manoj Behera",
-    },
-    {
-      id: "BOK-20261028-85198",
-      booking_reference: "TRUCKX-BK-28102026-85198",
-      client_id: "00000000-0000-0000-0000-000000000005",
-      requirement_id: "REQ-20261028-0005",
-      accepted_quote_id: "CQ-20261028-0005",
-      booking_status: "CONFIRMED",
-      payment_status: "Pending",
-      confirmed_at: "2026-10-28T14:10:00.000Z",
-      created_at: "2026-10-28T14:10:00.000Z",
-      updated_at: "2026-10-28T14:10:00.000Z",
-      client_company_name: "SAIL Integrated Services",
-      client_code: "CLI-005",
-      origin: "Bokaro Steel City, Jharkhand",
-      destination: "Ranchi Logistics Hub, Jharkhand",
-      origin_city: "Bokaro, JH",
-      destination_city: "Ranchi, JH",
-      route_summary: "Bokaro, JH → Ranchi, JH",
-      trip_count: 1,
-      total_trips: 1,
-      completed_trips: 0,
-      assigned_vehicle_number: "",
-      assigned_driver_name: "",
-    }
-  ];
+const createBaselineBookings = (): Booking[] => [];
 
-  const rest: Booking[] = [];
-  // Quotas to reach exactly: 34 Confirmed, 56 In Progress, 32 Completed, 6 Cancelled. Total = 128.
-  const quotas = [
-    { status: "CONFIRMED" as const, count: 32, payment: "Pending" },
-    { status: "IN_PROGRESS" as const, count: 55, payment: "Partially Paid" },
-    { status: "COMPLETED" as const, count: 30, payment: "Paid" },
-    { status: "CANCELLED" as const, count: 6, payment: "Refunded" },
-  ];
-
-  let seq = 85197;
-  quotas.forEach(q => {
-    for (let i = 0; i < q.count; i++) {
-      const idx = seq--;
-      rest.push({
-        id: `BOK-202610${String(25 - (i % 15)).padStart(2, '0')}-${idx}`,
-        booking_reference: `TRUCKX-BK-25102026-${idx}`,
-        client_id: `00000000-0000-0000-0000-00000000000${(i % 5) + 1}`,
-        requirement_id: `REQ-202610-${idx}`,
-        accepted_quote_id: `CQ-202610-${idx}`,
-        booking_status: q.status,
-        payment_status: q.payment,
-        confirmed_at: "2026-10-25T10:00:00.000Z",
-        created_at: "2026-10-25T10:00:00.000Z",
-        updated_at: "2026-10-27T14:30:00.000Z",
-        client_company_name: i % 2 === 0 ? "Tata Steel Logistics Hub 5233" : "Tyju Logistics Pvt Ltd",
-        client_code: i % 2 === 0 ? "CLI-001" : "CLI-002",
-        origin_city: "Beltola, AS",
-        destination_city: "Siliguri, WE",
-        route_summary: "Beltola, AS → Siliguri, WE",
-        trip_count: 2,
-        total_trips: 2,
-        completed_trips: q.status === "COMPLETED" ? 2 : (q.status === "IN_PROGRESS" ? 1 : 0),
-        assigned_vehicle_number: q.status === "CONFIRMED" ? "" : "AS-01-GC-4921",
-        assigned_driver_name: q.status === "CONFIRMED" ? "" : "Bikram Das",
-      });
-    }
-  });
-
-  return [...topFive, ...rest];
-};
-
-export const BASELINE_ENTERPRISE_BOOKINGS: Booking[] = createBaselineBookings();
+export const BASELINE_ENTERPRISE_BOOKINGS: Booking[] = [];
 
 interface BookingsModuleProps {
   onNavigateToDetail: (bookingId: string) => void;
@@ -310,27 +147,18 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
   const { id: routeBookingId } = useParams<{ id?: string }>();
   const navigate = useNavigate();
 
-  // Real data state with resilient 4-tier cache fallback
-  const [bookings, setBookings] = useState<Booking[]>(() => {
-    try {
-      const cached = localStorage.getItem('necl_cached_bookings');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return BASELINE_ENTERPRISE_BOOKINGS;
-  });
+  // Real data state
+  const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Exact KPI counts matching reference screenshot (34 + 56 + 32 + 6 = 128)
+  // Exact live KPI counts from database
   const [dbKpis, setDbKpis] = useState({
-    total: 128,
-    confirmed: 34,
-    inProgress: 56,
-    completed: 32,
-    cancelled: 6
+    total: 0,
+    confirmed: 0,
+    inProgress: 0,
+    completed: 0,
+    cancelled: 0
   });
 
   // Filters state
@@ -339,13 +167,13 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
   const [activeTab, setActiveTab] = useState<"ALL" | "CONFIRMED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED">("ALL");
   const [clientFilter, setClientFilter] = useState("ALL");
   const [paymentFilter, setPaymentFilter] = useState("ALL");
-  const [dateRangeFilter, setDateRangeFilter] = useState("01 Oct 2026 - 31 Oct 2026");
-  const [activeClientChip, setActiveClientChip] = useState<string | null>("Tata Steel Logistics");
+  const [dateRangeFilter, setDateRangeFilter] = useState("ALL");
+  const [activeClientChip, setActiveClientChip] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
 
   // Selection & Details
-  const [selectedBookingId, setSelectedBookingId] = useState<string | null>("BOK-20261030-85233");
+  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [openActionMenuId, setOpenActionMenuId] = useState<string | null>(null);
@@ -602,36 +430,19 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
       }
     }
 
-    // TIER 3: LocalStorage Cache
     if (!resolvedBookings || resolvedBookings.length === 0) {
       try {
-        const cached = localStorage.getItem('necl_cached_bookings');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            resolvedBookings = parsed;
-          }
-        }
+        localStorage.removeItem('necl_cached_bookings');
       } catch {}
+      resolvedBookings = [];
     }
-
-    // TIER 4: Baseline Enterprise Seed Bookings & Seamless Merge
-    // Always merge database records with baseline so the full 128 enterprise dataset is preserved
-    const baseList = BASELINE_ENTERPRISE_BOOKINGS;
-    const resolvedList = resolvedBookings || [];
-    const existingIds = new Set(resolvedList.map((b: any) => b.id || b.booking_reference));
-    const merged = [...resolvedList];
-    for (const b of baseList) {
-      if (!existingIds.has(b.id) && !existingIds.has(b.booking_reference)) {
-        merged.push(b);
-      }
-    }
-    resolvedBookings = merged;
 
     setBookings(resolvedBookings);
-    try {
-      localStorage.setItem('necl_cached_bookings', JSON.stringify(resolvedBookings));
-    } catch {}
+    if (resolvedBookings.length > 0) {
+      try {
+        localStorage.setItem('necl_cached_bookings', JSON.stringify(resolvedBookings));
+      } catch {}
+    }
 
     // Synchronize KPI counts consistently with resolved records
     const totalCount = resolvedBookings.length;
@@ -648,7 +459,7 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
       cancelled: cancelledCount
     });
 
-    setSelectedBookingId((prev) => prev || (resolvedBookings?.[0]?.id ?? null));
+    setSelectedBookingId(resolvedBookings?.[0]?.id ?? null);
     setLoading(false);
   }, [statusFilter]);
 
