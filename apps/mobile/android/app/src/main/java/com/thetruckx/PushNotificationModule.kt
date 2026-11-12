@@ -1,4 +1,4 @@
-package com.necl.mobile
+package com.thetruckx
 
 import android.app.NotificationChannel
 import android.app.NotificationManager

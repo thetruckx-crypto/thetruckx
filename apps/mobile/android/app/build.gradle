@@ -109,7 +109,7 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace 'com.necl.mobile'
+    namespace 'com.thetruckx'
     defaultConfig {
         applicationId 'com.thetruckx'
         minSdkVersion rootProject.ext.minSdkVersion

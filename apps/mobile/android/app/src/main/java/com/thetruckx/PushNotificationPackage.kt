@@ -1,4 +1,4 @@
-package com.necl.mobile
+package com.thetruckx
 
 import android.view.View
 import com.facebook.react.ReactPackage

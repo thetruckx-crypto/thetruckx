@@ -1,4 +1,4 @@
-package com.necl.mobile
+package com.thetruckx
 
 import android.os.Build
 import android.os.Bundle
