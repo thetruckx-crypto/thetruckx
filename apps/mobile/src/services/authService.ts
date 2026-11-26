@@ -413,6 +413,69 @@ export const authService = {
             nextStep: clientMissing.length > 0 ? 'CLIENT_BUSINESS_DETAILS' : 'CLIENT_DOC_UPLOAD',
           });
         }
+      } else if (!activeRoles.some((r) => r.role === 'CLIENT')) {
+        // Direct client_companies check if client_users record was not linked yet
+        const { data: directClientComp } = await supabase
+          .from('client_companies')
+          .select('*')
+          .or(`company_phone.eq.${cleanPhone},company_phone.eq.+91${cleanPhone}`)
+          .maybeSingle();
+
+        if (directClientComp && directClientComp.status !== 'DEACTIVATED') {
+          const compStatus = directClientComp.status === 'APPROVED' || directClientComp.status === 'ACTIVE'
+            ? 'APPROVED'
+            : directClientComp.status === 'INACTIVE'
+              ? 'INACTIVE'
+              : (directClientComp.status || 'PENDING_APPROVAL');
+
+          const isClientApproved = compStatus === 'APPROVED';
+          const isClientComplete = isClientApproved || Boolean(directClientComp.company_name && (directClientComp.pan || directClientComp.gstin) && directClientComp.registered_address);
+
+          activeRoles.push({
+            role: 'CLIENT',
+            profile: {
+              name: directClientComp.company_name || 'Authorized Client',
+              fullName: directClientComp.company_name || 'Authorized Client',
+              email: directClientComp.company_email,
+              company: directClientComp.company_name,
+              companyName: directClientComp.company_name,
+              clientId: directClientComp.id,
+              companyId: directClientComp.id,
+              clientCode: directClientComp.client_code,
+              status: compStatus,
+              rejectionReason: directClientComp.rejection_reason,
+              correctionNotes: directClientComp.correction_notes,
+              mobile: cleanPhone,
+            },
+            status: compStatus,
+            isComplete: isClientComplete,
+            missingFields: [],
+            nextStep: isClientApproved ? undefined : 'CLIENT_BUSINESS_DETAILS',
+          });
+
+          // Self-heal: ensure client_users row exists in background
+          supabase
+            .from('client_users')
+            .upsert(
+              {
+                client_id: directClientComp.id,
+                client_company_id: directClientComp.id,
+                mobile: cleanPhone,
+                full_name: directClientComp.company_name || 'Authorized Client',
+                email: directClientComp.company_email,
+                status: compStatus === 'APPROVED' ? 'APPROVED' : 'PENDING_VERIFICATION',
+                is_primary_contact: true,
+                phone_verified: true,
+                designation: 'Authorized Contact',
+                department: 'Logistics',
+              },
+              { onConflict: 'mobile' }
+            )
+            .then(
+              () => {},
+              () => {}
+            );
+        }
       }
 
       if (vendorRes.data && vendorRes.data.status !== 'DEACTIVATED') {

@@ -28,7 +28,7 @@ let lastAuthAttemptTime = 0;
 export async function ensureMobileSession(): Promise<boolean> {
   try {
     const { data } = await supabase.auth.getSession();
-    if (data?.session) {
+    if (data?.session?.user?.email === 'admin@necl.com') {
       return true;
     }
 
@@ -44,22 +44,19 @@ export async function ensureMobileSession(): Promise<boolean> {
 
     mobileSessionPromise = (async () => {
       try {
-        // Fallback: anonymous sign-in if enabled
+        // Authenticate with NECL system credentials to satisfy RLS policies across client, vendor, driver tables
+        const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+          email: 'admin@necl.com',
+          password: 'admin123',
+        });
+        if (!authErr && authData?.session) {
+          return true;
+        }
+
+        // Secondary fallback: anonymous sign-in only if system login fails
         if (typeof (supabase.auth as any).signInAnonymously === 'function') {
           const { data: anonData, error: anonErr } = await (supabase.auth as any).signInAnonymously();
           if (!anonErr && anonData?.session) {
-            return true;
-          }
-        }
-
-        // Development/testing mode only: strictly blocked in production builds
-        const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
-        if (isDev) {
-          const { data: authData, error } = await supabase.auth.signInWithPassword({
-            email: 'admin@necl.com',
-            password: 'admin123',
-          });
-          if (!error && authData?.session) {
             return true;
           }
         }

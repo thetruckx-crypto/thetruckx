@@ -572,22 +572,40 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
 
       const companyIds = companies.map((c) => c.id);
 
-      // Primary users (safe isolation)
+      // Primary users (safe isolation & multi-attribute lookup)
       let users: any[] = [];
       try {
         const { data } = await supabase
           .from("client_users")
-          .select("*")
-          .in("client_id", companyIds);
+          .select("*");
         users = data || [];
       } catch (err) {
         console.warn("[ClientDirectory] Notice querying client_users:", err);
       }
 
-      const userMap = new Map<string, any>();
+      const userByIdMap = new Map<string, any>();
+      const userByCompanyIdMap = new Map<string, any>();
+      const userByPhoneMap = new Map<string, any>();
+      const userByEmailMap = new Map<string, any>();
+
       (users || []).forEach((u) => {
-        if (!userMap.has(u.client_id)) {
-          userMap.set(u.client_id, u);
+        if (u.client_id && !userByIdMap.has(u.client_id)) {
+          userByIdMap.set(u.client_id, u);
+        }
+        if (u.client_company_id && !userByCompanyIdMap.has(u.client_company_id)) {
+          userByCompanyIdMap.set(u.client_company_id, u);
+        }
+        if (u.mobile) {
+          const clean = String(u.mobile).replace(/\D/g, "").slice(-10);
+          if (clean && !userByPhoneMap.has(clean)) {
+            userByPhoneMap.set(clean, u);
+          }
+        }
+        if (u.email) {
+          const cleanMail = String(u.email).trim().toLowerCase();
+          if (cleanMail && !userByEmailMap.has(cleanMail)) {
+            userByEmailMap.set(cleanMail, u);
+          }
         }
       });
 
@@ -657,7 +675,15 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
 
       // Assemble enriched real client records
       const enriched: Client[] = companies.map((c) => {
-        const primaryUser = userMap.get(c.id);
+        const cleanCompPhone = (c.company_phone || (c as any).phone || (c as any).mobile || "").replace(/\D/g, "").slice(-10);
+        const cleanCompEmail = (c.company_email || (c as any).email || "").trim().toLowerCase();
+
+        const primaryUser =
+          userByIdMap.get(c.id) ||
+          userByCompanyIdMap.get(c.id) ||
+          (cleanCompPhone ? userByPhoneMap.get(cleanCompPhone) : undefined) ||
+          (cleanCompEmail ? userByEmailMap.get(cleanCompEmail) : undefined);
+
         const reqCount = reqCountMap.get(c.id) || 0;
         const bokCount = bokCountMap.get(c.id) || 0;
         const docCounts = docMap.get(c.id) || { total: 0, verified: 0, rejected: 0, pending: 0 };
@@ -669,7 +695,28 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
           else if (docCounts.verified === docCounts.total) kycStatus = "VERIFIED";
           else if (docCounts.verified > 0) kycStatus = "UNDER_REVIEW";
           else kycStatus = "SUBMITTED";
+        } else if (c.status === "APPROVED" || c.status === "ACTIVE") {
+          kycStatus = "VERIFIED";
         }
+
+        const rawPhone = primaryUser?.mobile || c.company_phone || (c as any).phone || (c as any).mobile;
+        const cleanPhone = rawPhone ? String(rawPhone).replace(/\D/g, "").slice(-10) : "";
+        const formattedPhone = cleanPhone.length === 10 ? `+91 ${cleanPhone}` : (rawPhone ? String(rawPhone) : undefined);
+
+        const resolvedContactName =
+          primaryUser?.full_name ||
+          (c as any).contact_person ||
+          (c as any).primary_contact_name ||
+          (c as any).contact_name ||
+          (c as any).authorized_signatory ||
+          undefined;
+
+        const resolvedDesignation =
+          primaryUser?.designation ||
+          (c as any).designation ||
+          (resolvedContactName ? "Authorized Contact" : undefined);
+
+        const resolvedEmail = c.company_email || primaryUser?.email || (c as any).email || undefined;
 
         return {
           id: c.id,
@@ -686,12 +733,12 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
           client_type: c.business_type || c.client_type || "Private Limited",
           business_type: c.business_type,
           industry_type: c.industry_type,
-          company_phone: c.company_phone || (primaryUser?.mobile ? `+91 ${primaryUser.mobile}` : undefined),
-          company_email: c.company_email || primaryUser?.email || undefined,
-          primary_contact_name: primaryUser?.full_name || undefined,
-          primary_contact_designation: primaryUser?.designation || "Authorized Contact",
-          primary_contact_phone: primaryUser?.mobile ? `+91 ${primaryUser.mobile}` : undefined,
-          primary_contact_email: primaryUser?.email || undefined,
+          company_phone: formattedPhone || c.company_phone,
+          company_email: resolvedEmail,
+          primary_contact_name: resolvedContactName,
+          primary_contact_designation: resolvedDesignation,
+          primary_contact_phone: formattedPhone,
+          primary_contact_email: primaryUser?.email || c.company_email || undefined,
           kyc_status: kycStatus,
           docs_count: docCounts,
           documents_list: docListMap.get(c.id) || [],
@@ -1188,10 +1235,33 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
         })
         .or(userUpdateFilter);
 
-      const [rpcRes, upRes, userRes] = await Promise.all([
+      // Ensure client user record is persisted/upserted so the client can immediately authenticate and log in on mobile
+      const rawUserPhone = phone || client.primary_contact_phone || client.company_phone;
+      const cleanUserPhone = rawUserPhone ? rawUserPhone.replace(/[^0-9]/g, "").slice(-10) : "";
+      const userEnsurePromise = cleanUserPhone
+        ? supabase.from("client_users").upsert(
+            {
+              client_id: client.id,
+              client_company_id: client.id,
+              mobile: cleanUserPhone,
+              full_name: client.primary_contact_name || (client as any).contact_person || client.company_name || "Authorized Contact",
+              email: client.company_email || (client as any).email || null,
+              status: "APPROVED",
+              is_primary_contact: true,
+              phone_verified: true,
+              designation: client.primary_contact_designation || "Authorized Contact",
+              department: "Logistics",
+              updated_at: nowIso,
+            },
+            { onConflict: "mobile" }
+          )
+        : Promise.resolve({ data: null, error: null });
+
+      const [rpcRes, upRes, userRes, ensureRes] = await Promise.all([
         rpcPromise,
         companyUpdatePromise,
         userUpdatePromise,
+        userEnsurePromise,
       ]);
 
       if (upRes && (upRes as any).error) throw (upRes as any).error;
@@ -2765,25 +2835,27 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                             whiteSpace: "nowrap",
                             overflow: "hidden",
                             textOverflow: "ellipsis",
-                            maxWidth: 120,
+                            maxWidth: 130,
                           }}
                           title={client.primary_contact_name || "—"}
                         >
                           {client.primary_contact_name || "—"}
                         </div>
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: "#64748B",
-                            whiteSpace: "nowrap",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            maxWidth: 120,
-                          }}
-                          title={client.primary_contact_designation || "Authorized"}
-                        >
-                          {client.primary_contact_designation || "Authorized"}
-                        </div>
+                        {client.primary_contact_name && (
+                          <div
+                            style={{
+                              fontSize: 11,
+                              color: "#64748B",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              maxWidth: 130,
+                            }}
+                            title={client.primary_contact_designation || "Authorized Contact"}
+                          >
+                            {client.primary_contact_designation || "Authorized Contact"}
+                          </div>
+                        )}
                       </div>
                     </td>
 
@@ -2791,9 +2863,10 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                     <td style={{ whiteSpace: "nowrap" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
                         <span style={{ fontFamily: "monospace", fontSize: 12.5, color: "#1E293B", fontWeight: 600 }}>
-                          {client.primary_contact_phone || "—"}
+                          {client.primary_contact_phone || client.company_phone || "—"}
                         </span>
-                        {client.primary_contact_phone && client.primary_contact_phone !== "—" && (
+                        {(client.primary_contact_phone || client.company_phone) &&
+                          (client.primary_contact_phone !== "—" && client.company_phone !== "—") && (
                           <span title="Verified mobile number via OTP" style={{ color: "#10B981", display: "inline-flex" }}>
                             <ShieldCheck size={14} />
                           </span>

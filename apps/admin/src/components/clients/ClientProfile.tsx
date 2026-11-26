@@ -163,14 +163,54 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
         originCity: prev.originCity || compData.city || ""
       }));
 
-      // 2. Fetch Contacts from client_users
-      const { data: userRows } = await supabase
-        .from("client_users")
-        .select("*")
-        .eq("client_id", compData.id)
-        .order("created_at", { ascending: true });
+      // 2. Fetch Contacts from client_users with resilient matching (client_id, client_company_id, mobile, or email)
+      const cleanPhone = (compData.company_phone || (compData as any).phone || "").replace(/\D/g, "").slice(-10);
+      const orConditions = [
+        `client_id.eq.${compData.id}`,
+        `client_company_id.eq.${compData.id}`
+      ];
+      if (cleanPhone) {
+        orConditions.push(`mobile.eq.${cleanPhone}`);
+        orConditions.push(`mobile.eq.+91${cleanPhone}`);
+      }
+      if (compData.company_email) {
+        orConditions.push(`email.eq.${compData.company_email.trim().toLowerCase()}`);
+      }
 
-      setContacts(userRows || []);
+      let userRows: any[] = [];
+      try {
+        const { data: fetchedUsers } = await supabase
+          .from("client_users")
+          .select("*")
+          .or(orConditions.join(","))
+          .order("created_at", { ascending: true });
+
+        userRows = fetchedUsers || [];
+      } catch (uQueryErr) {
+        console.warn("Notice querying client_users for profile:", uQueryErr);
+      }
+
+      // If still no contact user row in client_users, synthesize a primary contact from company profile data
+      if (userRows.length === 0 && (compData.company_phone || compData.company_email || compData.company_name)) {
+        userRows = [
+          {
+            id: `virtual-${compData.id}`,
+            client_id: compData.id,
+            client_company_id: compData.id,
+            full_name: (compData as any).contact_person || (compData as any).primary_contact_name || compData.company_name,
+            designation: "Authorized Contact",
+            department: "Management",
+            mobile: cleanPhone || compData.company_phone,
+            email: compData.company_email,
+            status: "ACTIVE",
+            is_primary_contact: true,
+            phone_verified: true,
+            created_at: compData.created_at,
+          }
+        ];
+      }
+
+      setContacts(userRows);
 
       // 3. Fetch real requirements from requirements table with multi-tier fallback
       let resolvedReqs: any[] = [];
@@ -207,7 +247,7 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
               const parsed = JSON.parse(cached);
               resolvedReqs = (parsed || []).filter((r: any) => r.client_id === compData.id);
             }
-          } catch {}
+          } catch { }
         }
       }
 
@@ -768,10 +808,33 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
         })
         .or(userUpdateFilter);
 
-      const [rpcRes, compUpdRes, userUpdRes] = await Promise.all([
+      // Ensure client user record is persisted/upserted so the client can immediately authenticate and log in on mobile
+      const rawUserPhone = phone || primaryContact?.mobile || client.company_phone;
+      const cleanUserPhone = rawUserPhone ? rawUserPhone.replace(/[^0-9]/g, "").slice(-10) : "";
+      const userEnsurePromise = cleanUserPhone
+        ? supabase.from("client_users").upsert(
+            {
+              client_id: client.id,
+              client_company_id: client.id,
+              mobile: cleanUserPhone,
+              full_name: primaryContact?.full_name || client.contact_person || client.company_name || "Authorized Contact",
+              email: primaryContact?.email || client.company_email || null,
+              status: "APPROVED",
+              is_primary_contact: true,
+              phone_verified: true,
+              designation: primaryContact?.designation || "Authorized Contact",
+              department: primaryContact?.department || "Logistics",
+              updated_at: nowIso,
+            },
+            { onConflict: "mobile" }
+          )
+        : Promise.resolve({ data: null, error: null });
+
+      const [rpcRes, compUpdRes, userUpdRes, ensureRes] = await Promise.all([
         rpcPromise,
         companyUpdatePromise,
-        userUpdatePromise
+        userUpdatePromise,
+        userEnsurePromise
       ]);
 
       const rpcData = rpcRes.data;
@@ -833,7 +896,7 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
             reviewerName: reviewer
           }
         }]);
-      } catch {}
+      } catch { }
 
       setToastMsg("Client registration APPROVED! Dashboard access granted to client.");
       setTimeout(() => setToastMsg(null), 3500);
@@ -917,7 +980,7 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
             reviewerName: adminProfile?.name || "NECL Compliance Desk"
           }
         }]);
-      } catch {}
+      } catch { }
 
       setToastMsg("Corrections requested. Client notified in mobile app.");
       setTimeout(() => setToastMsg(null), 3000);
@@ -1005,7 +1068,7 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
             reviewerName: adminProfile?.name || "NECL Compliance Desk"
           }
         }]);
-      } catch {}
+      } catch { }
 
       setToastMsg("Registration application marked as REJECTED.");
       setTimeout(() => setToastMsg(null), 3000);
@@ -1054,7 +1117,7 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
             reviewerName: adminProfile?.name || "NECL Compliance Desk"
           }
         }]);
-      } catch {}
+      } catch { }
 
       setToastMsg(`Client account for "${client.company_name}" has been SUSPENDED.`);
       setTimeout(() => setToastMsg(null), 3000);
@@ -1102,7 +1165,7 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
             reviewerName: adminProfile?.name || "NECL Compliance Desk"
           }
         }]);
-      } catch {}
+      } catch { }
 
       setToastMsg(`Client "${client.company_name}" successfully REACTIVATED.`);
       setTimeout(() => setToastMsg(null), 3000);
@@ -1147,7 +1210,7 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
             reviewerName: adminProfile?.name || "NECL Compliance Desk"
           }
         }]);
-      } catch {}
+      } catch { }
 
       setToastMsg(`Application for "${client.company_name}" reopened for review.`);
       setTimeout(() => setToastMsg(null), 3000);
@@ -1253,7 +1316,7 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
     try {
       const parsedTime = newReqForm.loadingTime || "10:00";
       loadingIso = new Date(`${newReqForm.loadingDate}T${parsedTime}:00`).toISOString();
-    } catch {}
+    } catch { }
 
     const specialNotes = qty > 1
       ? `[Vehicle Quantity: ${qty} trucks] ${newReqForm.specialInstructions || ""}`.trim()
@@ -1297,7 +1360,7 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
             quantity: qty
           }
         }]);
-      } catch {}
+      } catch { }
 
       setToastMsg(`Requirement ${newReqId} saved in database!`);
       setTimeout(() => setToastMsg(null), 3500);
@@ -1687,10 +1750,10 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
                       <div style={{ color: "#475569", whiteSpace: "nowrap" }}>
                         {b.confirmed_at
                           ? new Date(b.confirmed_at).toLocaleDateString("en-IN", {
-                              day: "2-digit",
-                              month: "short",
-                              year: "numeric"
-                            })
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric"
+                          })
                           : "Pending"}
                       </div>
                     </td>
@@ -1722,13 +1785,12 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
 
                     <td>
                       <span
-                        className={`badge-trip-progress ${
-                          b.trip_progress_status === "DELIVERED"
-                            ? "delivered"
-                            : b.trip_progress_status === "IN_TRANSIT"
+                        className={`badge-trip-progress ${b.trip_progress_status === "DELIVERED"
+                          ? "delivered"
+                          : b.trip_progress_status === "IN_TRANSIT"
                             ? "in_transit"
                             : ""
-                        }`}
+                          }`}
                       >
                         <Truck size={12} />
                         <span>{b.trip_progress_label}</span>
@@ -2410,8 +2472,8 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
                       background: log.event_type?.includes("REJECT")
                         ? "#FEE2E2"
                         : log.event_type?.includes("APPROV")
-                        ? "#DCFCE7"
-                        : "#EFF6FF",
+                          ? "#DCFCE7"
+                          : "#EFF6FF",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -2912,16 +2974,26 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
             </div>
 
             <div className="banner-contacts-row">
-              {primaryContact?.mobile && (
-                <a href={`tel:${primaryContact.mobile}`} className="banner-contact-item">
+              {(primaryContact?.mobile || client.company_phone) && (
+                <a
+                  href={`tel:${primaryContact?.mobile || client.company_phone}`}
+                  className="banner-contact-item"
+                >
                   <Phone size={13} color="#F45325" />
-                  <span>+91 {primaryContact.mobile}</span>
+                  <span>
+                    {primaryContact?.mobile
+                      ? (primaryContact.mobile.startsWith("+") ? primaryContact.mobile : `+91 ${primaryContact.mobile.replace(/\D/g, "").slice(-10)}`)
+                      : (client.company_phone?.startsWith("+") ? client.company_phone : `+91 ${(client.company_phone || "").replace(/\D/g, "").slice(-10)}`)}
+                  </span>
                 </a>
               )}
-              {primaryContact?.email && (
-                <a href={`mailto:${primaryContact.email}`} className="banner-contact-item">
+              {(primaryContact?.email || client.company_email) && (
+                <a
+                  href={`mailto:${primaryContact?.email || client.company_email}`}
+                  className="banner-contact-item"
+                >
                   <Mail size={13} color="#F45325" />
-                  <span>{primaryContact.email}</span>
+                  <span>{primaryContact?.email || client.company_email}</span>
                 </a>
               )}
               <span className="banner-contact-item">
@@ -2932,1936 +3004,1936 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
           </div>
         </div>
 
-        {/* Right Metadata Grid */}
-        <div className="banner-meta-grid">
-          <div className="banner-meta-item">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-              <span className="banner-meta-label">GSTIN</span>
-              {complianceStats.isGstVerified ? (
-                <span style={{ fontSize: 10, fontWeight: 700, color: "#15803D", background: "#DCFCE7", border: "1px solid #86EFAC", padding: "1px 5px", borderRadius: 4 }}>Verified</span>
-              ) : (
-                <span style={{ fontSize: 10, fontWeight: 600, color: "#94A3B8", background: "#F1F5F9", border: "1px solid #E2E8F0", padding: "1px 5px", borderRadius: 4 }}>Unverified</span>
-              )}
-            </div>
-            <div className="banner-meta-value mono-text" style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <span>{client.gstin || "—"}</span>
-              {client.gstin && (
-                <button
-                  type="button"
-                  onClick={handleCopyGst}
-                  title="Copy GSTIN"
-                  style={{ background: "none", border: "none", cursor: "pointer", color: "#64748B", padding: 2 }}
-                >
-                  {copiedGst ? <Check size={13} color="#F45325" /> : <Copy size={13} />}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="banner-meta-item">
-            <span className="banner-meta-label">City</span>
-            <span className="banner-meta-value">{client.city}</span>
-          </div>
-
-          <div className="banner-meta-item">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-              <span className="banner-meta-label">PAN Number</span>
-              {complianceStats.isPanVerified ? (
-                <span style={{ fontSize: 10, fontWeight: 700, color: "#15803D", background: "#DCFCE7", border: "1px solid #86EFAC", padding: "1px 5px", borderRadius: 4 }}>Verified</span>
-              ) : (
-                <span style={{ fontSize: 10, fontWeight: 600, color: "#94A3B8", background: "#F1F5F9", border: "1px solid #E2E8F0", padding: "1px 5px", borderRadius: 4 }}>Unverified</span>
-              )}
-            </div>
-            <div className="banner-meta-value mono-text" style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <span>{client.pan || "—"}</span>
-              {client.pan && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(client.pan);
-                    setCopiedPan(true);
-                    setTimeout(() => setCopiedPan(false), 2000);
-                  }}
-                  title="Copy PAN"
-                  style={{ background: "none", border: "none", cursor: "pointer", color: "#64748B", padding: 2 }}
-                >
-                  {copiedPan ? <Check size={13} color="#F45325" /> : <Copy size={13} />}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="banner-meta-item">
-            <span className="banner-meta-label">PIN Code</span>
-            <span className="banner-meta-value">{client.pincode}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* ── Registration Application Verification & Decision Bar (Phase 8 & Remediation) ── */}
-      <div
-        className="registration-decision-card"
-        style={{
-          marginTop: 18,
-          marginBottom: 16,
-          padding: "20px 24px",
-          borderRadius: 14,
-          background: (() => {
-            const st = (client.status || "PENDING_APPROVAL").toUpperCase();
-            if (st === "APPROVED" || st === "ACTIVE") return "linear-gradient(135deg, #F0FDF4 0%, #DCFCE7 100%)";
-            if (st === "REJECTED") return "linear-gradient(135deg, #FEF2F2 0%, #FEE2E2 100%)";
-            if (st === "CORRECTIONS_REQUESTED") return "linear-gradient(135deg, #FAF5FF 0%, #F3E8FF 100%)";
-            if (st === "SUSPENDED") return "linear-gradient(135deg, #FFF7ED 0%, #FFEDD5 100%)";
-            return "linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%)";
-          })(),
-          border: (() => {
-            const st = (client.status || "PENDING_APPROVAL").toUpperCase();
-            if (st === "APPROVED" || st === "ACTIVE") return "1px solid #86EFAC";
-            if (st === "REJECTED") return "1px solid #FCA5A5";
-            if (st === "CORRECTIONS_REQUESTED") return "1px solid #D8B4FE";
-            if (st === "SUSPENDED") return "1px solid #FDBA74";
-            return "1px solid #FCD34D";
-          })(),
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 16
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 14, flex: 1, minWidth: 280 }}>
-          <div
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 12,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-              background: (() => {
-                const st = (client.status || "PENDING_APPROVAL").toUpperCase();
-                if (st === "APPROVED" || st === "ACTIVE") return "#22C55E";
-                if (st === "REJECTED") return "#EF4444";
-                if (st === "CORRECTIONS_REQUESTED") return "#A855F7";
-                if (st === "SUSPENDED") return "#EA580C";
-                return "#F59E0B";
-              })(),
-              color: "#FFFFFF"
-            }}
-          >
-            {(() => {
-              const st = (client.status || "PENDING_APPROVAL").toUpperCase();
-              if (st === "APPROVED" || st === "ACTIVE") return <ShieldCheck size={24} />;
-              if (st === "REJECTED") return <AlertCircle size={24} />;
-              if (st === "CORRECTIONS_REQUESTED") return <Edit2 size={22} />;
-              if (st === "SUSPENDED") return <AlertTriangle size={22} />;
-              return <Clock size={24} />;
-            })()}
-          </div>
-
-          <div>
-            {(() => {
-              const st = (client.status || "PENDING_APPROVAL").toUpperCase();
-              const isApp = st === "APPROVED" || st === "ACTIVE";
-              const isRej = st === "REJECTED";
-              const isCorr = st === "CORRECTIONS_REQUESTED";
-              const isSusp = st === "SUSPENDED";
-              const isInact = st === "INACTIVE";
-
-              let heading = "Registration Awaiting Admin Verification";
-              let desc = `Submitted on ${new Date(client.created_at).toLocaleDateString("en-IN")}. Contact: ${client.company_phone || "Awaiting Verification"}. All mandatory compliance documents must be verified prior to approval.`;
-              let badgeColor = "#D97706";
-
-              if (isApp) {
-                heading = "Client Registration Approved & Active";
-                desc = `Approved on ${client.approved_at ? new Date(client.approved_at).toLocaleDateString("en-IN") : "Record"} by ${client.approved_by || "Compliance Desk"}. Client has full access to operational mobile app dashboard and requirement creation.`;
-                badgeColor = "#15803D";
-              } else if (isRej) {
-                heading = "Client Registration Rejected";
-                desc = `Rejection Reason: "${client.rejection_reason || "Compliance criteria not met"}". Client access to dashboard is blocked.`;
-                badgeColor = "#DC2626";
-              } else if (isCorr) {
-                heading = "Corrections Requested from Client";
-                desc = `Correction Instructions: "${client.correction_notes || "Document re-upload or details required"}". Client notified via mobile app to resubmit required information.`;
-                badgeColor = "#7E22CE";
-              } else if (isSusp) {
-                heading = "Client Account Suspended";
-                desc = `Account suspended: "${client.rejection_reason || "Administrative review in progress"}". Dashboard access temporarily restricted.`;
-                badgeColor = "#C2410C";
-              } else if (isInact) {
-                heading = "Client Account Inactive";
-                desc = "Account is inactive. Access to operational workflows is paused.";
-                badgeColor = "#475569";
-              }
-
-              return (
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#0F172A" }}>
-                      {heading}
-                    </h3>
-                    <span
-                      style={{
-                        fontSize: 11.5,
-                        fontWeight: 700,
-                        padding: "2px 10px",
-                        borderRadius: 9999,
-                        background: badgeColor,
-                        color: "#FFFFFF"
-                      }}
-                    >
-                      {st}
-                    </span>
-                  </div>
-                  <p style={{ margin: "4px 0 0", fontSize: 13, color: "#334155" }}>
-                    {desc}
-                  </p>
-                </div>
-              );
-            })()}
-
-            {/* Document progress counter */}
-            <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 8, flexWrap: "wrap" }}>
-              <span
-                style={{
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: complianceStats.isEligibleForApproval ? "#15803D" : "#B45309",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5
-                }}
-              >
-                {complianceStats.isEligibleForApproval ? (
-                  <CheckCircle size={14} color="#16A34A" />
-                ) : (
-                  <Clock size={14} color="#D97706" />
-                )}
-                Mandatory Documents: {complianceStats.verifiedMandatory.length} of {complianceStats.mandatoryDocs.length} verified
-              </span>
-
-              {complianceStats.rejectedDocs.length > 0 && (
-                <span style={{ fontSize: 12, fontWeight: 600, color: "#DC2626", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <AlertCircle size={14} /> {complianceStats.rejectedDocs.length} rejected
-                </span>
-              )}
-
-              {complianceStats.pendingUploadDocs.length > 0 && (
-                <span style={{ fontSize: 12, fontWeight: 600, color: "#2563EB", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <Clock size={14} /> {complianceStats.pendingUploadDocs.length} pending client upload
-                </span>
-              )}
-
-              <span
-                style={{
-                  fontSize: 12,
-                  fontWeight: 600,
-                  padding: "2px 8px",
-                  borderRadius: 6,
-                  background: client?.profile_completion_status === "INCOMPLETE" ? "#FEF2F2" : "#F0FDF4",
-                  color: client?.profile_completion_status === "INCOMPLETE" ? "#DC2626" : "#15803D",
-                  border: `1px solid ${client?.profile_completion_status === "INCOMPLETE" ? "#FCA5A5" : "#BBF7D0"}`,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 4
-                }}
-              >
-                {client?.profile_completion_status === "INCOMPLETE" ? (
-                  <AlertCircle size={12} />
-                ) : (
-                  <CheckCircle size={12} />
-                )}
-                Profile: {client?.profile_completion_status === "INCOMPLETE" ? "Incomplete" : "Complete"}
-              </span>
-
-              <button
-                type="button"
-                style={{
-                  background: "none",
-                  border: "none",
-                  padding: 0,
-                  color: "#F05A22",
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                  textDecoration: "underline",
-                  cursor: "pointer"
-                }}
-                onClick={() => setActiveTab("documents")}
-              >
-                Inspect KYC Files ({documents.length})
-              </button>
-            </div>
-
-            {client?.profile_completion_status === "INCOMPLETE" && Array.isArray(client.incomplete_fields) && client.incomplete_fields.length > 0 && (
-              <div style={{ marginTop: 6, fontSize: 12, color: "#B91C1C", fontWeight: 500, background: "rgba(254, 226, 226, 0.6)", padding: "4px 8px", borderRadius: 6, border: "1px dashed #F87171" }}>
-                Missing Profile Information: <strong style={{ fontWeight: 600 }}>{client.incomplete_fields.join(", ")}</strong> (Client prompted upon login)
-              </div>
-            )}
-
-            {approvalWarning && (
-              <div
-                style={{
-                  marginTop: 8,
-                  padding: "8px 12px",
-                  borderRadius: 8,
-                  background: "#FEE2E2",
-                  border: "1px solid #FCA5A5",
-                  color: "#B91C1C",
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8
-                }}
-              >
-                <AlertCircle size={16} />
-                <span>{approvalWarning}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Action Buttons: Conditional based on Client Status */}
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          {(() => {
-            const st = (client.status || "PENDING_APPROVAL").toUpperCase();
-            const isApp = st === "APPROVED" || st === "ACTIVE";
-            const isRej = st === "REJECTED";
-            const isCorr = st === "CORRECTIONS_REQUESTED";
-            const isSusp = st === "SUSPENDED";
-            const isInact = st === "INACTIVE";
-
-            if (isApp) {
-              // POST-APPROVAL ACTIONS: Inappropriate initial approve/reject actions are hidden
-              return (
-                <>
-                  <button
-                    type="button"
-                    className="btn-create-gold"
-                    onClick={() => setActiveModal("CREATE_REQ")}
-                    id="btn-approved-create-req"
-                  >
-                    <Plus size={15} />
-                    <span>Create Requirement</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn-header-outline"
-                    style={{ background: "#FFFFFF", borderColor: "#CBD5E1", color: "#172B4D" }}
-                    onClick={() => setActiveModal("CREATE_BOOKING")}
-                    id="btn-approved-create-booking"
-                  >
-                    <Truck size={14} />
-                    <span>Create Booking</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn-header-outline"
-                    style={{ background: "#FFFFFF", borderColor: "#FDBA74", color: "#C2410C" }}
-                    onClick={() => {
-                      setActionReason("");
-                      setActiveModal("SUSPEND_CLIENT");
-                    }}
-                    id="btn-suspend-account"
-                  >
-                    <AlertTriangle size={14} />
-                    <span>Suspend Account</span>
-                  </button>
-                </>
-              );
-            }
-
-            if (isSusp || isInact) {
-              return (
-                <button
-                  type="button"
-                  className="btn-create-gold"
-                  style={{ background: "linear-gradient(135deg, #16A34A 0%, #15803D 100%)", borderColor: "#15803D" }}
-                  disabled={isSubmittingAction}
-                  onClick={handleReactivateClient}
-                  id="btn-reactivate-client"
-                >
-                  {isSubmittingAction ? <Loader size={14} className="spin-icon" /> : <RotateCcw size={14} />}
-                  <span>Reactivate Client</span>
-                </button>
-              );
-            }
-
-            if (isRej) {
-              return (
-                <button
-                  type="button"
-                  className="btn-header-outline"
-                  style={{ background: "#FFFFFF", borderColor: "#CBD5E1", color: "#0F172A", fontWeight: 700 }}
-                  disabled={isSubmittingAction}
-                  onClick={handleReopenApplication}
-                  id="btn-reopen-app"
-                >
-                  {isSubmittingAction ? <Loader size={14} className="spin-icon" /> : <RotateCcw size={14} />}
-                  <span>Reopen for Review</span>
-                </button>
-              );
-            }
-
-            if (isCorr) {
-              return (
-                <>
-                  <button
-                    type="button"
-                    className="btn-create-gold"
-                    style={{
-                      background: complianceStats.isEligibleForApproval ? "linear-gradient(135deg, #16A34A 0%, #15803D 100%)" : "#94A3B8",
-                      borderColor: complianceStats.isEligibleForApproval ? "#15803D" : "#94A3B8",
-                      color: "#FFFFFF",
-                      fontWeight: 700,
-                      boxShadow: complianceStats.isEligibleForApproval ? "0 4px 12px rgba(22, 163, 74, 0.25)" : "none"
-                    }}
-                    disabled={isSubmittingAction}
-                    onClick={handleApproveRegistration}
-                    id="btn-rereview-approve"
-                  >
-                    {isSubmittingAction ? <Loader size={15} className="spin-icon" /> : <ShieldCheck size={16} />}
-                    <span>Re-Review & Approve</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn-header-outline"
-                    style={{ background: "#FFFFFF", borderColor: "#D8B4FE", color: "#7E22CE" }}
-                    onClick={() => {
-                      setActionReason(client.correction_notes || "");
-                      setActiveModal("REQUEST_CORRECTIONS");
-                    }}
-                    id="btn-update-corrections"
-                  >
-                    <Edit2 size={14} />
-                    <span>Update Correction Instructions</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn-header-outline"
-                    style={{ background: "#FFFFFF", borderColor: "#FCA5A5", color: "#DC2626" }}
-                    onClick={() => {
-                      setActionReason("");
-                      setActiveModal("REJECT_REG");
-                    }}
-                    id="btn-reject-reg-corr"
-                  >
-                    <X size={14} />
-                    <span>Reject Registration</span>
-                  </button>
-                </>
-              );
-            }
-
-            // Default: PENDING_APPROVAL
-            return (
-              <>
-                <button
-                  type="button"
-                  className="btn-create-gold"
-                  style={{
-                    background: complianceStats.isEligibleForApproval ? "linear-gradient(135deg, #16A34A 0%, #15803D 100%)" : "#94A3B8",
-                    borderColor: complianceStats.isEligibleForApproval ? "#15803D" : "#94A3B8",
-                    color: "#FFFFFF",
-                    fontWeight: 700,
-                    boxShadow: complianceStats.isEligibleForApproval ? "0 4px 12px rgba(22, 163, 74, 0.25)" : "none",
-                    cursor: isSubmittingAction ? "wait" : "pointer"
-                  }}
-                  disabled={isSubmittingAction}
-                  onClick={handleApproveRegistration}
-                  id="btn-approve-registration"
-                >
-                  {isSubmittingAction ? <Loader size={15} className="spin-icon" /> : <ShieldCheck size={16} />}
-                  <span>Approve Registration</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="btn-header-outline"
-                  style={{ background: "#FFFFFF", borderColor: "#CBD5E1", color: "#334155" }}
-                  onClick={() => {
-                    setActionReason("");
-                    setActiveModal("REQUEST_CORRECTIONS");
-                  }}
-                  id="btn-request-corrections"
-                >
-                  <Edit2 size={14} />
-                  <span>Request Corrections</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="btn-header-outline"
-                  style={{ background: "#FFFFFF", borderColor: "#FCA5A5", color: "#DC2626" }}
-                  onClick={() => {
-                    setActionReason("");
-                    setActiveModal("REJECT_REG");
-                  }}
-                  id="btn-reject-registration"
-                >
-                  <X size={14} />
-                  <span>Reject Registration</span>
-                </button>
-              </>
-            );
-          })()}
-        </div>
-      </div>
-
-      {/* 9 Horizontal Navigation Tabs */}
-      <div className="profile-horizontal-tabs">
-        <button
-          className={`profile-tab-pill ${activeTab === "overview" ? "active-tab" : ""}`}
-          onClick={() => setActiveTab("overview")}
-        >
-          <Building2 size={14} />
-          <span>Overview</span>
-        </button>
-
-        <button
-          className={`profile-tab-pill ${activeTab === "contacts" ? "active-tab" : ""}`}
-          onClick={() => setActiveTab("contacts")}
-        >
-          <Users size={14} />
-          <span>Contacts ({contacts.length})</span>
-        </button>
-
-        <button
-          className={`profile-tab-pill ${activeTab === "addresses" ? "active-tab" : ""}`}
-          onClick={() => setActiveTab("addresses")}
-        >
-          <MapPin size={14} />
-          <span>Addresses</span>
-        </button>
-
-        <button
-          className={`profile-tab-pill ${activeTab === "history" ? "active-tab" : ""}`}
-          onClick={() => setActiveTab("history")}
-        >
-          <Package size={14} />
-          <span>Requirement History ({requirements.length})</span>
-        </button>
-
-        <button
-          className={`profile-tab-pill ${activeTab === "bookings" ? "active-tab" : ""}`}
-          onClick={() => setActiveTab("bookings")}
-        >
-          <Truck size={14} />
-          <span>Bookings ({bookings.length})</span>
-        </button>
-
-        <button
-          className={`profile-tab-pill ${activeTab === "finance" ? "active-tab" : ""}`}
-          onClick={() => setActiveTab("finance")}
-        >
-          <DollarSign size={14} />
-          <span>Invoices & Payments</span>
-        </button>
-
-        <button
-          className={`profile-tab-pill ${activeTab === "documents" ? "active-tab" : ""}`}
-          onClick={() => setActiveTab("documents")}
-        >
-          <FileText size={14} />
-          <span>Documents</span>
-        </button>
-
-        <button
-          className={`profile-tab-pill ${activeTab === "notes" ? "active-tab" : ""}`}
-          onClick={() => setActiveTab("notes")}
-        >
-          <Archive size={14} />
-          <span>Notes</span>
-        </button>
-
-        <button
-          className={`profile-tab-pill ${activeTab === "activity" ? "active-tab" : ""}`}
-          onClick={() => setActiveTab("activity")}
-        >
-          <Activity size={14} />
-          <span>Activity Log</span>
-        </button>
-      </div>
-
-      {/* 5 Pastel KPI Cards (Derived from Real Database Rows) */}
-      <div className="profile-kpi-row-5">
-        <div className="profile-kpi-card">
-          <div className="profile-kpi-icon-box" style={{ background: "rgba(240, 90, 34, 0.08)", borderColor: "rgba(240, 90, 34, 0.2)" }}>
-            <FileText size={18} color="#F05A22" />
-          </div>
-          <div>
-            <div className="profile-kpi-label">Total Requirements</div>
-            <div className="profile-kpi-number">{profileKpis.totalReqs}</div>
-            <div className="profile-kpi-trend green">
-              <span>Database Records</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="profile-kpi-card">
-          <div className="profile-kpi-icon-box" style={{ background: "rgba(59, 130, 246, 0.08)", borderColor: "rgba(59, 130, 246, 0.2)" }}>
-            <Truck size={18} color="#3B82F6" />
-          </div>
-          <div>
-            <div className="profile-kpi-label">Total Bookings</div>
-            <div className="profile-kpi-number">{profileKpis.totalBoks}</div>
-            <div className="profile-kpi-trend green">
-              <span>Linked Bookings</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="profile-kpi-card">
-          <div className="profile-kpi-icon-box" style={{ background: "rgba(16, 185, 129, 0.08)", borderColor: "rgba(16, 185, 129, 0.2)" }}>
-            <CheckCircle size={18} color="#10B981" />
-          </div>
-          <div>
-            <div className="profile-kpi-label">Completed Trips</div>
-            <div className="profile-kpi-number">{profileKpis.completedTrips}</div>
-            <div className="profile-kpi-trend green">
-              <span>{profileKpis.successRate} success rate</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="profile-kpi-card">
-          <div className="profile-kpi-icon-box" style={{ background: "rgba(139, 92, 246, 0.08)", borderColor: "rgba(139, 92, 246, 0.2)" }}>
-            <Activity size={18} color="#8B5CF6" />
-          </div>
-          <div>
-            <div className="profile-kpi-label">In-Transit Trips</div>
-            <div className="profile-kpi-number">{profileKpis.inTransitTrips}</div>
-            <div className="profile-kpi-trend green">
-              <span>Active on Road</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="profile-kpi-card">
-          <div className="profile-kpi-icon-box" style={{ background: "rgba(239, 68, 68, 0.08)", borderColor: "rgba(239, 68, 68, 0.2)" }}>
-            <CreditCard size={18} color="#EF4444" />
-          </div>
-          <div>
-            <div className="profile-kpi-label">Receivables Status</div>
-            <div className="profile-kpi-number">{bookings.filter(b => b.payment_status === "PAYMENT_PENDING").length}</div>
-            <div className="profile-kpi-trend red">
-              <span>Pending Invoices</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Dedicated Tab Views or Overview Grid */}
-      {activeTab === "bookings" && (
-        <div style={{ marginTop: 20 }}>
-          {renderBookingHistoryCard(true)}
-        </div>
-      )}
-
-      {activeTab === "contacts" && renderContactsTab()}
-
-      {activeTab === "addresses" && renderAddressesTab()}
-
-      {activeTab === "history" && renderHistoryTab()}
-
-      {activeTab === "finance" && renderFinanceTab()}
-
-      {activeTab === "documents" && (
-        <div style={{ marginTop: 20 }}>
-          {renderKycDocumentsCard(true)}
-        </div>
-      )}
-
-      {activeTab === "notes" && renderNotesTab()}
-
-      {activeTab === "activity" && renderActivityTab()}
-
-      {activeTab === "overview" && (
-        <div className="profile-main-grid">
-        {/* Left Column: Requirements Table + Bookings Table */}
-        <div className="profile-left-tables">
-          {/* Section 1: Recent Transport Requirements */}
-          <div className="profile-table-card">
-            <div className="profile-table-header">
-              <h3 className="profile-table-title">Recent Transport Requirements</h3>
-              <div className="profile-table-header-actions">
-                <button
-                  className="btn-table-orange-sm"
-                  onClick={() => setActiveModal("CREATE_REQ")}
-                >
-                  <Plus size={13} />
-                  <span>Create Requirement</span>
-                </button>
-              </div>
-            </div>
-
-            {reqFetchError ? (
-              <div style={{ margin: "16px", padding: "14px 16px", background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, color: "#991B1B", fontSize: 13 }}>
-                  <AlertTriangle size={16} />
-                  <span>Failed to load transport requirements: {reqFetchError}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => loadClientDetailsFromDB(true)}
-                  style={{ cursor: "pointer", padding: "5px 12px", fontSize: 12, fontWeight: 600, background: "#FFFFFF", border: "1px solid #DC2626", color: "#DC2626", borderRadius: 6, display: "flex", alignItems: "center", gap: 4 }}
-                >
-                  <RotateCcw size={12} />
-                  Retry
-                </button>
-              </div>
-            ) : requirements.length === 0 ? (
-              <div style={{ textAlign: "center", padding: "36px 16px", color: "#64748B" }}>
-                <Package size={32} color="#94A3B8" style={{ marginBottom: 8 }} />
-                <div style={{ fontWeight: 600, color: "#111111", marginBottom: 4 }}>
-                  No requirements raised yet for {client.company_name}
-                </div>
-                <div style={{ fontSize: 13, marginBottom: 14 }}>
-                  Create the first freight requirement to initiate vendor sourcing.
-                </div>
-                <button
-                  className="btn-create-gold"
-                  onClick={() => setActiveModal("CREATE_REQ")}
-                >
-                  <Plus size={14} />
-                  <span>Create Requirement</span>
-                </button>
-              </div>
-            ) : (
-              <div className="profile-table-responsive">
-                <table className="profile-mini-table">
-                  <thead>
-                    <tr>
-                      <th>REQ ID</th>
-                      <th>Date</th>
-                      <th>Origin → Destination</th>
-                      <th>Material</th>
-                      <th>Truck Type</th>
-                      <th>Capacity</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {requirements.map(req => (
-                      <tr key={req.id}>
-                        <td>
-                          <span style={{ color: "#F45325", fontWeight: 600, fontFamily: "var(--font-mono, monospace)" }}>
-                            {req.id}
-                          </span>
-                        </td>
-                        <td style={{ color: "#64748B" }}>
-                          {new Date(req.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
-                        </td>
-                        <td style={{ fontWeight: 600, color: "#111111" }}>
-                          {req.pickup_address?.split(",")[0] || "Origin"} → {req.destination_address?.split(",")[0] || "Destination"}
-                        </td>
-                        <td>{req.material_type}</td>
-                        <td style={{ color: "#64748B" }}>{req.vehicle_type}</td>
-                        <td style={{ fontWeight: 600 }}>{req.required_capacity_mt} MT</td>
-                        <td>
-                          <span className="badge-status-pill open">
-                            {req.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* Section 2: Booking History */}
-          {renderBookingHistoryCard(false)}
-
-          {/* Section 3: Submitted KYC & Business Compliance Documents (Phase 8) */}
-          {renderKycDocumentsCard(false)}
-        </div>
-
-        {/* Right Column: Quick Actions + Real Contacts + Registered Address */}
-        <div className="profile-right-column">
-          {/* Card 1: Quick Actions */}
-          <div className="profile-side-card">
-            <h4 className="side-card-title">Quick Actions</h4>
-
-            <div className="quick-actions-grid">
-              <button
-                className="btn-quick-gold"
-                onClick={() => setActiveModal("CREATE_REQ")}
-              >
-                <Plus size={15} />
-                <span>Create New Requirement</span>
-              </button>
-
-              <button
-                className="btn-quick-action"
-                onClick={() => setActiveModal("CREATE_BOOKING")}
-              >
-                <Truck size={15} color="#475569" />
-                <span>Create Booking</span>
-              </button>
-
-              <button
-                className="btn-quick-action"
-                onClick={() => setActiveModal("SEND_MESSAGE")}
-              >
-                <MessageSquare size={15} color="#475569" />
-                <span>Send Message</span>
-              </button>
-
-              <button
-                className="btn-quick-action"
-                onClick={() => setActiveModal("UPLOAD_DOC")}
-              >
-                <FileText size={15} color="#475569" />
-                <span>Upload Document</span>
-              </button>
-
-              <button
-                className="btn-quick-action"
-                onClick={() => setActiveModal("ADD_NOTE")}
-              >
-                <Archive size={15} color="#475569" />
-                <span>Add Note</span>
-              </button>
-
-              <button
-                className="btn-quick-action"
-                onClick={() => setActiveModal("VIEW_MAP")}
-              >
-                <MapPin size={15} color="#475569" />
-                <span>View on Map</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Card 2: Primary Contact */}
-          <div className="profile-side-card">
-            <div className="side-card-header">
-              <h4 className="side-card-title">Primary Contact</h4>
-            </div>
-
-            {primaryContact ? (
-              <div className="primary-contact-box">
-                <div className="contact-avatar-pill">
-                  {primaryContact.full_name ? primaryContact.full_name[0] : "C"}
-                </div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ display: "flex", alignItems: "center" }}>
-                    <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111111" }}>
-                      {primaryContact.full_name}
-                    </span>
-                    <span className="primary-tag">Primary</span>
-                  </div>
-                  <div style={{ fontSize: 12.5, fontWeight: 500, color: "#111111", marginTop: 4 }}>
-                    +91 {primaryContact.mobile}
-                  </div>
-                  {primaryContact.email && (
-                    <div style={{ fontSize: 12, color: "#64748B", marginTop: 2 }}>
-                      {primaryContact.email}
-                    </div>
-                  )}
-
-                  <div className="contact-social-icons">
-                    <a
-                      href={`https://wa.me/91${primaryContact.mobile.replace(/\D/g, "")}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="contact-icon-btn whatsapp"
-                      title="Send WhatsApp"
-                    >
-                      <MessageSquare size={13} />
-                    </a>
-                    <a
-                      href={`tel:${primaryContact.mobile}`}
-                      className="contact-icon-btn"
-                      title="Call Contact"
-                    >
-                      <Phone size={13} />
-                    </a>
-                    {primaryContact.email && (
-                      <a
-                        href={`mailto:${primaryContact.email}`}
-                        className="contact-icon-btn"
-                        title="Send Email"
-                      >
-                        <Mail size={13} />
-                      </a>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div style={{ fontSize: 13, color: "#64748B" }}>
-                No contact persons registered for this company yet.
-              </div>
-            )}
-          </div>
-
-          {/* Card 3: Additional Contacts */}
-          <div className="profile-side-card">
-            <div className="side-card-header">
-              <h4 className="side-card-title">Additional Contacts ({additionalContacts.length})</h4>
-            </div>
-
-            {additionalContacts.length === 0 ? (
-              <div style={{ fontSize: 12.5, color: "#64748B" }}>
-                No secondary contacts added.
-              </div>
-            ) : (
-              <div className="additional-contacts-list">
-                {additionalContacts.map(c => (
-                  <div key={c.id} className="add-contact-row">
-                    <div className="add-contact-left">
-                      <div className="add-avatar-sm" style={{ background: "#F45325" }}>
-                        {c.full_name ? c.full_name[0] : "C"}
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: "#111111" }}>{c.full_name}</div>
-                        <div style={{ fontSize: 11.5, color: "#111111" }}>+91 {c.mobile}</div>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Card 4: Registered Address */}
-          <div className="profile-side-card">
-            <div className="side-card-header">
-              <h4 className="side-card-title">Registered Address</h4>
-            </div>
-
-            <div className="registered-address-block">
-              <div className="address-text-line">
-                <MapPin size={16} color="#F45325" style={{ marginTop: 2, flexShrink: 0 }} />
-                <span>{client.registered_address}</span>
-              </div>
-
-              <button
-                className="btn-view-map-pill"
-                onClick={() => {
-                  window.open(
-                    `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                      client.registered_address
-                    )}`,
-                    "_blank"
-                  );
-                }}
-              >
-                <MapPin size={14} color="#F45325" />
-                <span>View on Map</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-      )}
-
-      {/* ====================================================================
-          MODALS FOR REAL DATABASE ACTIONS
-          ==================================================================== */}
-
-      {/* Edit Client Drawer / Modal */}
-      {activeModal === "EDIT_CLIENT" && client && (
-        <EditClientModal
-          isOpen={true}
-          onClose={() => setActiveModal(null)}
-          client={client}
-          primaryContact={primaryContact}
-          onSaved={async () => {
-            await loadClientDetailsFromDB(true);
-            setToastMsg("Client details updated successfully!");
-            setTimeout(() => setToastMsg(null), 3000);
-          }}
-        />
-      )}
-
-      {/* 1. Create Requirement Modal */}
-      {activeModal === "CREATE_REQ" && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card" style={{ maxWidth: 640, maxHeight: "90vh", overflowY: "auto" }}>
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title">Create Transport Requirement</h3>
-                <p className="create-modal-subtitle">
-                  Client: {client.company_name} | Saves into PostgreSQL requirements table
-                </p>
-              </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateRequirement}>
-              <div className="create-modal-body">
-                {/* 1. Route Locations */}
-                <div style={{ marginBottom: 16 }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: "#1E293B", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-                    <MapPin size={15} color="#F05A22" />
-                    <span>Origin & Pickup Location</span>
-                  </div>
-                  <div className="form-field-group">
-                    <label className="form-field-label">Pickup Address / Hub Location *</label>
-                    <input
-                      type="text"
-                      className="form-field-input"
-                      placeholder="e.g. Plot 42, Beltola Logistics Park, Guwahati"
-                      value={newReqForm.origin}
-                      onChange={e => setNewReqForm({ ...newReqForm, origin: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="form-group-grid" style={{ marginTop: 8 }}>
-                    <div className="form-field-group">
-                      <label className="form-field-label">Pickup PIN Code (6 Digits) *</label>
-                      <input
-                        type="text"
-                        className="form-field-input"
-                        placeholder="e.g. 781028"
-                        maxLength={6}
-                        pattern="[0-9]{6}"
-                        value={newReqForm.originPincode}
-                        onChange={e => setNewReqForm({ ...newReqForm, originPincode: e.target.value.replace(/\D/g, "").slice(0, 6) })}
-                        required
-                      />
-                    </div>
-                    <div className="form-field-group">
-                      <label className="form-field-label">Pickup City / Hub Name</label>
-                      <input
-                        type="text"
-                        className="form-field-input"
-                        placeholder="e.g. Guwahati"
-                        value={newReqForm.originCity}
-                        onChange={e => setNewReqForm({ ...newReqForm, originCity: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ marginBottom: 16, paddingTop: 14, borderTop: "1px dashed #E2E8F0" }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: "#1E293B", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-                    <MapPin size={15} color="#2563EB" />
-                    <span>Destination & Delivery Depot</span>
-                  </div>
-                  <div className="form-field-group">
-                    <label className="form-field-label">Destination Address / Unloading Depot *</label>
-                    <input
-                      type="text"
-                      className="form-field-input"
-                      placeholder="e.g. Warehouse 7, Dankuni Industrial Complex, Hooghly"
-                      value={newReqForm.destination}
-                      onChange={e => setNewReqForm({ ...newReqForm, destination: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="form-group-grid" style={{ marginTop: 8 }}>
-                    <div className="form-field-group">
-                      <label className="form-field-label">Destination PIN Code (6 Digits) *</label>
-                      <input
-                        type="text"
-                        className="form-field-input"
-                        placeholder="e.g. 712311"
-                        maxLength={6}
-                        pattern="[0-9]{6}"
-                        value={newReqForm.destinationPincode}
-                        onChange={e => setNewReqForm({ ...newReqForm, destinationPincode: e.target.value.replace(/\D/g, "").slice(0, 6) })}
-                        required
-                      />
-                    </div>
-                    <div className="form-field-group">
-                      <label className="form-field-label">Destination City / Depot Name</label>
-                      <input
-                        type="text"
-                        className="form-field-input"
-                        placeholder="e.g. Kolkata / Dankuni"
-                        value={newReqForm.destinationCity}
-                        onChange={e => setNewReqForm({ ...newReqForm, destinationCity: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* 2. Cargo & Vehicle Details */}
-                <div style={{ marginBottom: 16, paddingTop: 14, borderTop: "1px dashed #E2E8F0" }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: "#1E293B", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-                    <Package size={15} color="#F05A22" />
-                    <span>Cargo & Vehicle Specifications</span>
-                  </div>
-
-                  <div className="form-group-grid">
-                    <div className="form-field-group">
-                      <label className="form-field-label">Material Type *</label>
-                      <input
-                        type="text"
-                        className="form-field-input"
-                        placeholder="e.g. Steel Coils, FMCG, Cement, Machinery"
-                        value={newReqForm.material}
-                        onChange={e => setNewReqForm({ ...newReqForm, material: e.target.value })}
-                        required
-                      />
-                    </div>
-                    <div className="form-field-group">
-                      <label className="form-field-label">Vehicle Type *</label>
-                      <select
-                        className="form-field-input"
-                        value={newReqForm.truckType}
-                        onChange={e => {
-                          const val = e.target.value;
-                          let defaultCap = newReqForm.capacityMt;
-                          if (val.includes("25 MT")) defaultCap = "25";
-                          else if (val.includes("28 MT")) defaultCap = "28";
-                          else if (val.includes("35 MT")) defaultCap = "35";
-                          else if (val.includes("40 MT")) defaultCap = "40";
-                          else if (val.includes("45 MT")) defaultCap = "45";
-                          else if (val.includes("18 MT")) defaultCap = "18";
-                          else if (val.includes("9 MT")) defaultCap = "9";
-                          setNewReqForm({ ...newReqForm, truckType: val, capacityMt: defaultCap });
-                        }}
-                      >
-                        <option value="10 Wheeler (25 MT)">10 Wheeler (25 MT)</option>
-                        <option value="12 Wheeler (28 MT)">12 Wheeler (28 MT)</option>
-                        <option value="16 Wheeler (35 MT)">16 Wheeler (35 MT)</option>
-                        <option value="20 Wheeler (40 MT)">20 Wheeler (40 MT)</option>
-                        <option value="22 Wheeler (45 MT)">22 Wheeler (45 MT)</option>
-                        <option value="32 Ft MXL Container (18 MT)">32 Ft MXL Container (18 MT)</option>
-                        <option value="32 Ft SXL Container (9 MT)">32 Ft SXL Container (9 MT)</option>
-                        <option value="Any Standard Heavy Truck">Any Standard Heavy Truck</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="form-group-grid" style={{ marginTop: 8 }}>
-                    <div className="form-field-group">
-                      <label className="form-field-label">Required Capacity (MT) *</label>
-                      <input
-                        type="number"
-                        className="form-field-input"
-                        step="0.1"
-                        min="0.1"
-                        value={newReqForm.capacityMt}
-                        onChange={e => setNewReqForm({ ...newReqForm, capacityMt: e.target.value })}
-                        required
-                      />
-                    </div>
-                    <div className="form-field-group">
-                      <label className="form-field-label">Vehicle Quantity *</label>
-                      <input
-                        type="number"
-                        className="form-field-input"
-                        min="1"
-                        value={newReqForm.vehicleQuantity}
-                        onChange={e => setNewReqForm({ ...newReqForm, vehicleQuantity: e.target.value })}
-                        required
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* 3. Schedule & Instructions */}
-                <div style={{ paddingTop: 14, borderTop: "1px dashed #E2E8F0" }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: "#1E293B", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-                    <Calendar size={15} color="#F05A22" />
-                    <span>Loading Schedule & Instructions</span>
-                  </div>
-
-                  <div className="form-group-grid">
-                    <div className="form-field-group">
-                      <label className="form-field-label">Scheduled Loading Date *</label>
-                      <input
-                        type="date"
-                        className="form-field-input"
-                        value={newReqForm.loadingDate}
-                        onChange={e => setNewReqForm({ ...newReqForm, loadingDate: e.target.value })}
-                        required
-                      />
-                    </div>
-                    <div className="form-field-group">
-                      <label className="form-field-label">Scheduled Loading Time</label>
-                      <input
-                        type="time"
-                        className="form-field-input"
-                        value={newReqForm.loadingTime}
-                        onChange={e => setNewReqForm({ ...newReqForm, loadingTime: e.target.value })}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="form-field-group" style={{ marginTop: 8 }}>
-                    <label className="form-field-label">Special Handling Instructions</label>
-                    <textarea
-                      rows={3}
-                      className="form-field-input"
-                      style={{ height: "auto", padding: 10 }}
-                      placeholder="e.g. Tarpaulin cover mandatory, loading dock clearance required, fragile palletized goods..."
-                      value={newReqForm.specialInstructions}
-                      onChange={e => setNewReqForm({ ...newReqForm, specialInstructions: e.target.value })}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="create-modal-footer">
-                <button
-                  type="button"
-                  className="btn-cancel-modal"
-                  onClick={() => setActiveModal(null)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn-submit-modal" disabled={isSubmittingAction}>
-                  {isSubmittingAction ? (
-                    <>
-                      <Loader size={14} className="spin-icon" />
-                      <span>Saving to DB...</span>
-                    </>
+            {/* Right Metadata Grid */}
+            <div className="banner-meta-grid">
+              <div className="banner-meta-item">
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                  <span className="banner-meta-label">GSTIN</span>
+                  {complianceStats.isGstVerified ? (
+                    <span style={{ fontSize: 10, fontWeight: 700, color: "#15803D", background: "#DCFCE7", border: "1px solid #86EFAC", padding: "1px 5px", borderRadius: 4 }}>Verified</span>
                   ) : (
-                    <>
-                      <Check size={16} />
-                      <span>Publish to Database</span>
-                    </>
+                    <span style={{ fontSize: 10, fontWeight: 600, color: "#94A3B8", background: "#F1F5F9", border: "1px solid #E2E8F0", padding: "1px 5px", borderRadius: 4 }}>Unverified</span>
                   )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* 2. Create Booking Modal (Quotation-to-Booking Workflow) */}
-      {activeModal === "CREATE_BOOKING" && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card" style={{ maxWidth: 580 }}>
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title">Create Booking for Client</h3>
-                <p className="create-modal-subtitle">
-                  Client: {client.company_name} | Official NECL Quotation-to-Booking Workflow
-                </p>
-              </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="create-modal-body">
-              {/* Permission check */}
-              {!hasPermission("bookings", "create") ? (
-                <div className="prerequisite-guidance-card error">
-                  <div className="prerequisite-title">
-                    <AlertTriangle size={16} />
-                    <span>Access Denied: Booking Creation Restricted</span>
-                  </div>
-                  <p className="prerequisite-text">
-                    Your current role does not have authorization to confirm new client bookings. Please contact a Super Admin for access.
-                  </p>
                 </div>
-              ) : requirements.length === 0 ? (
-                /* Prerequisite Case 1: No transport requirements exist */
-                <div>
-                  <div className="prerequisite-guidance-card error">
-                    <div className="prerequisite-title">
-                      <AlertTriangle size={16} />
-                      <span>Transport Requirement Required</span>
-                    </div>
-                    <p className="prerequisite-text">
-                      Under NECL operational policy, a transport requirement must be created before a booking can be confirmed. Currently, no requirements exist for {client.company_name}.
-                    </p>
-                  </div>
-
-                  <div style={{ background: "#F8FAFC", border: "1px dashed #CBD5E1", borderRadius: 8, padding: 20, textAlign: "center", marginTop: 12 }}>
-                    <Package size={32} color="#94A3B8" style={{ marginBottom: 8 }} />
-                    <div style={{ fontSize: 13.5, fontWeight: 700, color: "#172B4D", marginBottom: 4 }}>
-                      Create Requirement First
-                    </div>
-                    <div style={{ fontSize: 12.5, color: "#64748B", marginBottom: 16 }}>
-                      Specify pickup location, destination, freight cargo, and truck capacity to initiate sourcing.
-                    </div>
+                <div className="banner-meta-value mono-text" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <span>{client.gstin || "—"}</span>
+                  {client.gstin && (
                     <button
                       type="button"
-                      className="btn-create-booking-primary"
+                      onClick={handleCopyGst}
+                      title="Copy GSTIN"
+                      style={{ background: "none", border: "none", cursor: "pointer", color: "#64748B", padding: 2 }}
+                    >
+                      {copiedGst ? <Check size={13} color="#F45325" /> : <Copy size={13} />}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="banner-meta-item">
+                <span className="banner-meta-label">City</span>
+                <span className="banner-meta-value">{client.city}</span>
+              </div>
+
+              <div className="banner-meta-item">
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                  <span className="banner-meta-label">PAN Number</span>
+                  {complianceStats.isPanVerified ? (
+                    <span style={{ fontSize: 10, fontWeight: 700, color: "#15803D", background: "#DCFCE7", border: "1px solid #86EFAC", padding: "1px 5px", borderRadius: 4 }}>Verified</span>
+                  ) : (
+                    <span style={{ fontSize: 10, fontWeight: 600, color: "#94A3B8", background: "#F1F5F9", border: "1px solid #E2E8F0", padding: "1px 5px", borderRadius: 4 }}>Unverified</span>
+                  )}
+                </div>
+                <div className="banner-meta-value mono-text" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <span>{client.pan || "—"}</span>
+                  {client.pan && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(client.pan);
+                        setCopiedPan(true);
+                        setTimeout(() => setCopiedPan(false), 2000);
+                      }}
+                      title="Copy PAN"
+                      style={{ background: "none", border: "none", cursor: "pointer", color: "#64748B", padding: 2 }}
+                    >
+                      {copiedPan ? <Check size={13} color="#F45325" /> : <Copy size={13} />}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="banner-meta-item">
+                <span className="banner-meta-label">PIN Code</span>
+                <span className="banner-meta-value">{client.pincode}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* ── Registration Application Verification & Decision Bar (Phase 8 & Remediation) ── */}
+          <div
+            className="registration-decision-card"
+            style={{
+              marginTop: 18,
+              marginBottom: 16,
+              padding: "20px 24px",
+              borderRadius: 14,
+              background: (() => {
+                const st = (client.status || "PENDING_APPROVAL").toUpperCase();
+                if (st === "APPROVED" || st === "ACTIVE") return "linear-gradient(135deg, #F0FDF4 0%, #DCFCE7 100%)";
+                if (st === "REJECTED") return "linear-gradient(135deg, #FEF2F2 0%, #FEE2E2 100%)";
+                if (st === "CORRECTIONS_REQUESTED") return "linear-gradient(135deg, #FAF5FF 0%, #F3E8FF 100%)";
+                if (st === "SUSPENDED") return "linear-gradient(135deg, #FFF7ED 0%, #FFEDD5 100%)";
+                return "linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%)";
+              })(),
+              border: (() => {
+                const st = (client.status || "PENDING_APPROVAL").toUpperCase();
+                if (st === "APPROVED" || st === "ACTIVE") return "1px solid #86EFAC";
+                if (st === "REJECTED") return "1px solid #FCA5A5";
+                if (st === "CORRECTIONS_REQUESTED") return "1px solid #D8B4FE";
+                if (st === "SUSPENDED") return "1px solid #FDBA74";
+                return "1px solid #FCD34D";
+              })(),
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 16
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 14, flex: 1, minWidth: 280 }}>
+              <div
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 12,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  background: (() => {
+                    const st = (client.status || "PENDING_APPROVAL").toUpperCase();
+                    if (st === "APPROVED" || st === "ACTIVE") return "#22C55E";
+                    if (st === "REJECTED") return "#EF4444";
+                    if (st === "CORRECTIONS_REQUESTED") return "#A855F7";
+                    if (st === "SUSPENDED") return "#EA580C";
+                    return "#F59E0B";
+                  })(),
+                  color: "#FFFFFF"
+                }}
+              >
+                {(() => {
+                  const st = (client.status || "PENDING_APPROVAL").toUpperCase();
+                  if (st === "APPROVED" || st === "ACTIVE") return <ShieldCheck size={24} />;
+                  if (st === "REJECTED") return <AlertCircle size={24} />;
+                  if (st === "CORRECTIONS_REQUESTED") return <Edit2 size={22} />;
+                  if (st === "SUSPENDED") return <AlertTriangle size={22} />;
+                  return <Clock size={24} />;
+                })()}
+              </div>
+
+              <div>
+                {(() => {
+                  const st = (client.status || "PENDING_APPROVAL").toUpperCase();
+                  const isApp = st === "APPROVED" || st === "ACTIVE";
+                  const isRej = st === "REJECTED";
+                  const isCorr = st === "CORRECTIONS_REQUESTED";
+                  const isSusp = st === "SUSPENDED";
+                  const isInact = st === "INACTIVE";
+
+                  let heading = "Registration Awaiting Admin Verification";
+                  let desc = `Submitted on ${new Date(client.created_at).toLocaleDateString("en-IN")}. Contact: ${client.company_phone || "Awaiting Verification"}. All mandatory compliance documents must be verified prior to approval.`;
+                  let badgeColor = "#D97706";
+
+                  if (isApp) {
+                    heading = "Client Registration Approved & Active";
+                    desc = `Approved on ${client.approved_at ? new Date(client.approved_at).toLocaleDateString("en-IN") : "Record"} by ${client.approved_by || "Compliance Desk"}. Client has full access to operational mobile app dashboard and requirement creation.`;
+                    badgeColor = "#15803D";
+                  } else if (isRej) {
+                    heading = "Client Registration Rejected";
+                    desc = `Rejection Reason: "${client.rejection_reason || "Compliance criteria not met"}". Client access to dashboard is blocked.`;
+                    badgeColor = "#DC2626";
+                  } else if (isCorr) {
+                    heading = "Corrections Requested from Client";
+                    desc = `Correction Instructions: "${client.correction_notes || "Document re-upload or details required"}". Client notified via mobile app to resubmit required information.`;
+                    badgeColor = "#7E22CE";
+                  } else if (isSusp) {
+                    heading = "Client Account Suspended";
+                    desc = `Account suspended: "${client.rejection_reason || "Administrative review in progress"}". Dashboard access temporarily restricted.`;
+                    badgeColor = "#C2410C";
+                  } else if (isInact) {
+                    heading = "Client Account Inactive";
+                    desc = "Account is inactive. Access to operational workflows is paused.";
+                    badgeColor = "#475569";
+                  }
+
+                  return (
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#0F172A" }}>
+                          {heading}
+                        </h3>
+                        <span
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            padding: "2px 10px",
+                            borderRadius: 9999,
+                            background: badgeColor,
+                            color: "#FFFFFF"
+                          }}
+                        >
+                          {st}
+                        </span>
+                      </div>
+                      <p style={{ margin: "4px 0 0", fontSize: 13, color: "#334155" }}>
+                        {desc}
+                      </p>
+                    </div>
+                  );
+                })()}
+
+                {/* Document progress counter */}
+                <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 8, flexWrap: "wrap" }}>
+                  <span
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: complianceStats.isEligibleForApproval ? "#15803D" : "#B45309",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5
+                    }}
+                  >
+                    {complianceStats.isEligibleForApproval ? (
+                      <CheckCircle size={14} color="#16A34A" />
+                    ) : (
+                      <Clock size={14} color="#D97706" />
+                    )}
+                    Mandatory Documents: {complianceStats.verifiedMandatory.length} of {complianceStats.mandatoryDocs.length} verified
+                  </span>
+
+                  {complianceStats.rejectedDocs.length > 0 && (
+                    <span style={{ fontSize: 12, fontWeight: 600, color: "#DC2626", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <AlertCircle size={14} /> {complianceStats.rejectedDocs.length} rejected
+                    </span>
+                  )}
+
+                  {complianceStats.pendingUploadDocs.length > 0 && (
+                    <span style={{ fontSize: 12, fontWeight: 600, color: "#2563EB", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <Clock size={14} /> {complianceStats.pendingUploadDocs.length} pending client upload
+                    </span>
+                  )}
+
+                  <span
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 600,
+                      padding: "2px 8px",
+                      borderRadius: 6,
+                      background: client?.profile_completion_status === "INCOMPLETE" ? "#FEF2F2" : "#F0FDF4",
+                      color: client?.profile_completion_status === "INCOMPLETE" ? "#DC2626" : "#15803D",
+                      border: `1px solid ${client?.profile_completion_status === "INCOMPLETE" ? "#FCA5A5" : "#BBF7D0"}`,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4
+                    }}
+                  >
+                    {client?.profile_completion_status === "INCOMPLETE" ? (
+                      <AlertCircle size={12} />
+                    ) : (
+                      <CheckCircle size={12} />
+                    )}
+                    Profile: {client?.profile_completion_status === "INCOMPLETE" ? "Incomplete" : "Complete"}
+                  </span>
+
+                  <button
+                    type="button"
+                    style={{
+                      background: "none",
+                      border: "none",
+                      padding: 0,
+                      color: "#F05A22",
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      textDecoration: "underline",
+                      cursor: "pointer"
+                    }}
+                    onClick={() => setActiveTab("documents")}
+                  >
+                    Inspect KYC Files ({documents.length})
+                  </button>
+                </div>
+
+                {client?.profile_completion_status === "INCOMPLETE" && Array.isArray(client.incomplete_fields) && client.incomplete_fields.length > 0 && (
+                  <div style={{ marginTop: 6, fontSize: 12, color: "#B91C1C", fontWeight: 500, background: "rgba(254, 226, 226, 0.6)", padding: "4px 8px", borderRadius: 6, border: "1px dashed #F87171" }}>
+                    Missing Profile Information: <strong style={{ fontWeight: 600 }}>{client.incomplete_fields.join(", ")}</strong> (Client prompted upon login)
+                  </div>
+                )}
+
+                {approvalWarning && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: "8px 12px",
+                      borderRadius: 8,
+                      background: "#FEE2E2",
+                      border: "1px solid #FCA5A5",
+                      color: "#B91C1C",
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8
+                    }}
+                  >
+                    <AlertCircle size={16} />
+                    <span>{approvalWarning}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Action Buttons: Conditional based on Client Status */}
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              {(() => {
+                const st = (client.status || "PENDING_APPROVAL").toUpperCase();
+                const isApp = st === "APPROVED" || st === "ACTIVE";
+                const isRej = st === "REJECTED";
+                const isCorr = st === "CORRECTIONS_REQUESTED";
+                const isSusp = st === "SUSPENDED";
+                const isInact = st === "INACTIVE";
+
+                if (isApp) {
+                  // POST-APPROVAL ACTIONS: Inappropriate initial approve/reject actions are hidden
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-create-gold"
+                        onClick={() => setActiveModal("CREATE_REQ")}
+                        id="btn-approved-create-req"
+                      >
+                        <Plus size={15} />
+                        <span>Create Requirement</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn-header-outline"
+                        style={{ background: "#FFFFFF", borderColor: "#CBD5E1", color: "#172B4D" }}
+                        onClick={() => setActiveModal("CREATE_BOOKING")}
+                        id="btn-approved-create-booking"
+                      >
+                        <Truck size={14} />
+                        <span>Create Booking</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn-header-outline"
+                        style={{ background: "#FFFFFF", borderColor: "#FDBA74", color: "#C2410C" }}
+                        onClick={() => {
+                          setActionReason("");
+                          setActiveModal("SUSPEND_CLIENT");
+                        }}
+                        id="btn-suspend-account"
+                      >
+                        <AlertTriangle size={14} />
+                        <span>Suspend Account</span>
+                      </button>
+                    </>
+                  );
+                }
+
+                if (isSusp || isInact) {
+                  return (
+                    <button
+                      type="button"
+                      className="btn-create-gold"
+                      style={{ background: "linear-gradient(135deg, #16A34A 0%, #15803D 100%)", borderColor: "#15803D" }}
+                      disabled={isSubmittingAction}
+                      onClick={handleReactivateClient}
+                      id="btn-reactivate-client"
+                    >
+                      {isSubmittingAction ? <Loader size={14} className="spin-icon" /> : <RotateCcw size={14} />}
+                      <span>Reactivate Client</span>
+                    </button>
+                  );
+                }
+
+                if (isRej) {
+                  return (
+                    <button
+                      type="button"
+                      className="btn-header-outline"
+                      style={{ background: "#FFFFFF", borderColor: "#CBD5E1", color: "#0F172A", fontWeight: 700 }}
+                      disabled={isSubmittingAction}
+                      onClick={handleReopenApplication}
+                      id="btn-reopen-app"
+                    >
+                      {isSubmittingAction ? <Loader size={14} className="spin-icon" /> : <RotateCcw size={14} />}
+                      <span>Reopen for Review</span>
+                    </button>
+                  );
+                }
+
+                if (isCorr) {
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-create-gold"
+                        style={{
+                          background: complianceStats.isEligibleForApproval ? "linear-gradient(135deg, #16A34A 0%, #15803D 100%)" : "#94A3B8",
+                          borderColor: complianceStats.isEligibleForApproval ? "#15803D" : "#94A3B8",
+                          color: "#FFFFFF",
+                          fontWeight: 700,
+                          boxShadow: complianceStats.isEligibleForApproval ? "0 4px 12px rgba(22, 163, 74, 0.25)" : "none"
+                        }}
+                        disabled={isSubmittingAction}
+                        onClick={handleApproveRegistration}
+                        id="btn-rereview-approve"
+                      >
+                        {isSubmittingAction ? <Loader size={15} className="spin-icon" /> : <ShieldCheck size={16} />}
+                        <span>Re-Review & Approve</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn-header-outline"
+                        style={{ background: "#FFFFFF", borderColor: "#D8B4FE", color: "#7E22CE" }}
+                        onClick={() => {
+                          setActionReason(client.correction_notes || "");
+                          setActiveModal("REQUEST_CORRECTIONS");
+                        }}
+                        id="btn-update-corrections"
+                      >
+                        <Edit2 size={14} />
+                        <span>Update Correction Instructions</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn-header-outline"
+                        style={{ background: "#FFFFFF", borderColor: "#FCA5A5", color: "#DC2626" }}
+                        onClick={() => {
+                          setActionReason("");
+                          setActiveModal("REJECT_REG");
+                        }}
+                        id="btn-reject-reg-corr"
+                      >
+                        <X size={14} />
+                        <span>Reject Registration</span>
+                      </button>
+                    </>
+                  );
+                }
+
+                // Default: PENDING_APPROVAL
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-create-gold"
+                      style={{
+                        background: complianceStats.isEligibleForApproval ? "linear-gradient(135deg, #16A34A 0%, #15803D 100%)" : "#94A3B8",
+                        borderColor: complianceStats.isEligibleForApproval ? "#15803D" : "#94A3B8",
+                        color: "#FFFFFF",
+                        fontWeight: 700,
+                        boxShadow: complianceStats.isEligibleForApproval ? "0 4px 12px rgba(22, 163, 74, 0.25)" : "none",
+                        cursor: isSubmittingAction ? "wait" : "pointer"
+                      }}
+                      disabled={isSubmittingAction}
+                      onClick={handleApproveRegistration}
+                      id="btn-approve-registration"
+                    >
+                      {isSubmittingAction ? <Loader size={15} className="spin-icon" /> : <ShieldCheck size={16} />}
+                      <span>Approve Registration</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn-header-outline"
+                      style={{ background: "#FFFFFF", borderColor: "#CBD5E1", color: "#334155" }}
+                      onClick={() => {
+                        setActionReason("");
+                        setActiveModal("REQUEST_CORRECTIONS");
+                      }}
+                      id="btn-request-corrections"
+                    >
+                      <Edit2 size={14} />
+                      <span>Request Corrections</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn-header-outline"
+                      style={{ background: "#FFFFFF", borderColor: "#FCA5A5", color: "#DC2626" }}
+                      onClick={() => {
+                        setActionReason("");
+                        setActiveModal("REJECT_REG");
+                      }}
+                      id="btn-reject-registration"
+                    >
+                      <X size={14} />
+                      <span>Reject Registration</span>
+                    </button>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+
+          {/* 9 Horizontal Navigation Tabs */}
+          <div className="profile-horizontal-tabs">
+            <button
+              className={`profile-tab-pill ${activeTab === "overview" ? "active-tab" : ""}`}
+              onClick={() => setActiveTab("overview")}
+            >
+              <Building2 size={14} />
+              <span>Overview</span>
+            </button>
+
+            <button
+              className={`profile-tab-pill ${activeTab === "contacts" ? "active-tab" : ""}`}
+              onClick={() => setActiveTab("contacts")}
+            >
+              <Users size={14} />
+              <span>Contacts ({contacts.length})</span>
+            </button>
+
+            <button
+              className={`profile-tab-pill ${activeTab === "addresses" ? "active-tab" : ""}`}
+              onClick={() => setActiveTab("addresses")}
+            >
+              <MapPin size={14} />
+              <span>Addresses</span>
+            </button>
+
+            <button
+              className={`profile-tab-pill ${activeTab === "history" ? "active-tab" : ""}`}
+              onClick={() => setActiveTab("history")}
+            >
+              <Package size={14} />
+              <span>Requirement History ({requirements.length})</span>
+            </button>
+
+            <button
+              className={`profile-tab-pill ${activeTab === "bookings" ? "active-tab" : ""}`}
+              onClick={() => setActiveTab("bookings")}
+            >
+              <Truck size={14} />
+              <span>Bookings ({bookings.length})</span>
+            </button>
+
+            <button
+              className={`profile-tab-pill ${activeTab === "finance" ? "active-tab" : ""}`}
+              onClick={() => setActiveTab("finance")}
+            >
+              <DollarSign size={14} />
+              <span>Invoices & Payments</span>
+            </button>
+
+            <button
+              className={`profile-tab-pill ${activeTab === "documents" ? "active-tab" : ""}`}
+              onClick={() => setActiveTab("documents")}
+            >
+              <FileText size={14} />
+              <span>Documents</span>
+            </button>
+
+            <button
+              className={`profile-tab-pill ${activeTab === "notes" ? "active-tab" : ""}`}
+              onClick={() => setActiveTab("notes")}
+            >
+              <Archive size={14} />
+              <span>Notes</span>
+            </button>
+
+            <button
+              className={`profile-tab-pill ${activeTab === "activity" ? "active-tab" : ""}`}
+              onClick={() => setActiveTab("activity")}
+            >
+              <Activity size={14} />
+              <span>Activity Log</span>
+            </button>
+          </div>
+
+          {/* 5 Pastel KPI Cards (Derived from Real Database Rows) */}
+          <div className="profile-kpi-row-5">
+            <div className="profile-kpi-card">
+              <div className="profile-kpi-icon-box" style={{ background: "rgba(240, 90, 34, 0.08)", borderColor: "rgba(240, 90, 34, 0.2)" }}>
+                <FileText size={18} color="#F05A22" />
+              </div>
+              <div>
+                <div className="profile-kpi-label">Total Requirements</div>
+                <div className="profile-kpi-number">{profileKpis.totalReqs}</div>
+                <div className="profile-kpi-trend green">
+                  <span>Database Records</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="profile-kpi-card">
+              <div className="profile-kpi-icon-box" style={{ background: "rgba(59, 130, 246, 0.08)", borderColor: "rgba(59, 130, 246, 0.2)" }}>
+                <Truck size={18} color="#3B82F6" />
+              </div>
+              <div>
+                <div className="profile-kpi-label">Total Bookings</div>
+                <div className="profile-kpi-number">{profileKpis.totalBoks}</div>
+                <div className="profile-kpi-trend green">
+                  <span>Linked Bookings</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="profile-kpi-card">
+              <div className="profile-kpi-icon-box" style={{ background: "rgba(16, 185, 129, 0.08)", borderColor: "rgba(16, 185, 129, 0.2)" }}>
+                <CheckCircle size={18} color="#10B981" />
+              </div>
+              <div>
+                <div className="profile-kpi-label">Completed Trips</div>
+                <div className="profile-kpi-number">{profileKpis.completedTrips}</div>
+                <div className="profile-kpi-trend green">
+                  <span>{profileKpis.successRate} success rate</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="profile-kpi-card">
+              <div className="profile-kpi-icon-box" style={{ background: "rgba(139, 92, 246, 0.08)", borderColor: "rgba(139, 92, 246, 0.2)" }}>
+                <Activity size={18} color="#8B5CF6" />
+              </div>
+              <div>
+                <div className="profile-kpi-label">In-Transit Trips</div>
+                <div className="profile-kpi-number">{profileKpis.inTransitTrips}</div>
+                <div className="profile-kpi-trend green">
+                  <span>Active on Road</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="profile-kpi-card">
+              <div className="profile-kpi-icon-box" style={{ background: "rgba(239, 68, 68, 0.08)", borderColor: "rgba(239, 68, 68, 0.2)" }}>
+                <CreditCard size={18} color="#EF4444" />
+              </div>
+              <div>
+                <div className="profile-kpi-label">Receivables Status</div>
+                <div className="profile-kpi-number">{bookings.filter(b => b.payment_status === "PAYMENT_PENDING").length}</div>
+                <div className="profile-kpi-trend red">
+                  <span>Pending Invoices</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Dedicated Tab Views or Overview Grid */}
+          {activeTab === "bookings" && (
+            <div style={{ marginTop: 20 }}>
+              {renderBookingHistoryCard(true)}
+            </div>
+          )}
+
+          {activeTab === "contacts" && renderContactsTab()}
+
+          {activeTab === "addresses" && renderAddressesTab()}
+
+          {activeTab === "history" && renderHistoryTab()}
+
+          {activeTab === "finance" && renderFinanceTab()}
+
+          {activeTab === "documents" && (
+            <div style={{ marginTop: 20 }}>
+              {renderKycDocumentsCard(true)}
+            </div>
+          )}
+
+          {activeTab === "notes" && renderNotesTab()}
+
+          {activeTab === "activity" && renderActivityTab()}
+
+          {activeTab === "overview" && (
+            <div className="profile-main-grid">
+              {/* Left Column: Requirements Table + Bookings Table */}
+              <div className="profile-left-tables">
+                {/* Section 1: Recent Transport Requirements */}
+                <div className="profile-table-card">
+                  <div className="profile-table-header">
+                    <h3 className="profile-table-title">Recent Transport Requirements</h3>
+                    <div className="profile-table-header-actions">
+                      <button
+                        className="btn-table-orange-sm"
+                        onClick={() => setActiveModal("CREATE_REQ")}
+                      >
+                        <Plus size={13} />
+                        <span>Create Requirement</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {reqFetchError ? (
+                    <div style={{ margin: "16px", padding: "14px 16px", background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, color: "#991B1B", fontSize: 13 }}>
+                        <AlertTriangle size={16} />
+                        <span>Failed to load transport requirements: {reqFetchError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => loadClientDetailsFromDB(true)}
+                        style={{ cursor: "pointer", padding: "5px 12px", fontSize: 12, fontWeight: 600, background: "#FFFFFF", border: "1px solid #DC2626", color: "#DC2626", borderRadius: 6, display: "flex", alignItems: "center", gap: 4 }}
+                      >
+                        <RotateCcw size={12} />
+                        Retry
+                      </button>
+                    </div>
+                  ) : requirements.length === 0 ? (
+                    <div style={{ textAlign: "center", padding: "36px 16px", color: "#64748B" }}>
+                      <Package size={32} color="#94A3B8" style={{ marginBottom: 8 }} />
+                      <div style={{ fontWeight: 600, color: "#111111", marginBottom: 4 }}>
+                        No requirements raised yet for {client.company_name}
+                      </div>
+                      <div style={{ fontSize: 13, marginBottom: 14 }}>
+                        Create the first freight requirement to initiate vendor sourcing.
+                      </div>
+                      <button
+                        className="btn-create-gold"
+                        onClick={() => setActiveModal("CREATE_REQ")}
+                      >
+                        <Plus size={14} />
+                        <span>Create Requirement</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="profile-table-responsive">
+                      <table className="profile-mini-table">
+                        <thead>
+                          <tr>
+                            <th>REQ ID</th>
+                            <th>Date</th>
+                            <th>Origin → Destination</th>
+                            <th>Material</th>
+                            <th>Truck Type</th>
+                            <th>Capacity</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {requirements.map(req => (
+                            <tr key={req.id}>
+                              <td>
+                                <span style={{ color: "#F45325", fontWeight: 600, fontFamily: "var(--font-mono, monospace)" }}>
+                                  {req.id}
+                                </span>
+                              </td>
+                              <td style={{ color: "#64748B" }}>
+                                {new Date(req.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                              </td>
+                              <td style={{ fontWeight: 600, color: "#111111" }}>
+                                {req.pickup_address?.split(",")[0] || "Origin"} → {req.destination_address?.split(",")[0] || "Destination"}
+                              </td>
+                              <td>{req.material_type}</td>
+                              <td style={{ color: "#64748B" }}>{req.vehicle_type}</td>
+                              <td style={{ fontWeight: 600 }}>{req.required_capacity_mt} MT</td>
+                              <td>
+                                <span className="badge-status-pill open">
+                                  {req.status}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 2: Booking History */}
+                {renderBookingHistoryCard(false)}
+
+                {/* Section 3: Submitted KYC & Business Compliance Documents (Phase 8) */}
+                {renderKycDocumentsCard(false)}
+              </div>
+
+              {/* Right Column: Quick Actions + Real Contacts + Registered Address */}
+              <div className="profile-right-column">
+                {/* Card 1: Quick Actions */}
+                <div className="profile-side-card">
+                  <h4 className="side-card-title">Quick Actions</h4>
+
+                  <div className="quick-actions-grid">
+                    <button
+                      className="btn-quick-gold"
                       onClick={() => setActiveModal("CREATE_REQ")}
                     >
-                      <Plus size={14} />
-                      <span>Create Transport Requirement</span>
+                      <Plus size={15} />
+                      <span>Create New Requirement</span>
+                    </button>
+
+                    <button
+                      className="btn-quick-action"
+                      onClick={() => setActiveModal("CREATE_BOOKING")}
+                    >
+                      <Truck size={15} color="#475569" />
+                      <span>Create Booking</span>
+                    </button>
+
+                    <button
+                      className="btn-quick-action"
+                      onClick={() => setActiveModal("SEND_MESSAGE")}
+                    >
+                      <MessageSquare size={15} color="#475569" />
+                      <span>Send Message</span>
+                    </button>
+
+                    <button
+                      className="btn-quick-action"
+                      onClick={() => setActiveModal("UPLOAD_DOC")}
+                    >
+                      <FileText size={15} color="#475569" />
+                      <span>Upload Document</span>
+                    </button>
+
+                    <button
+                      className="btn-quick-action"
+                      onClick={() => setActiveModal("ADD_NOTE")}
+                    >
+                      <Archive size={15} color="#475569" />
+                      <span>Add Note</span>
+                    </button>
+
+                    <button
+                      className="btn-quick-action"
+                      onClick={() => setActiveModal("VIEW_MAP")}
+                    >
+                      <MapPin size={15} color="#475569" />
+                      <span>View on Map</span>
                     </button>
                   </div>
                 </div>
-              ) : clientQuotes.filter(q => q.status === "ACCEPTED").length === 0 ? (
-                /* Prerequisite Case 2: Requirements exist, but none has an accepted quote */
-                <div>
-                  <div className="prerequisite-guidance-card">
-                    <div className="prerequisite-title">
-                      <Info size={16} />
-                      <span>Accepted Client Quotation Required</span>
-                    </div>
-                    <p className="prerequisite-text">
-                      Under NECL commercial workflow, a booking requires an accepted client quotation. Current client requirements ({requirements.length}) are awaiting quotation acceptance.
-                    </p>
+
+                {/* Card 2: Primary Contact */}
+                <div className="profile-side-card">
+                  <div className="side-card-header">
+                    <h4 className="side-card-title">Primary Contact</h4>
                   </div>
 
-                  <div className="form-field-group" style={{ marginTop: 14 }}>
-                    <label className="form-field-label">Select Active Requirement to Confirm:</label>
-                    <select
-                      className="form-field-input"
-                      value={selectedReqForBooking || (requirements[0]?.id || "")}
-                      onChange={e => setSelectedReqForBooking(e.target.value)}
-                    >
-                      {requirements.map(r => (
-                        <option key={r.id} value={r.id}>
-                          {r.id} — {(r.pickup_address || "Origin").split(",")[0]} → {(r.destination_address || "Destination").split(",")[0]} ({r.material_type}, {r.required_capacity_mt} MT)
-                        </option>
+                  {primaryContact ? (
+                    <div className="primary-contact-box">
+                      <div className="contact-avatar-pill">
+                        {primaryContact.full_name ? primaryContact.full_name[0] : "C"}
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center" }}>
+                          <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111111" }}>
+                            {primaryContact.full_name}
+                          </span>
+                          <span className="primary-tag">Primary</span>
+                        </div>
+                        <div style={{ fontSize: 12.5, fontWeight: 500, color: "#111111", marginTop: 4 }}>
+                          +91 {primaryContact.mobile}
+                        </div>
+                        {primaryContact.email && (
+                          <div style={{ fontSize: 12, color: "#64748B", marginTop: 2 }}>
+                            {primaryContact.email}
+                          </div>
+                        )}
+
+                        <div className="contact-social-icons">
+                          <a
+                            href={`https://wa.me/91${primaryContact.mobile.replace(/\D/g, "")}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="contact-icon-btn whatsapp"
+                            title="Send WhatsApp"
+                          >
+                            <MessageSquare size={13} />
+                          </a>
+                          <a
+                            href={`tel:${primaryContact.mobile}`}
+                            className="contact-icon-btn"
+                            title="Call Contact"
+                          >
+                            <Phone size={13} />
+                          </a>
+                          {primaryContact.email && (
+                            <a
+                              href={`mailto:${primaryContact.email}`}
+                              className="contact-icon-btn"
+                              title="Send Email"
+                            >
+                              <Mail size={13} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 13, color: "#64748B" }}>
+                      No contact persons registered for this company yet.
+                    </div>
+                  )}
+                </div>
+
+                {/* Card 3: Additional Contacts */}
+                <div className="profile-side-card">
+                  <div className="side-card-header">
+                    <h4 className="side-card-title">Additional Contacts ({additionalContacts.length})</h4>
+                  </div>
+
+                  {additionalContacts.length === 0 ? (
+                    <div style={{ fontSize: 12.5, color: "#64748B" }}>
+                      No secondary contacts added.
+                    </div>
+                  ) : (
+                    <div className="additional-contacts-list">
+                      {additionalContacts.map(c => (
+                        <div key={c.id} className="add-contact-row">
+                          <div className="add-contact-left">
+                            <div className="add-avatar-sm" style={{ background: "#F45325" }}>
+                              {c.full_name ? c.full_name[0] : "C"}
+                            </div>
+                            <div>
+                              <div style={{ fontSize: 13, fontWeight: 700, color: "#111111" }}>{c.full_name}</div>
+                              <div style={{ fontSize: 11.5, color: "#111111" }}>+91 {c.mobile}</div>
+                            </div>
+                          </div>
+                        </div>
                       ))}
-                    </select>
+                    </div>
+                  )}
+                </div>
+
+                {/* Card 4: Registered Address */}
+                <div className="profile-side-card">
+                  <div className="side-card-header">
+                    <h4 className="side-card-title">Registered Address</h4>
                   </div>
 
-                  <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: 14, marginTop: 14 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: "#172B4D", marginBottom: 4 }}>
-                      Administrative Spot Booking Option
+                  <div className="registered-address-block">
+                    <div className="address-text-line">
+                      <MapPin size={16} color="#F45325" style={{ marginTop: 2, flexShrink: 0 }} />
+                      <span>{client.registered_address}</span>
                     </div>
-                    <p style={{ fontSize: 12, color: "#64748B", margin: "0 0 10px", lineHeight: 1.45 }}>
-                      As an authorized admin, you may simultaneously record the accepted client quotation and confirm the booking for urgent dispatch.
+
+                    <button
+                      className="btn-view-map-pill"
+                      onClick={() => {
+                        window.open(
+                          `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                            client.registered_address
+                          )}`,
+                          "_blank"
+                        );
+                      }}
+                    >
+                      <MapPin size={14} color="#F45325" />
+                      <span>View on Map</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ====================================================================
+          MODALS FOR REAL DATABASE ACTIONS
+          ==================================================================== */}
+
+          {/* Edit Client Drawer / Modal */}
+          {activeModal === "EDIT_CLIENT" && client && (
+            <EditClientModal
+              isOpen={true}
+              onClose={() => setActiveModal(null)}
+              client={client}
+              primaryContact={primaryContact}
+              onSaved={async () => {
+                await loadClientDetailsFromDB(true);
+                setToastMsg("Client details updated successfully!");
+                setTimeout(() => setToastMsg(null), 3000);
+              }}
+            />
+          )}
+
+          {/* 1. Create Requirement Modal */}
+          {activeModal === "CREATE_REQ" && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card" style={{ maxWidth: 640, maxHeight: "90vh", overflowY: "auto" }}>
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title">Create Transport Requirement</h3>
+                    <p className="create-modal-subtitle">
+                      Client: {client.company_name} | Saves into PostgreSQL requirements table
                     </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <form onSubmit={handleCreateRequirement}>
+                  <div className="create-modal-body">
+                    {/* 1. Route Locations */}
+                    <div style={{ marginBottom: 16 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "#1E293B", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
+                        <MapPin size={15} color="#F05A22" />
+                        <span>Origin & Pickup Location</span>
+                      </div>
+                      <div className="form-field-group">
+                        <label className="form-field-label">Pickup Address / Hub Location *</label>
+                        <input
+                          type="text"
+                          className="form-field-input"
+                          placeholder="e.g. Plot 42, Beltola Logistics Park, Guwahati"
+                          value={newReqForm.origin}
+                          onChange={e => setNewReqForm({ ...newReqForm, origin: e.target.value })}
+                          required
+                        />
+                      </div>
+                      <div className="form-group-grid" style={{ marginTop: 8 }}>
+                        <div className="form-field-group">
+                          <label className="form-field-label">Pickup PIN Code (6 Digits) *</label>
+                          <input
+                            type="text"
+                            className="form-field-input"
+                            placeholder="e.g. 781028"
+                            maxLength={6}
+                            pattern="[0-9]{6}"
+                            value={newReqForm.originPincode}
+                            onChange={e => setNewReqForm({ ...newReqForm, originPincode: e.target.value.replace(/\D/g, "").slice(0, 6) })}
+                            required
+                          />
+                        </div>
+                        <div className="form-field-group">
+                          <label className="form-field-label">Pickup City / Hub Name</label>
+                          <input
+                            type="text"
+                            className="form-field-input"
+                            placeholder="e.g. Guwahati"
+                            value={newReqForm.originCity}
+                            onChange={e => setNewReqForm({ ...newReqForm, originCity: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ marginBottom: 16, paddingTop: 14, borderTop: "1px dashed #E2E8F0" }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "#1E293B", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
+                        <MapPin size={15} color="#2563EB" />
+                        <span>Destination & Delivery Depot</span>
+                      </div>
+                      <div className="form-field-group">
+                        <label className="form-field-label">Destination Address / Unloading Depot *</label>
+                        <input
+                          type="text"
+                          className="form-field-input"
+                          placeholder="e.g. Warehouse 7, Dankuni Industrial Complex, Hooghly"
+                          value={newReqForm.destination}
+                          onChange={e => setNewReqForm({ ...newReqForm, destination: e.target.value })}
+                          required
+                        />
+                      </div>
+                      <div className="form-group-grid" style={{ marginTop: 8 }}>
+                        <div className="form-field-group">
+                          <label className="form-field-label">Destination PIN Code (6 Digits) *</label>
+                          <input
+                            type="text"
+                            className="form-field-input"
+                            placeholder="e.g. 712311"
+                            maxLength={6}
+                            pattern="[0-9]{6}"
+                            value={newReqForm.destinationPincode}
+                            onChange={e => setNewReqForm({ ...newReqForm, destinationPincode: e.target.value.replace(/\D/g, "").slice(0, 6) })}
+                            required
+                          />
+                        </div>
+                        <div className="form-field-group">
+                          <label className="form-field-label">Destination City / Depot Name</label>
+                          <input
+                            type="text"
+                            className="form-field-input"
+                            placeholder="e.g. Kolkata / Dankuni"
+                            value={newReqForm.destinationCity}
+                            onChange={e => setNewReqForm({ ...newReqForm, destinationCity: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 2. Cargo & Vehicle Details */}
+                    <div style={{ marginBottom: 16, paddingTop: 14, borderTop: "1px dashed #E2E8F0" }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "#1E293B", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
+                        <Package size={15} color="#F05A22" />
+                        <span>Cargo & Vehicle Specifications</span>
+                      </div>
+
+                      <div className="form-group-grid">
+                        <div className="form-field-group">
+                          <label className="form-field-label">Material Type *</label>
+                          <input
+                            type="text"
+                            className="form-field-input"
+                            placeholder="e.g. Steel Coils, FMCG, Cement, Machinery"
+                            value={newReqForm.material}
+                            onChange={e => setNewReqForm({ ...newReqForm, material: e.target.value })}
+                            required
+                          />
+                        </div>
+                        <div className="form-field-group">
+                          <label className="form-field-label">Vehicle Type *</label>
+                          <select
+                            className="form-field-input"
+                            value={newReqForm.truckType}
+                            onChange={e => {
+                              const val = e.target.value;
+                              let defaultCap = newReqForm.capacityMt;
+                              if (val.includes("25 MT")) defaultCap = "25";
+                              else if (val.includes("28 MT")) defaultCap = "28";
+                              else if (val.includes("35 MT")) defaultCap = "35";
+                              else if (val.includes("40 MT")) defaultCap = "40";
+                              else if (val.includes("45 MT")) defaultCap = "45";
+                              else if (val.includes("18 MT")) defaultCap = "18";
+                              else if (val.includes("9 MT")) defaultCap = "9";
+                              setNewReqForm({ ...newReqForm, truckType: val, capacityMt: defaultCap });
+                            }}
+                          >
+                            <option value="10 Wheeler (25 MT)">10 Wheeler (25 MT)</option>
+                            <option value="12 Wheeler (28 MT)">12 Wheeler (28 MT)</option>
+                            <option value="16 Wheeler (35 MT)">16 Wheeler (35 MT)</option>
+                            <option value="20 Wheeler (40 MT)">20 Wheeler (40 MT)</option>
+                            <option value="22 Wheeler (45 MT)">22 Wheeler (45 MT)</option>
+                            <option value="32 Ft MXL Container (18 MT)">32 Ft MXL Container (18 MT)</option>
+                            <option value="32 Ft SXL Container (9 MT)">32 Ft SXL Container (9 MT)</option>
+                            <option value="Any Standard Heavy Truck">Any Standard Heavy Truck</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="form-group-grid" style={{ marginTop: 8 }}>
+                        <div className="form-field-group">
+                          <label className="form-field-label">Required Capacity (MT) *</label>
+                          <input
+                            type="number"
+                            className="form-field-input"
+                            step="0.1"
+                            min="0.1"
+                            value={newReqForm.capacityMt}
+                            onChange={e => setNewReqForm({ ...newReqForm, capacityMt: e.target.value })}
+                            required
+                          />
+                        </div>
+                        <div className="form-field-group">
+                          <label className="form-field-label">Vehicle Quantity *</label>
+                          <input
+                            type="number"
+                            className="form-field-input"
+                            min="1"
+                            value={newReqForm.vehicleQuantity}
+                            onChange={e => setNewReqForm({ ...newReqForm, vehicleQuantity: e.target.value })}
+                            required
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 3. Schedule & Instructions */}
+                    <div style={{ paddingTop: 14, borderTop: "1px dashed #E2E8F0" }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "#1E293B", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
+                        <Calendar size={15} color="#F05A22" />
+                        <span>Loading Schedule & Instructions</span>
+                      </div>
+
+                      <div className="form-group-grid">
+                        <div className="form-field-group">
+                          <label className="form-field-label">Scheduled Loading Date *</label>
+                          <input
+                            type="date"
+                            className="form-field-input"
+                            value={newReqForm.loadingDate}
+                            onChange={e => setNewReqForm({ ...newReqForm, loadingDate: e.target.value })}
+                            required
+                          />
+                        </div>
+                        <div className="form-field-group">
+                          <label className="form-field-label">Scheduled Loading Time</label>
+                          <input
+                            type="time"
+                            className="form-field-input"
+                            value={newReqForm.loadingTime}
+                            onChange={e => setNewReqForm({ ...newReqForm, loadingTime: e.target.value })}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="form-field-group" style={{ marginTop: 8 }}>
+                        <label className="form-field-label">Special Handling Instructions</label>
+                        <textarea
+                          rows={3}
+                          className="form-field-input"
+                          style={{ height: "auto", padding: 10 }}
+                          placeholder="e.g. Tarpaulin cover mandatory, loading dock clearance required, fragile palletized goods..."
+                          value={newReqForm.specialInstructions}
+                          onChange={e => setNewReqForm({ ...newReqForm, specialInstructions: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="create-modal-footer">
+                    <button
+                      type="button"
+                      className="btn-cancel-modal"
+                      onClick={() => setActiveModal(null)}
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" className="btn-submit-modal" disabled={isSubmittingAction}>
+                      {isSubmittingAction ? (
+                        <>
+                          <Loader size={14} className="spin-icon" />
+                          <span>Saving to DB...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Check size={16} />
+                          <span>Publish to Database</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* 2. Create Booking Modal (Quotation-to-Booking Workflow) */}
+          {activeModal === "CREATE_BOOKING" && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card" style={{ maxWidth: 580 }}>
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title">Create Booking for Client</h3>
+                    <p className="create-modal-subtitle">
+                      Client: {client.company_name} | Official NECL Quotation-to-Booking Workflow
+                    </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="create-modal-body">
+                  {/* Permission check */}
+                  {!hasPermission("bookings", "create") ? (
+                    <div className="prerequisite-guidance-card error">
+                      <div className="prerequisite-title">
+                        <AlertTriangle size={16} />
+                        <span>Access Denied: Booking Creation Restricted</span>
+                      </div>
+                      <p className="prerequisite-text">
+                        Your current role does not have authorization to confirm new client bookings. Please contact a Super Admin for access.
+                      </p>
+                    </div>
+                  ) : requirements.length === 0 ? (
+                    /* Prerequisite Case 1: No transport requirements exist */
+                    <div>
+                      <div className="prerequisite-guidance-card error">
+                        <div className="prerequisite-title">
+                          <AlertTriangle size={16} />
+                          <span>Transport Requirement Required</span>
+                        </div>
+                        <p className="prerequisite-text">
+                          Under NECL operational policy, a transport requirement must be created before a booking can be confirmed. Currently, no requirements exist for {client.company_name}.
+                        </p>
+                      </div>
+
+                      <div style={{ background: "#F8FAFC", border: "1px dashed #CBD5E1", borderRadius: 8, padding: 20, textAlign: "center", marginTop: 12 }}>
+                        <Package size={32} color="#94A3B8" style={{ marginBottom: 8 }} />
+                        <div style={{ fontSize: 13.5, fontWeight: 700, color: "#172B4D", marginBottom: 4 }}>
+                          Create Requirement First
+                        </div>
+                        <div style={{ fontSize: 12.5, color: "#64748B", marginBottom: 16 }}>
+                          Specify pickup location, destination, freight cargo, and truck capacity to initiate sourcing.
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-create-booking-primary"
+                          onClick={() => setActiveModal("CREATE_REQ")}
+                        >
+                          <Plus size={14} />
+                          <span>Create Transport Requirement</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : clientQuotes.filter(q => q.status === "ACCEPTED").length === 0 ? (
+                    /* Prerequisite Case 2: Requirements exist, but none has an accepted quote */
+                    <div>
+                      <div className="prerequisite-guidance-card">
+                        <div className="prerequisite-title">
+                          <Info size={16} />
+                          <span>Accepted Client Quotation Required</span>
+                        </div>
+                        <p className="prerequisite-text">
+                          Under NECL commercial workflow, a booking requires an accepted client quotation. Current client requirements ({requirements.length}) are awaiting quotation acceptance.
+                        </p>
+                      </div>
+
+                      <div className="form-field-group" style={{ marginTop: 14 }}>
+                        <label className="form-field-label">Select Active Requirement to Confirm:</label>
+                        <select
+                          className="form-field-input"
+                          value={selectedReqForBooking || (requirements[0]?.id || "")}
+                          onChange={e => setSelectedReqForBooking(e.target.value)}
+                        >
+                          {requirements.map(r => (
+                            <option key={r.id} value={r.id}>
+                              {r.id} — {(r.pickup_address || "Origin").split(",")[0]} → {(r.destination_address || "Destination").split(",")[0]} ({r.material_type}, {r.required_capacity_mt} MT)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: 14, marginTop: 14 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 700, color: "#172B4D", marginBottom: 4 }}>
+                          Administrative Spot Booking Option
+                        </div>
+                        <p style={{ fontSize: 12, color: "#64748B", margin: "0 0 10px", lineHeight: 1.45 }}>
+                          As an authorized admin, you may simultaneously record the accepted client quotation and confirm the booking for urgent dispatch.
+                        </p>
+                        <div className="form-field-group">
+                          <label className="form-field-label">Agreed Client Total Freight Amount (₹)</label>
+                          <input
+                            type="number"
+                            className="form-field-input"
+                            placeholder="e.g. 65000"
+                            value={customClientRate}
+                            onChange={e => setCustomClientRate(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    /* Prerequisite Case 3: Accepted quote exists */
+                    <div>
+                      <div className="form-field-group">
+                        <label className="form-field-label">Select Requirement & Accepted Quotation</label>
+                        <select
+                          className="form-field-input"
+                          value={selectedQuoteForBooking || (clientQuotes.find(q => q.status === "ACCEPTED")?.id || "")}
+                          onChange={e => {
+                            const qId = e.target.value;
+                            setSelectedQuoteForBooking(qId);
+                            const matched = clientQuotes.find(q => q.id === qId);
+                            if (matched) setSelectedReqForBooking(matched.requirement_id);
+                          }}
+                        >
+                          {clientQuotes.filter(q => q.status === "ACCEPTED").map(q => {
+                            const r = requirements.find(req => req.id === q.requirement_id);
+                            return (
+                              <option key={q.id} value={q.id}>
+                                Quote {formatDisplayId("QT", q.id, q.created_at)} — ₹{Number(q.total_client_amount || 0).toLocaleString("en-IN")} ({r?.id || q.requirement_id})
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+
+                      {(() => {
+                        const qId = selectedQuoteForBooking || clientQuotes.find(q => q.status === "ACCEPTED")?.id;
+                        const selectedQ = clientQuotes.find(q => q.id === qId);
+                        const selectedR = requirements.find(r => r.id === (selectedQ?.requirement_id || selectedReqForBooking));
+
+                        return (
+                          <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: 14, marginTop: 12 }}>
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 12.5 }}>
+                              <div>
+                                <span style={{ color: "#64748B" }}>Route: </span>
+                                <strong>{(selectedR?.pickup_address || "Origin").split(",")[0]} → {(selectedR?.destination_address || "Destination").split(",")[0]}</strong>
+                              </div>
+                              <div>
+                                <span style={{ color: "#64748B" }}>Cargo: </span>
+                                <strong>{selectedR?.material_type || "General Cargo"} ({selectedR?.required_capacity_mt || 25} MT)</strong>
+                              </div>
+                              <div>
+                                <span style={{ color: "#64748B" }}>Truck Type: </span>
+                                <strong>{selectedR?.vehicle_type || "Any Standard Truck"}</strong>
+                              </div>
+                              <div>
+                                <span style={{ color: "#64748B" }}>Agreed Total: </span>
+                                <strong style={{ color: "#166534" }}>₹{Number(selectedQ?.total_client_amount || 0).toLocaleString("en-IN")}</strong>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </div>
+
+                <div className="create-modal-footer">
+                  <button
+                    type="button"
+                    className="btn-cancel-modal"
+                    onClick={() => setActiveModal(null)}
+                  >
+                    Cancel
+                  </button>
+
+                  {hasPermission("bookings", "create") && requirements.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn-submit-modal"
+                      disabled={isSubmittingAction}
+                      onClick={() => {
+                        const acceptedQ = clientQuotes.find(q => q.status === "ACCEPTED");
+                        const reqIdToUse = selectedReqForBooking || acceptedQ?.requirement_id || requirements[0]?.id;
+                        const quoteIdToUse = selectedQuoteForBooking || acceptedQ?.id;
+                        const amountToUse = acceptedQ ? Number(acceptedQ.total_client_amount) : parseFloat(customClientRate) || 0;
+                        handleConfirmBookingWorkflow(reqIdToUse, quoteIdToUse, amountToUse);
+                      }}
+                    >
+                      {isSubmittingAction ? (
+                        <>
+                          <Loader size={14} className="spin-icon" />
+                          <span>Recording in DB...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Check size={16} />
+                          <span>Confirm & Insert Booking</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 3. Send Message Modal */}
+          {activeModal === "SEND_MESSAGE" && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card">
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title">Send Message to Client</h3>
+                    <p className="create-modal-subtitle">
+                      Recipient: {primaryContact?.full_name || client.company_name}
+                    </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={e => {
+                    e.preventDefault();
+                    setActiveModal(null);
+                    setToastMsg("Notification message queued for client delivery.");
+                    setTimeout(() => setToastMsg(null), 3000);
+                  }}
+                >
+                  <div className="create-modal-body">
                     <div className="form-field-group">
-                      <label className="form-field-label">Agreed Client Total Freight Amount (₹)</label>
-                      <input
-                        type="number"
+                      <label className="form-field-label">Message Content</label>
+                      <textarea
+                        rows={4}
                         className="form-field-input"
-                        placeholder="e.g. 65000"
-                        value={customClientRate}
-                        onChange={e => setCustomClientRate(e.target.value)}
+                        style={{ height: "auto", padding: 12 }}
+                        placeholder="Enter dispatch update, quotation details, or ETA information..."
+                        value={messageText}
+                        onChange={e => setMessageText(e.target.value)}
+                        required
                       />
                     </div>
                   </div>
-                </div>
-              ) : (
-                /* Prerequisite Case 3: Accepted quote exists */
-                <div>
-                  <div className="form-field-group">
-                    <label className="form-field-label">Select Requirement & Accepted Quotation</label>
-                    <select
-                      className="form-field-input"
-                      value={selectedQuoteForBooking || (clientQuotes.find(q => q.status === "ACCEPTED")?.id || "")}
-                      onChange={e => {
-                        const qId = e.target.value;
-                        setSelectedQuoteForBooking(qId);
-                        const matched = clientQuotes.find(q => q.id === qId);
-                        if (matched) setSelectedReqForBooking(matched.requirement_id);
-                      }}
+
+                  <div className="create-modal-footer">
+                    <button
+                      type="button"
+                      className="btn-cancel-modal"
+                      onClick={() => setActiveModal(null)}
                     >
-                      {clientQuotes.filter(q => q.status === "ACCEPTED").map(q => {
-                        const r = requirements.find(req => req.id === q.requirement_id);
-                        return (
-                          <option key={q.id} value={q.id}>
-                            Quote {formatDisplayId("QT", q.id, q.created_at)} — ₹{Number(q.total_client_amount || 0).toLocaleString("en-IN")} ({r?.id || q.requirement_id})
-                          </option>
-                        );
-                      })}
-                    </select>
+                      Cancel
+                    </button>
+                    <button type="submit" className="btn-submit-modal">
+                      <MessageSquare size={16} />
+                      <span>Send Message</span>
+                    </button>
                   </div>
-
-                  {(() => {
-                    const qId = selectedQuoteForBooking || clientQuotes.find(q => q.status === "ACCEPTED")?.id;
-                    const selectedQ = clientQuotes.find(q => q.id === qId);
-                    const selectedR = requirements.find(r => r.id === (selectedQ?.requirement_id || selectedReqForBooking));
-
-                    return (
-                      <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: 14, marginTop: 12 }}>
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 12.5 }}>
-                          <div>
-                            <span style={{ color: "#64748B" }}>Route: </span>
-                            <strong>{(selectedR?.pickup_address || "Origin").split(",")[0]} → {(selectedR?.destination_address || "Destination").split(",")[0]}</strong>
-                          </div>
-                          <div>
-                            <span style={{ color: "#64748B" }}>Cargo: </span>
-                            <strong>{selectedR?.material_type || "General Cargo"} ({selectedR?.required_capacity_mt || 25} MT)</strong>
-                          </div>
-                          <div>
-                            <span style={{ color: "#64748B" }}>Truck Type: </span>
-                            <strong>{selectedR?.vehicle_type || "Any Standard Truck"}</strong>
-                          </div>
-                          <div>
-                            <span style={{ color: "#64748B" }}>Agreed Total: </span>
-                            <strong style={{ color: "#166534" }}>₹{Number(selectedQ?.total_client_amount || 0).toLocaleString("en-IN")}</strong>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
-
-            <div className="create-modal-footer">
-              <button
-                type="button"
-                className="btn-cancel-modal"
-                onClick={() => setActiveModal(null)}
-              >
-                Cancel
-              </button>
-
-              {hasPermission("bookings", "create") && requirements.length > 0 && (
-                <button
-                  type="button"
-                  className="btn-submit-modal"
-                  disabled={isSubmittingAction}
-                  onClick={() => {
-                    const acceptedQ = clientQuotes.find(q => q.status === "ACCEPTED");
-                    const reqIdToUse = selectedReqForBooking || acceptedQ?.requirement_id || requirements[0]?.id;
-                    const quoteIdToUse = selectedQuoteForBooking || acceptedQ?.id;
-                    const amountToUse = acceptedQ ? Number(acceptedQ.total_client_amount) : parseFloat(customClientRate) || 0;
-                    handleConfirmBookingWorkflow(reqIdToUse, quoteIdToUse, amountToUse);
-                  }}
-                >
-                  {isSubmittingAction ? (
-                    <>
-                      <Loader size={14} className="spin-icon" />
-                      <span>Recording in DB...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Check size={16} />
-                      <span>Confirm & Insert Booking</span>
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 3. Send Message Modal */}
-      {activeModal === "SEND_MESSAGE" && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card">
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title">Send Message to Client</h3>
-                <p className="create-modal-subtitle">
-                  Recipient: {primaryContact?.full_name || client.company_name}
-                </p>
+                </form>
               </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
             </div>
+          )}
 
-            <form
-              onSubmit={e => {
-                e.preventDefault();
-                setActiveModal(null);
-                setToastMsg("Notification message queued for client delivery.");
-                setTimeout(() => setToastMsg(null), 3000);
+          {/* 4. Upload Document Modal */}
+          {activeModal === "UPLOAD_DOC" && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card">
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title">Upload Client Document</h3>
+                    <p className="create-modal-subtitle">
+                      Attach GST Certificate, PAN copy, or agreement for {client.company_name}
+                    </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="create-modal-body">
+                  <div
+                    style={{
+                      border: "2px dashed #CBD5E1",
+                      borderRadius: 12,
+                      padding: 32,
+                      textAlign: "center",
+                      background: "#FFFFFF",
+                      cursor: "pointer"
+                    }}
+                    onClick={() => {
+                      setActiveModal(null);
+                      setToastMsg("Document registered for client record in database.");
+                      setTimeout(() => setToastMsg(null), 3000);
+                    }}
+                  >
+                    <FileText size={36} color="#64748B" style={{ marginBottom: 8 }} />
+                    <div style={{ fontWeight: 700, fontSize: 14, color: "#111111" }}>
+                      Click to select file from device
+                    </div>
+                    <div style={{ fontSize: 12, color: "#64748B", marginTop: 4 }}>
+                      PDF, JPG, PNG up to 10 MB
+                    </div>
+                  </div>
+                </div>
+
+                <div className="create-modal-footer">
+                  <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 5. Add Note Modal */}
+          {activeModal === "ADD_NOTE" && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card">
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title">Add Operational Note</h3>
+                    <p className="create-modal-subtitle">
+                      Logged for {client.company_name}
+                    </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="create-modal-body">
+                  <div className="form-field-group">
+                    <label className="form-field-label">Internal Note</label>
+                    <textarea
+                      rows={4}
+                      className="form-field-input"
+                      style={{ height: "auto", padding: 12 }}
+                      placeholder="Enter notes on preferred routes or special handling instructions..."
+                    />
+                  </div>
+                </div>
+
+                <div className="create-modal-footer">
+                  <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="btn-submit-modal"
+                    onClick={() => {
+                      setActiveModal(null);
+                      setToastMsg("Note registered to client profile.");
+                      setTimeout(() => setToastMsg(null), 2500);
+                    }}
+                  >
+                    <Check size={16} />
+                    <span>Save Note</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 6. View On Map Modal */}
+          {activeModal === "VIEW_MAP" && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card" style={{ maxWidth: 650 }}>
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title">Registered Office Location</h3>
+                    <p className="create-modal-subtitle">
+                      {client.registered_address}
+                    </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="create-modal-body" style={{ padding: 0 }}>
+                  <div style={{ height: 300, background: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 12 }}>
+                    <MapPin size={40} color="#F45325" />
+                    <div style={{ fontWeight: 700, fontSize: 14, color: "#111111" }}>
+                      {client.company_name}
+                    </div>
+                    <div style={{ fontSize: 13, color: "#64748B", maxWidth: 400, textAlign: "center" }}>
+                      {client.registered_address}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="create-modal-footer">
+                  <button
+                    className="btn-cancel-modal"
+                    onClick={() => {
+                      window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(client.registered_address)}`, '_blank');
+                    }}
+                  >
+                    <ExternalLink size={14} />
+                    <span>Open in Google Maps</span>
+                  </button>
+                  <button className="btn-submit-modal" onClick={() => setActiveModal(null)}>
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 7. Reject Registration Modal (Phase 8) */}
+          {activeModal === "REJECT_REG" && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card">
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title" style={{ color: "#DC2626" }}>Reject Client Registration</h3>
+                    <p className="create-modal-subtitle">
+                      Company: {client.company_name} | Rejection reason will be preserved in DB and displayed to client
+                    </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="create-modal-body">
+                  <div className="form-field-group">
+                    <label className="form-field-label">Rejection Reason (Required)</label>
+                    <textarea
+                      rows={4}
+                      className="form-field-input"
+                      style={{ height: "auto", padding: 12 }}
+                      placeholder="Explain why this registration cannot be approved (e.g., fraudulent GST certificate, entity name mismatch, business not eligible)..."
+                      value={actionReason}
+                      onChange={e => setActionReason(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="create-modal-footer">
+                  <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-submit-modal"
+                    style={{ background: "#DC2626", borderColor: "#DC2626" }}
+                    disabled={isSubmittingAction || !actionReason.trim()}
+                    onClick={handleRejectRegistration}
+                  >
+                    {isSubmittingAction ? (
+                      <>
+                        <Loader size={14} className="spin-icon" />
+                        <span>Saving Decision...</span>
+                      </>
+                    ) : (
+                      <>
+                        <X size={16} />
+                        <span>Confirm Rejection</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 8. Request Corrections Modal (Phase 8) */}
+          {activeModal === "REQUEST_CORRECTIONS" && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card">
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title" style={{ color: "#7E22CE" }}>Request Corrections from Client</h3>
+                    <p className="create-modal-subtitle">
+                      Company: {client.company_name} | Client will see these instructions in the mobile app
+                    </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="create-modal-body">
+                  <div className="form-field-group">
+                    <label className="form-field-label">Correction Instructions (Required)</label>
+                    <textarea
+                      rows={4}
+                      className="form-field-input"
+                      style={{ height: "auto", padding: 12 }}
+                      placeholder="Specify what details or documents need to be amended (e.g., please re-upload clear GST certificate, correct registered address to match PAN)..."
+                      value={actionReason}
+                      onChange={e => setActionReason(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="create-modal-footer">
+                  <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-submit-modal"
+                    style={{ background: "#7E22CE", borderColor: "#7E22CE" }}
+                    disabled={isSubmittingAction || !actionReason.trim()}
+                    onClick={handleRequestCorrections}
+                  >
+                    {isSubmittingAction ? (
+                      <>
+                        <Loader size={14} className="spin-icon" />
+                        <span>Sending Notes...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Edit2 size={16} />
+                        <span>Send Correction Request</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 8b. Suspend Client Account Modal */}
+          {activeModal === "SUSPEND_CLIENT" && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card">
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title" style={{ color: "#DC2626" }}>Suspend Client Account</h3>
+                    <p className="create-modal-subtitle">
+                      Company: {client.company_name} | Account access and requirement posting will be paused
+                    </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="create-modal-body">
+                  <div className="form-field-group">
+                    <label className="form-field-label">Suspension Reason (Required)</label>
+                    <textarea
+                      rows={4}
+                      className="form-field-input"
+                      style={{ height: "auto", padding: 12 }}
+                      placeholder="Explain why this account is being suspended (e.g. payment defaults, compliance non-fulfillment, regulatory notice)..."
+                      value={actionReason}
+                      onChange={e => setActionReason(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="create-modal-footer">
+                  <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-submit-modal"
+                    style={{ background: "#DC2626", borderColor: "#DC2626" }}
+                    disabled={isSubmittingAction || !actionReason.trim()}
+                    onClick={handleSuspendClient}
+                  >
+                    {isSubmittingAction ? (
+                      <>
+                        <Loader size={14} className="spin-icon" />
+                        <span>Suspending...</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle size={16} />
+                        <span>Confirm Suspension</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 9. Reject Document Modal (Phase 8) */}
+          {activeModal === "REJECT_DOC" && selectedDocForAction && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card">
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title" style={{ color: "#DC2626" }}>Reject KYC Document</h3>
+                    <p className="create-modal-subtitle">
+                      Document: {selectedDocForAction.document_type} | File: {selectedDocForAction.file_name || "Attachment"}
+                    </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="create-modal-body">
+                  <div className="form-field-group">
+                    <label className="form-field-label">Document Rejection Reason (Required)</label>
+                    <textarea
+                      rows={4}
+                      className="form-field-input"
+                      style={{ height: "auto", padding: 12 }}
+                      placeholder="Explain why this document was rejected (e.g., illegible text, PAN details do not match company name, invalid format)..."
+                      value={actionReason}
+                      onChange={e => setActionReason(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="create-modal-footer">
+                  <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-submit-modal"
+                    style={{ background: "#DC2626", borderColor: "#DC2626" }}
+                    disabled={isSubmittingAction || !actionReason.trim()}
+                    onClick={handleRejectDocument}
+                  >
+                    {isSubmittingAction ? (
+                      <>
+                        <Loader size={14} className="spin-icon" />
+                        <span>Saving...</span>
+                      </>
+                    ) : (
+                      <>
+                        <X size={16} />
+                        <span>Reject Document</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 10. Request Replacement Document Modal (Phase 8) */}
+          {activeModal === "REPLACE_DOC" && selectedDocForAction && (
+            <div className="create-modal-backdrop">
+              <div className="create-modal-card">
+                <div className="create-modal-header">
+                  <div>
+                    <h3 className="create-modal-title" style={{ color: "#D97706" }}>Request Replacement Document</h3>
+                    <p className="create-modal-subtitle">
+                      Document: {selectedDocForAction.document_type} | Instructions for client re-upload
+                    </p>
+                  </div>
+                  <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="create-modal-body">
+                  <div className="form-field-group">
+                    <label className="form-field-label">Replacement Instructions (Required)</label>
+                    <textarea
+                      rows={4}
+                      className="form-field-input"
+                      style={{ height: "auto", padding: 12 }}
+                      placeholder="Explain what the client needs to re-upload (e.g., please upload a signed and stamped copy of the certificate, include all pages)..."
+                      value={actionReason}
+                      onChange={e => setActionReason(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="create-modal-footer">
+                  <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-submit-modal"
+                    style={{ background: "#D97706", borderColor: "#D97706" }}
+                    disabled={isSubmittingAction || !actionReason.trim()}
+                    onClick={handleRequestDocReplacement}
+                  >
+                    {isSubmittingAction ? (
+                      <>
+                        <Loader size={14} className="spin-icon" />
+                        <span>Requesting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Edit2 size={16} />
+                        <span>Request Re-upload</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── Document Preview Modal ── */}
+          {previewDoc && (
+            <DocumentPreviewModal
+              isOpen={Boolean(previewDoc)}
+              onClose={() => setPreviewDoc(null)}
+              documentTitle={resolveClientDocumentType(previewDoc).label}
+              fileName={resolveClientDocumentType(previewDoc).cleanFileName}
+              fileUrlOrPath={previewDoc.storage_path || previewDoc.file_url}
+              verificationStatus={previewDoc.verification_status}
+              rejectionReason={previewDoc.rejection_reason}
+              uploadedAt={previewDoc.created_at}
+              fileSize={previewDoc.file_size}
+              mimeType={previewDoc.mime_type}
+              onVerify={() => {
+                handleVerifyDocument(previewDoc.id);
+                setPreviewDoc((prev: any) => prev ? { ...prev, verification_status: "VERIFIED", rejection_reason: null } : null);
               }}
-            >
-              <div className="create-modal-body">
-                <div className="form-field-group">
-                  <label className="form-field-label">Message Content</label>
-                  <textarea
-                    rows={4}
-                    className="form-field-input"
-                    style={{ height: "auto", padding: 12 }}
-                    placeholder="Enter dispatch update, quotation details, or ETA information..."
-                    value={messageText}
-                    onChange={e => setMessageText(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="create-modal-footer">
-                <button
-                  type="button"
-                  className="btn-cancel-modal"
-                  onClick={() => setActiveModal(null)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn-submit-modal">
-                  <MessageSquare size={16} />
-                  <span>Send Message</span>
-                </button>
-              </div>
-            </form>
-          </div>
+              onReject={() => {
+                setSelectedDocForAction(previewDoc);
+                setActiveModal("REJECT_DOC");
+                setPreviewDoc(null);
+              }}
+              canVerify={true}
+              canReject={true}
+            />
+          )}
         </div>
-      )}
-
-      {/* 4. Upload Document Modal */}
-      {activeModal === "UPLOAD_DOC" && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card">
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title">Upload Client Document</h3>
-                <p className="create-modal-subtitle">
-                  Attach GST Certificate, PAN copy, or agreement for {client.company_name}
-                </p>
-              </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="create-modal-body">
-              <div
-                style={{
-                  border: "2px dashed #CBD5E1",
-                  borderRadius: 12,
-                  padding: 32,
-                  textAlign: "center",
-                  background: "#FFFFFF",
-                  cursor: "pointer"
-                }}
-                onClick={() => {
-                  setActiveModal(null);
-                  setToastMsg("Document registered for client record in database.");
-                  setTimeout(() => setToastMsg(null), 3000);
-                }}
-              >
-                <FileText size={36} color="#64748B" style={{ marginBottom: 8 }} />
-                <div style={{ fontWeight: 700, fontSize: 14, color: "#111111" }}>
-                  Click to select file from device
-                </div>
-                <div style={{ fontSize: 12, color: "#64748B", marginTop: 4 }}>
-                  PDF, JPG, PNG up to 10 MB
-                </div>
-              </div>
-            </div>
-
-            <div className="create-modal-footer">
-              <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 5. Add Note Modal */}
-      {activeModal === "ADD_NOTE" && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card">
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title">Add Operational Note</h3>
-                <p className="create-modal-subtitle">
-                  Logged for {client.company_name}
-                </p>
-              </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="create-modal-body">
-              <div className="form-field-group">
-                <label className="form-field-label">Internal Note</label>
-                <textarea
-                  rows={4}
-                  className="form-field-input"
-                  style={{ height: "auto", padding: 12 }}
-                  placeholder="Enter notes on preferred routes or special handling instructions..."
-                />
-              </div>
-            </div>
-
-            <div className="create-modal-footer">
-              <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
-                Cancel
-              </button>
-              <button
-                className="btn-submit-modal"
-                onClick={() => {
-                  setActiveModal(null);
-                  setToastMsg("Note registered to client profile.");
-                  setTimeout(() => setToastMsg(null), 2500);
-                }}
-              >
-                <Check size={16} />
-                <span>Save Note</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 6. View On Map Modal */}
-      {activeModal === "VIEW_MAP" && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card" style={{ maxWidth: 650 }}>
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title">Registered Office Location</h3>
-                <p className="create-modal-subtitle">
-                  {client.registered_address}
-                </p>
-              </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="create-modal-body" style={{ padding: 0 }}>
-              <div style={{ height: 300, background: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 12 }}>
-                <MapPin size={40} color="#F45325" />
-                <div style={{ fontWeight: 700, fontSize: 14, color: "#111111" }}>
-                  {client.company_name}
-                </div>
-                <div style={{ fontSize: 13, color: "#64748B", maxWidth: 400, textAlign: "center" }}>
-                  {client.registered_address}
-                </div>
-              </div>
-            </div>
-
-            <div className="create-modal-footer">
-              <button
-                className="btn-cancel-modal"
-                onClick={() => {
-                  window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(client.registered_address)}`, '_blank');
-                }}
-              >
-                <ExternalLink size={14} />
-                <span>Open in Google Maps</span>
-              </button>
-              <button className="btn-submit-modal" onClick={() => setActiveModal(null)}>
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 7. Reject Registration Modal (Phase 8) */}
-      {activeModal === "REJECT_REG" && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card">
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title" style={{ color: "#DC2626" }}>Reject Client Registration</h3>
-                <p className="create-modal-subtitle">
-                  Company: {client.company_name} | Rejection reason will be preserved in DB and displayed to client
-                </p>
-              </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="create-modal-body">
-              <div className="form-field-group">
-                <label className="form-field-label">Rejection Reason (Required)</label>
-                <textarea
-                  rows={4}
-                  className="form-field-input"
-                  style={{ height: "auto", padding: 12 }}
-                  placeholder="Explain why this registration cannot be approved (e.g., fraudulent GST certificate, entity name mismatch, business not eligible)..."
-                  value={actionReason}
-                  onChange={e => setActionReason(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="create-modal-footer">
-              <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-submit-modal"
-                style={{ background: "#DC2626", borderColor: "#DC2626" }}
-                disabled={isSubmittingAction || !actionReason.trim()}
-                onClick={handleRejectRegistration}
-              >
-                {isSubmittingAction ? (
-                  <>
-                    <Loader size={14} className="spin-icon" />
-                    <span>Saving Decision...</span>
-                  </>
-                ) : (
-                  <>
-                    <X size={16} />
-                    <span>Confirm Rejection</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 8. Request Corrections Modal (Phase 8) */}
-      {activeModal === "REQUEST_CORRECTIONS" && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card">
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title" style={{ color: "#7E22CE" }}>Request Corrections from Client</h3>
-                <p className="create-modal-subtitle">
-                  Company: {client.company_name} | Client will see these instructions in the mobile app
-                </p>
-              </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="create-modal-body">
-              <div className="form-field-group">
-                <label className="form-field-label">Correction Instructions (Required)</label>
-                <textarea
-                  rows={4}
-                  className="form-field-input"
-                  style={{ height: "auto", padding: 12 }}
-                  placeholder="Specify what details or documents need to be amended (e.g., please re-upload clear GST certificate, correct registered address to match PAN)..."
-                  value={actionReason}
-                  onChange={e => setActionReason(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="create-modal-footer">
-              <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-submit-modal"
-                style={{ background: "#7E22CE", borderColor: "#7E22CE" }}
-                disabled={isSubmittingAction || !actionReason.trim()}
-                onClick={handleRequestCorrections}
-              >
-                {isSubmittingAction ? (
-                  <>
-                    <Loader size={14} className="spin-icon" />
-                    <span>Sending Notes...</span>
-                  </>
-                ) : (
-                  <>
-                    <Edit2 size={16} />
-                    <span>Send Correction Request</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 8b. Suspend Client Account Modal */}
-      {activeModal === "SUSPEND_CLIENT" && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card">
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title" style={{ color: "#DC2626" }}>Suspend Client Account</h3>
-                <p className="create-modal-subtitle">
-                  Company: {client.company_name} | Account access and requirement posting will be paused
-                </p>
-              </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="create-modal-body">
-              <div className="form-field-group">
-                <label className="form-field-label">Suspension Reason (Required)</label>
-                <textarea
-                  rows={4}
-                  className="form-field-input"
-                  style={{ height: "auto", padding: 12 }}
-                  placeholder="Explain why this account is being suspended (e.g. payment defaults, compliance non-fulfillment, regulatory notice)..."
-                  value={actionReason}
-                  onChange={e => setActionReason(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="create-modal-footer">
-              <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-submit-modal"
-                style={{ background: "#DC2626", borderColor: "#DC2626" }}
-                disabled={isSubmittingAction || !actionReason.trim()}
-                onClick={handleSuspendClient}
-              >
-                {isSubmittingAction ? (
-                  <>
-                    <Loader size={14} className="spin-icon" />
-                    <span>Suspending...</span>
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle size={16} />
-                    <span>Confirm Suspension</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 9. Reject Document Modal (Phase 8) */}
-      {activeModal === "REJECT_DOC" && selectedDocForAction && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card">
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title" style={{ color: "#DC2626" }}>Reject KYC Document</h3>
-                <p className="create-modal-subtitle">
-                  Document: {selectedDocForAction.document_type} | File: {selectedDocForAction.file_name || "Attachment"}
-                </p>
-              </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="create-modal-body">
-              <div className="form-field-group">
-                <label className="form-field-label">Document Rejection Reason (Required)</label>
-                <textarea
-                  rows={4}
-                  className="form-field-input"
-                  style={{ height: "auto", padding: 12 }}
-                  placeholder="Explain why this document was rejected (e.g., illegible text, PAN details do not match company name, invalid format)..."
-                  value={actionReason}
-                  onChange={e => setActionReason(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="create-modal-footer">
-              <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-submit-modal"
-                style={{ background: "#DC2626", borderColor: "#DC2626" }}
-                disabled={isSubmittingAction || !actionReason.trim()}
-                onClick={handleRejectDocument}
-              >
-                {isSubmittingAction ? (
-                  <>
-                    <Loader size={14} className="spin-icon" />
-                    <span>Saving...</span>
-                  </>
-                ) : (
-                  <>
-                    <X size={16} />
-                    <span>Reject Document</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 10. Request Replacement Document Modal (Phase 8) */}
-      {activeModal === "REPLACE_DOC" && selectedDocForAction && (
-        <div className="create-modal-backdrop">
-          <div className="create-modal-card">
-            <div className="create-modal-header">
-              <div>
-                <h3 className="create-modal-title" style={{ color: "#D97706" }}>Request Replacement Document</h3>
-                <p className="create-modal-subtitle">
-                  Document: {selectedDocForAction.document_type} | Instructions for client re-upload
-                </p>
-              </div>
-              <button className="create-modal-close-btn" onClick={() => setActiveModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="create-modal-body">
-              <div className="form-field-group">
-                <label className="form-field-label">Replacement Instructions (Required)</label>
-                <textarea
-                  rows={4}
-                  className="form-field-input"
-                  style={{ height: "auto", padding: 12 }}
-                  placeholder="Explain what the client needs to re-upload (e.g., please upload a signed and stamped copy of the certificate, include all pages)..."
-                  value={actionReason}
-                  onChange={e => setActionReason(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="create-modal-footer">
-              <button className="btn-cancel-modal" onClick={() => setActiveModal(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-submit-modal"
-                style={{ background: "#D97706", borderColor: "#D97706" }}
-                disabled={isSubmittingAction || !actionReason.trim()}
-                onClick={handleRequestDocReplacement}
-              >
-                {isSubmittingAction ? (
-                  <>
-                    <Loader size={14} className="spin-icon" />
-                    <span>Requesting...</span>
-                  </>
-                ) : (
-                  <>
-                    <Edit2 size={16} />
-                    <span>Request Re-upload</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── Document Preview Modal ── */}
-      {previewDoc && (
-        <DocumentPreviewModal
-          isOpen={Boolean(previewDoc)}
-          onClose={() => setPreviewDoc(null)}
-          documentTitle={resolveClientDocumentType(previewDoc).label}
-          fileName={resolveClientDocumentType(previewDoc).cleanFileName}
-          fileUrlOrPath={previewDoc.storage_path || previewDoc.file_url}
-          verificationStatus={previewDoc.verification_status}
-          rejectionReason={previewDoc.rejection_reason}
-          uploadedAt={previewDoc.created_at}
-          fileSize={previewDoc.file_size}
-          mimeType={previewDoc.mime_type}
-          onVerify={() => {
-            handleVerifyDocument(previewDoc.id);
-            setPreviewDoc((prev: any) => prev ? { ...prev, verification_status: "VERIFIED", rejection_reason: null } : null);
-          }}
-          onReject={() => {
-            setSelectedDocForAction(previewDoc);
-            setActiveModal("REJECT_DOC");
-            setPreviewDoc(null);
-          }}
-          canVerify={true}
-          canReject={true}
-        />
-      )}
-    </div>
-  );
+        );
 };
 

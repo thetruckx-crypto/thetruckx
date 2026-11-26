@@ -505,6 +505,41 @@ export async function checkUserRegistration(phoneNumber: string, requestedRole?:
             },
           });
         }
+      } else if (!activeRoles.some((r) => r.role === 'CLIENT')) {
+        const { data: directClientComp } = await supabase
+          .from('client_companies')
+          .select('*')
+          .or(`company_phone.eq.${cleanPhone},company_phone.eq.+91${cleanPhone}`)
+          .maybeSingle();
+
+        if (directClientComp && directClientComp.status !== 'DEACTIVATED') {
+          const rawCompStatus = directClientComp.status || 'PENDING_APPROVAL';
+          const compStatus = rawCompStatus === 'APPROVED' || rawCompStatus === 'ACTIVE'
+            ? 'APPROVED'
+            : rawCompStatus === 'INACTIVE'
+              ? 'INACTIVE'
+              : rawCompStatus;
+          const isCompApproved = compStatus === 'APPROVED';
+
+          activeRoles.push({
+            role: 'CLIENT',
+            status: compStatus,
+            isComplete: isCompApproved,
+            missingFields: [],
+            nextStep: isCompApproved ? 'CLIENT_DASHBOARD' : 'REGISTRATION_STATUS',
+            profile: {
+              id: directClientComp.id,
+              userId: directClientComp.id,
+              fullName: directClientComp.company_name,
+              email: directClientComp.company_email,
+              companyName: directClientComp.company_name,
+              clientCode: directClientComp.client_code,
+              status: compStatus,
+              isRegistrationComplete: isCompApproved,
+              missingFields: [],
+            },
+          });
+        }
       }
 
       if (vendorRes.data && vendorRes.data.status !== 'DEACTIVATED') {
