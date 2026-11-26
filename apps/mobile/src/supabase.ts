@@ -1,7 +1,7 @@
 import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
-
+//..............//
 const supabaseUrl =
   process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://nbsgmorzrccbyfmjbvgx.supabase.co';
 const supabaseAnonKey =
@@ -75,5 +75,5 @@ export async function ensureMobileSession(): Promise<boolean> {
 }
 
 // Proactively initialize session in the background
-ensureMobileSession().catch(() => {});
+ensureMobileSession().catch(() => { });
 
