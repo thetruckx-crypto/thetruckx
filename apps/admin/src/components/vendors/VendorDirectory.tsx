@@ -132,26 +132,31 @@ function formatVendorCode(id: string, createdAt?: string, vendorCode?: string | 
 }
 
 function formatLocationLines(city?: string, state?: string, pincode?: string, address?: string) {
-  let line1 = '';
-  let line2 = '';
+  const cleanAddr = (address || '').trim();
+  const cleanCity = (city && city !== '—' ? city : '').trim();
+  const cleanState = (state && state !== '—' ? state : '').trim();
+  const cleanPin = (pincode || '').trim();
 
-  if (city && state) {
-    line1 = `${city},`;
-    line2 = pincode ? `${state} - ${pincode}` : state;
-  } else if (address) {
-    const parts = address.split(',').map((s) => s.trim()).filter(Boolean);
-    if (parts.length >= 2) {
-      line1 = parts[0] + ',';
-      line2 = parts.slice(1).join(', ');
-    } else {
-      line1 = address;
-      line2 = state ? (pincode ? `${state} - ${pincode}` : state) : '';
-    }
-  } else {
-    line1 = city ? `${city},` : 'Guwahati,';
-    line2 = state ? `${state} - ${pincode || '781014'}` : 'Assam - 781014';
+  const lowerAddr = cleanAddr.toLowerCase();
+  const extraParts: string[] = [];
+  if (cleanCity && !lowerAddr.includes(cleanCity.toLowerCase())) {
+    extraParts.push(cleanCity);
   }
-  return { line1, line2 };
+  if (cleanState && !lowerAddr.includes(cleanState.toLowerCase())) {
+    extraParts.push(cleanState);
+  }
+  const regionStr = extraParts.join(', ');
+  const line2 = regionStr
+    ? (cleanPin && !lowerAddr.includes(cleanPin) ? `${regionStr} - ${cleanPin}` : regionStr)
+    : (cleanPin && !lowerAddr.includes(cleanPin) ? cleanPin : '');
+
+  if (cleanAddr) {
+    return { line1: cleanAddr, line2 };
+  }
+  if (line2) {
+    return { line1: line2, line2: '' };
+  }
+  return { line1: '—', line2: '' };
 }
 
 function formatLastActivity(dateStr?: string) {
@@ -426,22 +431,26 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
         const primaryUser = rawUsers.find((u) => u.vendor_id === c.id);
         const address = c.address || '';
         const parts = address.split(',').map((s: string) => s.trim()).filter(Boolean);
-        let city = '';
-        let state = '';
+        let parsedCity = '';
+        let parsedState = '';
         if (parts.length >= 2) {
-          city = parts[parts.length - 2];
-          state = parts[parts.length - 1];
+          parsedCity = parts[parts.length - 2];
+          parsedState = parts[parts.length - 1];
         } else if (parts.length === 1) {
-          city = parts[0];
+          parsedCity = parts[0];
         }
+
+        const resolvedCity = (c.city || parsedCity || '').trim();
+        const resolvedState = (c.state || parsedState || '').trim();
 
         return {
           ...c,
-          contact_name: primaryUser?.full_name || 'Primary Contact',
-          contact_email: primaryUser?.email || '',
-          contact_phone: primaryUser?.mobile || '',
-          city: city || (address ? address.split(',')[0].trim() : '—'),
-          state: state || '—',
+          contact_name: primaryUser?.full_name || c.contact_person || c.primary_contact_name || 'Primary Contact',
+          contact_email: primaryUser?.email || c.email || '',
+          contact_phone: primaryUser?.mobile || c.phone || c.mobile || '',
+          city: resolvedCity || '—',
+          state: resolvedState || '—',
+          pincode: c.pincode || '',
           vendor_type: c.vendor_type || 'Fleet Owner',
           services: c.services || ['FTL', 'Container'],
         };
@@ -511,14 +520,14 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
     };
   }, [loadVendors]);
 
-  // Dynamic Cities from loaded vendor addresses
+  // Dynamic Cities strictly from loaded real vendor records
   const cities = useMemo(() => {
     const set = new Set<string>();
     vendors.forEach((v) => {
-      if (v.city) set.add(v.city);
+      const c = (v.city || '').trim();
+      if (c && c !== '—') set.add(c);
     });
-    DEFAULT_INDIAN_LOCATIONS.forEach((c) => set.add(c));
-    return Array.from(set).sort();
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [vendors]);
 
   // Filtering Logic
@@ -717,16 +726,52 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
   const handleVerifyVendor = async (vendorId: string, vendorName: string) => {
     try {
       await ensureAdminSession();
+      const nowIso = new Date().toISOString();
       const { error: updateErr } = await supabase
         .from('vendor_companies')
         .update({
           status: 'APPROVED',
-          approved_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          compliance_status: 'APPROVED',
+          approved_by: 'TRUCKS Compliance Desk',
+          approved_at: nowIso,
+          updated_at: nowIso,
         })
         .eq('id', vendorId);
 
       if (updateErr) throw updateErr;
+
+      try {
+        await supabase
+          .from('vendor_users')
+          .update({ status: 'ACTIVE' })
+          .eq('vendor_id', vendorId);
+      } catch {}
+
+      try {
+        await supabase.from('auth_audit_log').insert([{
+          user_id: vendorId,
+          action: 'VENDOR_APPROVED',
+          details: { approved_by: 'TRUCKS Compliance Desk', timestamp: nowIso },
+        }]);
+      } catch {}
+
+      try {
+        await apiFetch('/admin/vendor-approval', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vendorId, decision: 'APPROVED' }),
+        });
+      } catch {}
+
+      try {
+        const bc = supabase.channel('vendor-approvals-realtime');
+        await bc.send({
+          type: 'broadcast',
+          event: 'VENDOR_STATUS_UPDATED',
+          payload: { vendorId, status: 'APPROVED' },
+        });
+        await supabase.removeChannel(bc);
+      } catch {}
 
       showToast(`✅ Vendor "${vendorName}" successfully verified.`);
       loadVendors();
@@ -746,15 +791,42 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
       onConfirm: async () => {
         try {
           await ensureAdminSession();
+          const nowIso = new Date().toISOString();
           const { error: rejErr } = await supabase
             .from('vendor_companies')
             .update({
               status: 'REJECTED',
-              updated_at: new Date().toISOString(),
+              compliance_status: 'REJECTED',
+              updated_at: nowIso,
             })
             .eq('id', vendorId);
 
           if (rejErr) throw rejErr;
+
+          try {
+            await supabase
+              .from('vendor_users')
+              .update({ status: 'REJECTED' })
+              .eq('vendor_id', vendorId);
+          } catch {}
+
+          try {
+            await apiFetch('/admin/vendor-approval', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ vendorId, decision: 'REJECTED' }),
+            });
+          } catch {}
+
+          try {
+            const bc = supabase.channel('vendor-approvals-realtime');
+            await bc.send({
+              type: 'broadcast',
+              event: 'VENDOR_STATUS_UPDATED',
+              payload: { vendorId, status: 'REJECTED' },
+            });
+            await supabase.removeChannel(bc);
+          } catch {}
 
           showToast(`Vendor "${vendorName}" marked as Rejected.`);
           loadVendors();
@@ -1652,7 +1724,7 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
                   </th>
                   {/* Vendor ID & Company */}
                   {visibleColumns.vendorId && (
-                    <th style={{ minWidth: 180 }}>
+                    <th style={{ minWidth: 220 }}>
                       <button
                         type="button"
                         className={`th-sortable-button ${sortField === 'vendor_name' ? 'active-sort' : ''}`}
@@ -1667,10 +1739,10 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
                       </button>
                     </th>
                   )}
-                  {visibleColumns.vendorType && <th style={{ minWidth: '120px' }}>Vendor Type</th>}
-                  {visibleColumns.contactPerson && <th style={{ minWidth: '160px' }}>Contact Person</th>}
+                  {visibleColumns.vendorType && <th style={{ minWidth: '130px' }}>Vendor Type</th>}
+                  {visibleColumns.contactPerson && <th style={{ minWidth: '190px' }}>Contact Person</th>}
                   {visibleColumns.location && (
-                    <th onClick={() => handleSort('location')} style={{ cursor: 'pointer', minWidth: '180px' }}>
+                    <th onClick={() => handleSort('location')} style={{ cursor: 'pointer', minWidth: '240px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span>Location</span>
                         {sortField === 'location' ? (
@@ -1842,18 +1914,18 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
                               >
                                 {initials}
                               </div>
-                              <div style={{ minWidth: 0, overflow: 'hidden' }}>
+                              <div style={{ minWidth: 0 }}>
                                 <div
                                   className="client-name-text"
                                   onClick={() => onNavigateToProfile(vendor.id)}
                                   style={{
-                                    fontWeight: 600,
+                                    fontWeight: 700,
                                     color: '#0F172A',
                                     cursor: 'pointer',
-                                    whiteSpace: 'nowrap',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    maxWidth: 180,
+                                    whiteSpace: 'normal',
+                                    wordBreak: 'break-word',
+                                    lineHeight: 1.35,
+                                    fontSize: 13.5,
                                   }}
                                   title={vendor.vendor_name}
                                 >
@@ -1869,6 +1941,7 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
                                     display: 'inline-flex',
                                     alignItems: 'center',
                                     gap: 5,
+                                    marginTop: 2,
                                   }}
                                 >
                                   <span>{vendorCode}</span>
@@ -1904,26 +1977,33 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
                         {/* 4. Contact Person */}
                         {visibleColumns.contactPerson && (
                           <td>
-                            <div className="vendor-contact-cell">
-                              <div className="vendor-contact-name">{vendor.contact_name}</div>
-                              <div className="vendor-contact-phone">
+                            <div className="vendor-contact-cell" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <div className="vendor-contact-name" style={{ fontWeight: 600, color: '#0F172A', fontSize: 13, lineHeight: 1.35, wordBreak: 'break-word' }}>
+                                {vendor.contact_name}
+                              </div>
+                              <div className="vendor-contact-phone" style={{ fontFamily: 'monospace', fontSize: 12, color: '#334155' }}>
                                 {vendor.contact_phone ? `+91 ${vendor.contact_phone.replace(/\D/g, '').slice(-10)}` : '—'}
                               </div>
+                              {vendor.contact_email && (
+                                <div style={{ fontSize: 11.5, color: '#64748B', wordBreak: 'break-all', lineHeight: 1.3 }}>
+                                  {vendor.contact_email}
+                                </div>
+                              )}
                             </div>
                           </td>
                         )}
 
                         {/* 5. Location */}
                         {visibleColumns.location && (
-                          <td>
+                          <td style={{ minWidth: 230, maxWidth: 310, whiteSpace: 'normal' }}>
                             {(() => {
                               const { line1, line2 } = formatLocationLines(vendor.city, vendor.state, vendor.pincode, vendor.address);
                               return (
-                                <div className="vendor-location-cell">
-                                  <MapPin size={13} className="vendor-location-icon" />
-                                  <div>
-                                    <div className="vendor-location-line1">{line1}</div>
-                                    {line2 && <div className="vendor-location-line2">{line2}</div>}
+                                <div className="vendor-location-cell" style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+                                  <MapPin size={14} className="vendor-location-icon" style={{ flexShrink: 0, marginTop: 2, color: '#F05A22' }} />
+                                  <div style={{ minWidth: 0, lineHeight: 1.4, wordBreak: 'break-word' }}>
+                                    <div className="vendor-location-line1" style={{ fontSize: 12.5, color: '#0F172A', fontWeight: 500 }}>{line1}</div>
+                                    {line2 && <div className="vendor-location-line2" style={{ fontSize: 11.5, color: '#64748B', marginTop: 1 }}>{line2}</div>}
                                   </div>
                                 </div>
                               );

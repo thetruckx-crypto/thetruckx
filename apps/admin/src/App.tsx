@@ -19,7 +19,6 @@ import { DashboardScreen } from './components/DashboardScreen';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { getVehicles } from './services/vehicleService';
-import { HubNavigationHeader } from './components/common/HubNavigationHeader';
 
 // Lazy-loaded route modules for fast initial page load and optimized chunking
 const ClientDirectory = React.lazy(() => import('./components/clients/ClientDirectory').then(m => ({ default: m.ClientDirectory })));
@@ -1013,11 +1012,11 @@ function AdminShell() {
 
         <nav className="sidebar-nav">
           {/* ══════════════════════════════════════════════════════════════════════════
-              A. OVERVIEW
+              1. OVERVIEW
              ══════════════════════════════════════════════════════════════════════════ */}
           {hasPermission('dashboard', 'view') && (
             <div className="nav-section-group">
-              {renderSectionHeader('overview', 'OVERVIEW', 'A')}
+              {renderSectionHeader('overview', 'OVERVIEW', '1')}
               {(!collapsedSections.overview || (desktopCollapsed && !isSmallScreen)) && (
                 renderNavItem('dashboard', '/admin/dashboard', 'Dashboard', LayoutDashboard)
               )}
@@ -1025,7 +1024,7 @@ function AdminShell() {
           )}
 
           {/* ══════════════════════════════════════════════════════════════════════════
-              B. CLIENT MANAGEMENT
+              2. DEMAND & BOOKINGS (Client -> RFQ -> Quote -> Booking -> Payment)
              ══════════════════════════════════════════════════════════════════════════ */}
           {(hasPermission('clients', 'view') ||
             hasPermission('requirements', 'view') ||
@@ -1033,17 +1032,17 @@ function AdminShell() {
             hasPermission('bookings', 'view') ||
             hasPermission('payments', 'view')) && (
             <div className="nav-section-group">
-              {renderSectionHeader('client', 'CLIENT MANAGEMENT', 'B')}
+              {renderSectionHeader('client', 'DEMAND & BOOKINGS', '2')}
               {(!collapsedSections.client || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {hasPermission('clients', 'view') &&
                     renderNavItem('clients', '/admin/clients', 'Clients', Users, navBadges.clients)}
                   {hasPermission('requirements', 'view') &&
-                    renderNavItem('requirements', '/admin/requirements', 'Client Requirements', FileSpreadsheet, navBadges.requirements)}
+                    renderNavItem('requirements', '/admin/requirements', 'Requirements & RFQs', FileSpreadsheet, navBadges.requirements)}
                   {(hasPermission('pricing', 'view') || hasPermission('quotations', 'view')) &&
-                    renderNavItem('client-quotations', '/admin/pricing', 'Client Quotations', Receipt)}
+                    renderNavItem('client-quotations', '/admin/pricing', 'Quotations & Pricing', Receipt)}
                   {hasPermission('bookings', 'view') &&
-                    renderNavItem('bookings', '/admin/bookings', 'Bookings', CalendarCheck, navBadges.bookings)}
+                    renderNavItem('bookings', '/admin/bookings', 'Bookings & Trips', CalendarCheck, navBadges.bookings)}
                   {hasPermission('payments', 'view') &&
                     renderNavItem('client-payments', '/admin/payments?tab=client', 'Client Payments', IndianRupee, navBadges.payments)}
                 </>
@@ -1052,7 +1051,7 @@ function AdminShell() {
           )}
 
           {/* ══════════════════════════════════════════════════════════════════════════
-              C. VENDOR MANAGEMENT
+              3. SUPPLY & VERIFICATION (Vendors -> Docs -> Fleet -> Drivers -> Settlements)
              ══════════════════════════════════════════════════════════════════════════ */}
           {(hasPermission('vendors', 'view') ||
             hasPermission('quotations', 'view') ||
@@ -1060,117 +1059,71 @@ function AdminShell() {
             hasPermission('drivers', 'view') ||
             hasPermission('payments', 'view')) && (
             <div className="nav-section-group">
-              {renderSectionHeader('vendor', 'VENDORS & FLEET', 'C')}
+              {renderSectionHeader('vendor', 'SUPPLY & VERIFICATION', '3')}
               {(!collapsedSections.vendor || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {hasPermission('vendors', 'view') &&
                     renderNavItem('vendors', '/admin/vendors', 'Vendors', Building2, navBadges.vendors)}
                   {hasPermission('vendors', 'view') &&
-                    renderNavItem('vendor-verification', '/admin/vendors/verification-requests', 'Vendor Verification', UserCheck, navBadges.vendors)}
+                    renderNavItem('vendor-docs', '/admin/vendors/document-approvals', 'Document Verification', ShieldCheck)}
+                  {hasPermission('vendors', 'view') &&
+                    renderNavItem('vendor-verification', '/admin/vendors/verification-requests', 'Vendor Onboarding', UserCheck, navBadges.vendors)}
                   {hasPermission('quotations', 'view') &&
-                    renderNavItem('sourcing-rfq', '/admin/quotations?tab=rfq', 'Sourcing & RFQ', Layers, navBadges.quotations)}
-                  {hasPermission('quotations', 'view') &&
-                    renderNavItem('vendor-quotations', '/admin/vendor-quotations', 'Vendor Quotations', DollarSign)}
+                    renderNavItem('sourcing-rfq', '/admin/quotations?tab=rfq', 'Sourcing & Quotes', Layers, navBadges.quotations)}
                   {hasPermission('fleet', 'view') &&
-                    renderNavItem('fleet', '/admin/fleet', 'Fleet & Vehicles', Truck)}
+                    renderNavItem('fleet', '/admin/fleet', 'Vehicles', Truck)}
                   {hasPermission('drivers', 'view') &&
                     renderNavItem('drivers', '/admin/drivers', 'Drivers', Users, navBadges.drivers)}
-                  {hasPermission('fleet', 'view') &&
-                    renderNavItem('fleet-assignment', '/admin/fleet/tie-up-approval', 'Vehicle & Driver Assignment', ShieldCheck)}
                   {hasPermission('payments', 'view') &&
-                    renderNavItem('vendor-payments', '/admin/payments?tab=vendor', 'Vendor Payments & Settlements', IndianRupee)}
+                    renderNavItem('vendor-payments', '/admin/payments?tab=vendor', 'Vendor Settlements', IndianRupee)}
                 </>
               )}
             </div>
           )}
 
           {/* ══════════════════════════════════════════════════════════════════════════
-              D. TRIP OPERATIONS
+              4. TRIP EXECUTION (Clearance -> Tracking -> Weighbridge -> POD -> Exceptions)
              ══════════════════════════════════════════════════════════════════════════ */}
           {(hasPermission('documents', 'view') ||
             hasPermission('tracking', 'view') ||
             hasPermission('weighbridge', 'view') ||
-            hasPermission('pod', 'view')) && (
+            hasPermission('pod', 'view') ||
+            hasPermission('communications', 'view')) && (
             <div className="nav-section-group">
-              {renderSectionHeader('operations', 'TRIP OPERATIONS', 'D')}
+              {renderSectionHeader('operations', 'TRIP EXECUTION', '4')}
               {(!collapsedSections.operations || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {hasPermission('documents', 'view') &&
-                    renderNavItem('documents', '/admin/documents', 'Pre-Trip & Document Verification', ShieldCheck, navBadges.documents)}
+                    renderNavItem('documents', '/admin/documents', 'Pre-Trip Clearance', ShieldCheck, navBadges.documents)}
                   {hasPermission('tracking', 'view') &&
                     renderNavItem('tracking', '/admin/tracking', 'Trip Tracking', Compass)}
                   {hasPermission('weighbridge', 'view') &&
-                    renderNavItem('weighbridge', '/admin/weighbridge', 'Weighbridge & Freight Bills', Scale)}
+                    renderNavItem('weighbridge', '/admin/weighbridge', 'Weighbridge & Bills', Scale)}
                   {hasPermission('pod', 'view') &&
-                    renderNavItem('pod', '/admin/pod', 'POD & Trip Closure', CheckSquare, navBadges.pod)}
-                </>
-              )}
-            </div>
-          )}
-
-          {/* ══════════════════════════════════════════════════════════════════════════
-              E. EXCEPTIONS & COMMUNICATIONS
-             ══════════════════════════════════════════════════════════════════════════ */}
-          {(hasPermission('exceptions', 'view') || hasPermission('communications', 'view')) && (
-            <div className="nav-section-group">
-              {renderSectionHeader('exceptions', 'EXCEPTIONS & SUPPORT', 'E')}
-              {(!collapsedSections.exceptions || (desktopCollapsed && !isSmallScreen)) && (
-                <>
-                  {hasPermission('exceptions', 'view') &&
-                    renderNavItem('exceptions', '/admin/exceptions', 'Exceptions', AlertTriangle, navBadges.exceptions)}
+                    renderNavItem('pod', '/admin/pod', 'POD & Closure', CheckSquare, navBadges.pod)}
                   {hasPermission('communications', 'view') &&
                     renderNavItem('communications', '/admin/communications', 'Communications', MessageSquare, unreadChatCount)}
-                  {renderNavItem('notifications', '#notifications', 'Notifications', Bell, unreadNotifCount)}
                 </>
               )}
             </div>
           )}
 
           {/* ══════════════════════════════════════════════════════════════════════════
-              F. REPORTS & ANALYTICS
+              5. REPORTS & SYSTEM (Analytics + Access)
              ══════════════════════════════════════════════════════════════════════════ */}
           {(hasPermission('reports', 'view') || adminProfile?.role === 'SUPER_ADMIN') && (
             <div className="nav-section-group">
-              {renderSectionHeader('reports', 'REPORTS & ANALYTICS', 'F')}
+              {renderSectionHeader('reports', 'REPORTS & SYSTEM', '5')}
               {(!collapsedSections.reports || (desktopCollapsed && !isSmallScreen)) && (
                 <>
                   {hasPermission('reports', 'view') &&
                     renderNavItem('reports', '/admin/reports', 'Reports & Analytics', BarChart3)}
-                  {(adminProfile?.role === 'SUPER_ADMIN' || hasPermission('reports', 'view')) &&
-                    renderNavItem('superadmin/analytics', '/admin/superadmin/analytics', 'Commercial Analytics', TrendingUp)}
-                </>
-              )}
-            </div>
-          )}
-
-          {/* ══════════════════════════════════════════════════════════════════════════
-              G. ACCESS & CONFIGURATION
-             ══════════════════════════════════════════════════════════════════════════ */}
-          {/* Section: Settings (Super Admin Only) */}
-          {adminProfile?.role === 'SUPER_ADMIN' && (
-            <div className="nav-section-group">
-              {renderSectionHeader('access', 'ACCESS & CONFIG', 'G')}
-              {(!collapsedSections.access || (desktopCollapsed && !isSmallScreen)) && (
-                <>
-                  {renderNavItem('superadmin/users', '/admin/superadmin/users', 'Users & Permissions', Users)}
-                  {renderNavItem('superadmin/rbac', '/admin/superadmin/rbac', 'RBAC Roles', Shield)}
-                  {renderNavItem('settings', '/admin/settings', 'System Settings', Settings)}
-                  {renderNavItem('superadmin/system-parameters', '/admin/superadmin/system-parameters', 'System Parameters', Sliders)}
-                </>
-              )}
-            </div>
-          )}
-
-          {/* ══════════════════════════════════════════════════════════════════════════
-              H. SUPER ADMIN
-             ══════════════════════════════════════════════════════════════════════════ */}
-          {adminProfile?.role === 'SUPER_ADMIN' && (
-            <div className="nav-section-group">
-              {renderSectionHeader('superadmin', 'SUPER ADMIN', 'H')}
-              {(!collapsedSections.superadmin || (desktopCollapsed && !isSmallScreen)) && (
-                <>
-                  {renderNavItem('superadmin/admin-users', '/admin/superadmin/users', 'Admin Users', Users)}
-                  {renderNavItem('superadmin/audit-logs', '/admin/superadmin/audit-logs', 'Audit Logs', FileText)}
+                  {adminProfile?.role === 'SUPER_ADMIN' && (
+                    <>
+                      {renderNavItem('superadmin/users', '/admin/superadmin/users', 'Users & Roles', Users)}
+                      {renderNavItem('settings', '/admin/settings', 'System Settings', Settings)}
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -1277,19 +1230,6 @@ function AdminShell() {
 
         {/* Page content */}
         <div className="dashboard-content-area">
-          <HubNavigationHeader
-            badges={{
-              vendors: navBadges.vendors,
-              requirements: navBadges.requirements,
-              bookings: navBadges.bookings,
-              drivers: navBadges.drivers,
-              documents: navBadges.documents,
-              pod: navBadges.pod,
-              payments: navBadges.payments,
-              exceptions: navBadges.exceptions,
-              chats: unreadChatCount,
-            }}
-          />
           <ModuleErrorBoundary>
             <Suspense fallback={
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '400px', gap: '14px' }}>

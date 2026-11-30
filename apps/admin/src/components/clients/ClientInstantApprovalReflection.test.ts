@@ -84,7 +84,7 @@ describe('Instant Client Approval and Dashboard Reflection Integration', () => {
     });
 
     it('Client Dashboard Guard does not block verified approved sessions', () => {
-      expect(mobileAppCode).toContain("session?.accountStatus === 'APPROVED' && session?.isRegistrationComplete");
+      expect(mobileAppCode).toContain("session?.accountStatus === 'APPROVED' || (session as any)?.accountStatus === 'ACTIVE'");
       expect(mobileAppCode).toContain('clientService.getClientAccountStatus(checkPhone, true)');
     });
   });

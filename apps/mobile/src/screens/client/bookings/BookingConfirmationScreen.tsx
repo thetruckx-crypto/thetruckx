@@ -18,8 +18,6 @@ import {
   MapPin,
   ClipboardList,
 } from 'lucide-react-native';
-import { ScenicHeroBanner } from '../../../components/ScenicHeroBanner';
-import { BottomGoldWings } from '../../../components/BottomGoldWings';
 
 interface BookingConfirmationScreenProps {
   bookingId: string;
@@ -41,12 +39,6 @@ export const BookingConfirmationScreen: React.FC<
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.scrollContainer} bounces={false}>
-        {/* Scenic Hero Banner */}
-        <View style={styles.topWrap}>
-          <ScenicHeroBanner height={190} />
-          
-        </View>
-
         <View style={styles.contentWrap}>
           {/* Success Badge */}
           <View style={styles.badgeContainer}>
@@ -123,8 +115,6 @@ export const BookingConfirmationScreen: React.FC<
             <Home size={15} color="#64748B" />
             <Text style={styles.homeBtnText}>Return to Client Dashboard</Text>
           </TouchableOpacity>
-
-          <BottomGoldWings />
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -140,24 +130,14 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     backgroundColor: '#FFFFFF',
   },
-  topWrap: {
-    position: 'relative',
-    height: 190,
-  },
-  logoWrap: {
-    position: 'absolute',
-    top: 36,
-    left: 20,
-    zIndex: 10,
-  },
   contentWrap: {
     paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 24,
+    paddingTop: 28,
+    paddingBottom: 32,
     alignItems: 'center',
   },
   badgeContainer: {
-    marginTop: -42,
+    marginTop: 8,
     marginBottom: 16,
     alignItems: 'center',
   },

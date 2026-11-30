@@ -383,23 +383,35 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
         console.warn('Tier 1 Supabase client_quotes error:', quotesErr.message);
       }
 
-      // 2. Fetch vendor requests and vendor quotes for deep enrichment
-      const { data: vrData } = await supabase
-        .from('vendor_requests')
-        .select(`
-          id,
-          requirement_id,
-          vendor_id,
-          status,
-          deadline_at,
-          vendor_companies:vendor_companies(
+      // 2. Fetch vendor requests and vendor users for deep real-time enrichment
+      const [{ data: vrData }, { data: vuData }] = await Promise.all([
+        supabase
+          .from('vendor_requests')
+          .select(`
             id,
-            vendor_name,
-            vendor_code,
-            address,
-            status
-          )
-        `);
+            requirement_id,
+            vendor_id,
+            status,
+            deadline_at,
+            vendor_companies:vendor_companies(
+              id,
+              vendor_name,
+              vendor_code,
+              address,
+              status
+            )
+          `),
+        supabase
+          .from('vendor_users')
+          .select('vendor_id, full_name, mobile, email')
+      ]);
+
+      const vendorUserMap = new Map<string, any>();
+      (vuData || []).forEach((u: any) => {
+        if (u.vendor_id && !vendorUserMap.has(u.vendor_id)) {
+          vendorUserMap.set(u.vendor_id, u);
+        }
+      });
 
       const reqToVrMap = new Map<string, any[]>();
       (vrData || []).forEach((vr) => {
@@ -421,16 +433,17 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
           const selectedVr = relatedVrs.find((v) => v.status === 'SELECTED' || v.status === 'QUOTED') || relatedVrs[0];
           const vendorCompany = selectedVr?.vendor_companies;
           const vComp = Array.isArray(vendorCompany) ? vendorCompany[0] : vendorCompany;
-          const vendorName = vComp?.vendor_name || 'Assigned Logistics Carrier';
-          const vendorCode = vComp?.vendor_code || 'VND-2024-0089';
-          const addressParts = (vComp?.address || '').split(',');
-          const vendorCity = addressParts.length > 1 ? addressParts[addressParts.length - 2]?.trim() : (vComp?.city || 'Guwahati');
-          const vendorState = addressParts.length > 0 ? addressParts[addressParts.length - 1]?.trim().replace(/\d+/g, '').trim() : (vComp?.state || 'Assam');
-          const vendorPhone = vComp?.company_phone || vComp?.contact_phone || '—';
-          const vendorEmail = vComp?.company_email || vComp?.contact_email || 'dispatch@carrier.in';
+          const vUser = selectedVr?.vendor_id ? vendorUserMap.get(selectedVr.vendor_id) : null;
+          const vendorName = vComp?.vendor_name || 'Assigned Carrier';
+          const vendorCode = vComp?.vendor_code || (vComp?.id ? `VND-${String(vComp.id).slice(-6).toUpperCase()}` : '—');
+          const addressParts = (vComp?.address || '').split(',').map((s: string) => s.trim()).filter(Boolean);
+          const vendorCity = addressParts.length > 1 ? addressParts[addressParts.length - 2] : (vComp?.city || '—');
+          const vendorState = addressParts.length > 0 ? addressParts[addressParts.length - 1].replace(/\d+/g, '').trim() : (vComp?.state || '');
+          const vendorPhone = vUser?.mobile || vComp?.company_phone || vComp?.contact_phone || '—';
+          const vendorEmail = vUser?.email || vComp?.company_email || vComp?.contact_email || '—';
 
           const vendorInfoObj: VendorInfo = {
-            id: selectedVr?.vendor_id || 'v-assigned',
+            id: selectedVr?.vendor_id || '',
             vendor_name: vendorName,
             vendor_code: vendorCode,
             contact_phone: vendorPhone,
@@ -440,43 +453,69 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
             rating: 4.8
           };
 
-          const createdDate = new Date(q.created_at || Date.now());
+          const createdTs = q.created_at || new Date().toISOString();
           const quoteLogs: QuoteActivityLog[] = [
             {
-              id: `act-${q.id}-1`,
+              id: `act-${q.id}-created`,
               action: 'Draft Created',
-              actor: 'Operations Team',
-              timestamp: new Date(createdDate.getTime() - 3600000 * 2).toISOString(),
-              details: 'Initial pricing worksheet initialized from RFQ responses.'
+              actor: 'Commercial Desk',
+              timestamp: createdTs,
+              details: 'Pricing worksheet initialized from RFQ responses.'
             },
             {
-              id: `act-${q.id}-2`,
+              id: `act-${q.id}-vendor`,
               action: 'Vendor Quote Selected',
               actor: vendorName,
-              timestamp: new Date(createdDate.getTime() - 1800000).toISOString(),
+              timestamp: createdTs,
               details: `Selected base carrier quote of ${formatCurrency(vCost)}.`
             },
             {
-              id: `act-${q.id}-3`,
+              id: `act-${q.id}-calc`,
               action: 'Quote Calculated',
               actor: 'Commercial Lead',
-              timestamp: createdDate.toISOString(),
-              details: `Applied margin of ${formatCurrency(marginVal)} + 18% GST.`
+              timestamp: q.updated_at || createdTs,
+              details: `Applied margin of ${formatCurrency(marginVal)} + ${gstPct}% GST = ${formatCurrency(grandTotalVal)}.`
             }
           ];
+          if (q.issued_at || q.sent_at || q.status === 'ISSUED' || q.status === 'SENT' || q.status === 'PENDING_ACCEPTANCE') {
+            quoteLogs.push({
+              id: `act-${q.id}-issued`,
+              action: 'Quote Issued to Client',
+              actor: 'Admin Portal',
+              timestamp: q.issued_at || q.sent_at || q.updated_at || createdTs,
+              details: `Commercial quotation ${q.quote_number || q.id} dispatched to client.`
+            });
+          }
+          if (q.status === 'ACCEPTED') {
+            quoteLogs.push({
+              id: `act-${q.id}-accepted`,
+              action: 'Client Accepted Quote',
+              actor: req.client_company?.company_name || 'Client',
+              timestamp: q.accepted_at || q.updated_at || createdTs,
+              details: 'Quotation accepted; ready for booking conversion.'
+            });
+          } else if (q.status === 'REJECTED') {
+            quoteLogs.push({
+              id: `act-${q.id}-rejected`,
+              action: 'Client Declined Quote',
+              actor: req.client_company?.company_name || 'Client',
+              timestamp: q.rejected_at || q.updated_at || createdTs,
+              details: q.rejection_reason || 'Quotation declined by client.'
+            });
+          }
 
           return {
             id: q.id,
-            quote_number: q.quote_number || `QT-${new Date(q.created_at).getFullYear()}${String(new Date(q.created_at).getMonth() + 1).padStart(2, '0')}-${String(q.id).slice(-4).toUpperCase()}`,
+            quote_number: q.quote_number || `QT-${new Date(createdTs).getFullYear()}${String(new Date(createdTs).getMonth() + 1).padStart(2, '0')}-${String(q.id).slice(-4).toUpperCase()}`,
             requirement_id: q.requirement_id,
             version: q.version || 1,
             vendor_base_cost: vCost,
             admin_margin: marginVal,
-            margin_percent: vCost > 0 ? Number(((marginVal / vCost) * 100).toFixed(1)) : 10,
+            margin_percent: vCost > 0 ? Number(((marginVal / vCost) * 100).toFixed(1)) : 0,
             gst_rate_percent: gstPct,
             gst_amount: gstVal,
             total_client_amount: grandTotalVal,
-            validity_expires_at: q.validity_expires_at || new Date(Date.now() + 86400000 * 7).toISOString(),
+            validity_expires_at: q.validity_expires_at || new Date(new Date(createdTs).getTime() + 86400000 * 7).toISOString(),
             status: (q.status === 'PENDING_ACCEPTANCE' || q.status === 'SENT' ? 'ISSUED' : q.status) || 'DRAFT',
             created_at: q.created_at,
             updated_at: q.updated_at,
@@ -486,29 +525,29 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
             charge_lines: q.charge_lines || [],
             gst_applicable: gstPct > 0,
             gst_rate: gstPct,
-            payment_terms: '50% Advance on loading, 50% on Delivery',
-            inclusions: ['Fuel Surcharge included', 'Toll & Highway taxes included', 'Transit Insurance coverage'],
-            exclusions: ['Detention charges beyond 24 hours (₹2,500/day)', 'Multiple point loading/unloading'],
-            notes: 'Standard transit duration 48-72 hours. All rates valid for 7 days.',
+            payment_terms: q.payment_terms || 'Standard Freight Terms',
+            inclusions: q.inclusions || [],
+            exclusions: q.exclusions || [],
+            notes: q.notes || '',
             requirement: {
               id: req.id || q.requirement_id,
-              requirement_reference: req.requirement_reference || req.id || q.requirement_id,
+              requirement_reference: req.requirement_code || req.requirement_reference || req.id || q.requirement_id,
               client_id: req.client_id || '',
-              pickup_address: req.pickup_address || req.origin || 'Kolkata, West Bengal',
-              destination_address: req.destination_address || req.destination || 'Guwahati, Assam',
-              vehicle_type: req.vehicle_type || '32 FT MXL Container',
-              material_type: req.material_type || 'FMCG / Industrial Cargo',
-              cargo_description: req.cargo_description || 'Packaged Freight',
-              required_capacity_mt: req.required_capacity_mt || 14.5,
+              pickup_address: req.pickup_address || req.origin || '—',
+              destination_address: req.destination_address || req.destination || '—',
+              vehicle_type: req.vehicle_type || 'Commercial Carrier',
+              material_type: req.material_type || 'Cargo',
+              cargo_description: req.cargo_description || '',
+              required_capacity_mt: req.required_capacity_mt || 0,
               status: req.status || 'QUOTED',
               created_at: req.created_at || q.created_at,
               client_company: req.client_company || {
-                company_name: 'Tata Steel Ltd',
-                client_code: 'CLI-0012',
-                contact_phone: '+91 98300 12345',
-                contact_email: 'logistics@tatasteel.com',
-                city: 'Kolkata',
-                state: 'West Bengal'
+                company_name: 'Registered Client',
+                client_code: '—',
+                contact_phone: '—',
+                contact_email: '—',
+                city: '—',
+                state: ''
               }
             },
             vendor_info: vendorInfoObj,
@@ -648,6 +687,18 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
 
   useEffect(() => {
     loadData();
+
+    const channel = supabase
+      .channel('pricing_module_realtime_sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'client_quotes' }, () => loadData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_quotations' }, () => loadData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_requests' }, () => loadData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requirements' }, () => loadData())
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [loadData]);
 
   // Client dropdown options
@@ -2080,14 +2131,14 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
                       </td>
 
                       {/* Route */}
-                      <td style={{ padding: '14px 16px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#0F172A', fontWeight: 600, marginBottom: '2px' }}>
-                          <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#F05A22' }} />
-                          <span>{q.requirement?.pickup_address}</span>
+                      <td style={{ padding: '14px 16px', minWidth: '230px' }}>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '12px', color: '#0F172A', fontWeight: 600, marginBottom: '4px', lineHeight: 1.4 }}>
+                          <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#F05A22', flexShrink: 0, marginTop: '4px' }} />
+                          <span style={{ wordBreak: 'break-word' }}>{q.requirement?.pickup_address || '—'}</span>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#64748B' }}>
-                          <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#0284C7' }} />
-                          <span>{q.requirement?.destination_address}</span>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '12px', color: '#475569', lineHeight: 1.4 }}>
+                          <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#0284C7', flexShrink: 0, marginTop: '4px' }} />
+                          <span style={{ wordBreak: 'break-word' }}>{q.requirement?.destination_address || '—'}</span>
                         </div>
                       </td>
 
@@ -2572,7 +2623,7 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
                     </span>
                   </div>
                   <div style={{ fontSize: '11.5px', color: '#64748B' }}>
-                    {activeSelectedQuote.vendor_info?.vendor_code || 'VND-2024-0089'}
+                    {activeSelectedQuote.vendor_info?.vendor_code || '—'}
                   </div>
                 </div>
               </div>
@@ -2586,20 +2637,24 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#334155' }}>
                 <MapPin size={14} color="#64748B" />
-                <span>{activeSelectedQuote.vendor_info?.city || 'Guwahati'}, {activeSelectedQuote.vendor_info?.state || 'Assam'}</span>
+                <span>
+                  {[activeSelectedQuote.vendor_info?.city, activeSelectedQuote.vendor_info?.state]
+                    .filter((p) => p && p !== '—')
+                    .join(', ') || '—'}
+                </span>
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#334155' }}>
                 <Mail size={14} color="#64748B" />
-                <span>{activeSelectedQuote.vendor_info?.contact_email || 'dispatch@carrier.in'}</span>
+                <span style={{ wordBreak: 'break-all' }}>{activeSelectedQuote.vendor_info?.contact_email || '—'}</span>
               </div>
 
               <div style={{ height: '1px', backgroundColor: '#F1F5F9', margin: '4px 0' }} />
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '12.5px', color: '#64748B' }}>Source RFQ:</span>
-                <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', fontFamily: 'monospace' }}>
-                  RFQ-{activeSelectedQuote.requirement_id.slice(-6).toUpperCase()}
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A', fontFamily: 'monospace' }}>
+                  {activeSelectedQuote.requirement?.requirement_reference || activeSelectedQuote.requirement_id}
                 </span>
               </div>
 

@@ -25,15 +25,19 @@ import {
   Filter,
   Scale,
   AlertCircle,
+  Eye,
+  ArrowRight,
 } from 'lucide-react-native';
 import { vendorService } from '../../../services/vendorService';
 import { formatDisplayId } from '../../../utils/idGenerator';
 import { VendorBottomNavBar, VendorNavTab } from '../../../components/VendorBottomNavBar';
+import { supabase } from '../../../supabase';
 
 interface VendorRequirementsScreenProps {
   vendorId?: string;
   onBack: () => void;
   onSelectRequirement: (reqId: string) => void;
+  onSubmitQuote?: (req: any) => void;
   onContinueRegistration?: () => void;
   onSelectNavTab?: (tab: VendorNavTab) => void;
 }
@@ -42,6 +46,7 @@ export const VendorRequirementsScreen: React.FC<VendorRequirementsScreenProps> =
   vendorId,
   onBack,
   onSelectRequirement,
+  onSubmitQuote,
   onContinueRegistration,
   onSelectNavTab,
 }) => {
@@ -77,7 +82,21 @@ export const VendorRequirementsScreen: React.FC<VendorRequirementsScreenProps> =
 
   useEffect(() => {
     loadRequirements();
-  }, [loadRequirements]);
+
+    const channel = supabase
+      .channel(`vendor-available-loads-${vendorId || 'all'}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_requests' }, () => {
+        loadRequirements();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requirements' }, () => {
+        loadRequirements();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel).catch(() => {});
+    };
+  }, [loadRequirements, vendorId]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -381,93 +400,151 @@ export const VendorRequirementsScreen: React.FC<VendorRequirementsScreenProps> =
             {filteredRequirements.map((req, idx) => {
               const rfqNum = getRfqDisplayNumber(req, idx);
               const badge = getStatusBadge(req, idx);
-              const deadline = formatBidDeadline(req.loadingDatetime);
+              const deadline = formatBidDeadline(req.deadlineAt || req.loadingDatetime);
               const pickupDateStr = formatPickupDate(req.loadingDatetime);
 
-              const originCity = req.pickupAddress?.split(',')[0]?.trim() || req.origin || 'Pickup Location';
-              const destCity = req.destinationAddress?.split(',')[0]?.trim() || req.destination || 'Delivery Terminal';
+              const buildFullAddr = (addr?: string, city?: string, state?: string, pin?: string) => {
+                const base = (addr || '').trim();
+                const lower = base.toLowerCase();
+                const extras = [city, state, pin]
+                  .map((p) => (p ? String(p).trim() : ''))
+                  .filter((p) => p && !lower.includes(p.toLowerCase()));
+                return [base, ...extras].filter(Boolean).join(', ');
+              };
+
+              const originFull =
+                buildFullAddr(req.pickupAddress, req.pickupCity, req.pickupState, req.pickupPincode) ||
+                req.origin ||
+                'Pickup Address';
+              const destFull =
+                buildFullAddr(req.destinationAddress, req.destinationCity, req.destinationState, req.destinationPincode) ||
+                req.destination ||
+                'Delivery Address';
               const material = req.materialType || 'Industrial Cargo';
-              const vehicleType = req.vehicleType || 'Truck (32 ft)';
-              const capacity = req.requiredCapacityMt || 20;
+              const vehicleType = req.vehicleType || 'Commercial Carrier';
+              const vehiclesCount = req.vehiclesCount || 1;
+              const capacity = req.requiredCapacityMt ?? 0;
 
               return (
                 <View key={req.id || idx} style={styles.loadCard}>
-                  {/* Top Row: RFQ Number, Status Pill, Bid Deadline */}
+                  {/* 1. Top Header Row: RFQ Number + Status Pill on Left, Capacity Badge on Right */}
                   <View style={styles.cardHeaderRow}>
                     <View style={styles.rfqLeftCluster}>
                       <View style={styles.boxIconWrap}>
-                        <Package size={18} color="#F15A24" />
+                        <Package size={16} color="#F15A24" />
                       </View>
-                      <Text style={styles.rfqIdText}>{rfqNum}</Text>
+                      <Text style={styles.rfqIdText} numberOfLines={1}>
+                        {rfqNum}
+                      </Text>
+                    </View>
+
+                    <View style={styles.headerRightCluster}>
                       <View style={[styles.statusPill, { backgroundColor: badge.bg }]}>
                         <Text style={[styles.statusPillText, { color: badge.color }]}>{badge.text}</Text>
                       </View>
+                      <View style={styles.capacityPill}>
+                        <Text style={styles.capacityPillText}>{capacity} MT</Text>
+                      </View>
                     </View>
+                  </View>
 
+                  {/* 2. Cargo Title + Bid Deadline Bar */}
+                  <View style={styles.titleDeadlineRow}>
+                    <Text style={styles.materialTitle}>{material}</Text>
                     <View style={styles.deadlineCluster}>
-                      <Clock size={13} color="#F15A24" />
-                      <View style={{ alignItems: 'flex-end' }}>
-                        <Text style={styles.bidTillLabel}>Bid till</Text>
-                        <Text style={styles.bidTillValue}>{deadline}</Text>
+                      <Clock size={12} color="#F15A24" />
+                      <Text style={styles.bidTillLabel}>Bid till:</Text>
+                      <Text style={styles.bidTillValue}>{deadline}</Text>
+                    </View>
+                  </View>
+
+                  {/* 3. Structured Vertical Route Timeline (Complete Pickup & Dropping Point) */}
+                  <View style={styles.routeTimelineBox}>
+                    {/* Pickup */}
+                    <View style={styles.timelineNodeRow}>
+                      <View style={styles.timelineIndicatorCol}>
+                        <View style={styles.pickupDotOuter}>
+                          <View style={styles.pickupDotInner} />
+                        </View>
+                        <View style={styles.timelineConnectorLine} />
+                      </View>
+                      <View style={styles.timelineContentCol}>
+                        <Text style={styles.timelinePickupLabel}>PICKUP POINT</Text>
+                        <Text style={styles.cityNameText}>{originFull}</Text>
+                      </View>
+                    </View>
+
+                    {/* Delivery */}
+                    <View style={styles.timelineNodeRow}>
+                      <View style={styles.timelineIndicatorCol}>
+                        <MapPin size={15} color="#0284C7" strokeWidth={2.4} />
+                      </View>
+                      <View style={[styles.timelineContentCol, { paddingBottom: 0 }]}>
+                        <Text style={styles.timelineDropLabel}>DROPPING POINT</Text>
+                        <Text style={styles.cityNameText}>{destFull}</Text>
                       </View>
                     </View>
                   </View>
 
-                  {/* Cargo Subtitle */}
-                  <Text style={styles.materialTitle}>{material}</Text>
-
-                  {/* Route Row: Origin ---> Destination */}
-                  <View style={styles.routeRow}>
-                    {/* Origin */}
-                    <View style={styles.locationNode}>
-                      <MapPin size={16} color="#FF5A1F" style={{ marginTop: 2 }} />
-                      <View>
-                        <Text style={styles.cityNameText}>{originCity}</Text>
-                        <Text style={styles.locationTypeLabel}>Pickup</Text>
+                  {/* 4. 3-Column Spec Chips Grid */}
+                  <View style={styles.specChipsWrap}>
+                    <View style={styles.specChipCard}>
+                      <Truck size={15} color="#F15A24" />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.specChipValue} numberOfLines={1}>
+                          {vehiclesCount} × {vehicleType}
+                        </Text>
+                        <Text style={styles.specChipLabel}>Vehicles</Text>
                       </View>
                     </View>
 
-                    {/* Connecting Dashed Arrow */}
-                    <View style={styles.routeArrowCluster}>
-                      <Text style={styles.dashedArrowText}>- - - →</Text>
+                    <View style={styles.specChipCard}>
+                      <Scale size={15} color="#0284C7" />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.specChipValue} numberOfLines={1}>
+                          {capacity} MT
+                        </Text>
+                        <Text style={styles.specChipLabel}>Total Load</Text>
+                      </View>
                     </View>
 
-                    {/* Destination */}
-                    <View style={styles.locationNode}>
-                      <MapPin size={16} color="#168BEE" style={{ marginTop: 2 }} />
-                      <View>
-                        <Text style={styles.cityNameText}>{destCity}</Text>
-                        <Text style={styles.locationTypeLabel}>Delivery</Text>
+                    <View style={styles.specChipCard}>
+                      <Calendar size={15} color="#16A34A" />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.specChipValue} numberOfLines={1}>
+                          {pickupDateStr}
+                        </Text>
+                        <Text style={styles.specChipLabel}>Loading</Text>
                       </View>
                     </View>
                   </View>
 
-                  {/* Bottom Details Row: Truck, Weight, Date & View Details Button */}
-                  <View style={styles.detailsRow}>
-                    <View style={styles.specChipsWrap}>
-                      <View style={styles.specChip}>
-                        <Truck size={14} color="#667085" />
-                        <Text style={styles.specChipText}>{vehicleType}</Text>
-                      </View>
-
-                      <View style={styles.specChip}>
-                        <Scale size={14} color="#667085" />
-                        <Text style={styles.specChipText}>{capacity} MT</Text>
-                      </View>
-
-                      <View style={styles.specChip}>
-                        <Calendar size={14} color="#667085" />
-                        <Text style={styles.specChipText}>{pickupDateStr}</Text>
-                      </View>
-                    </View>
-
+                  {/* 5. Dedicated Equal-Split 50/50 Action Buttons Row */}
+                  <View style={styles.actionButtonsRow}>
                     <TouchableOpacity
-                      style={styles.viewDetailsBtn}
+                      style={styles.viewDetailsSecondaryBtn}
                       onPress={() => onSelectRequirement(req.id)}
                       activeOpacity={0.85}
+                      accessibilityLabel="View Complete RFQ Details"
                     >
-                      <Text style={styles.viewDetailsBtnText}>View Details</Text>
-                      <ChevronRight size={14} color="#FFFFFF" />
+                      <Eye size={14} color="#0F172A" strokeWidth={2.2} />
+                      <Text style={styles.viewDetailsSecondaryText}>View Details</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.submitQuotePrimaryBtn}
+                      onPress={() => {
+                        if (onSubmitQuote) {
+                          onSubmitQuote(req);
+                        } else {
+                          onSelectRequirement(req.id);
+                        }
+                      }}
+                      activeOpacity={0.85}
+                      accessibilityLabel="Submit Quotation"
+                    >
+                      <Text style={styles.submitQuotePrimaryText}>Submit Quote</Text>
+                      <ArrowRight size={14} color="#FFFFFF" strokeWidth={2.5} />
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -664,129 +741,220 @@ const styles = StyleSheet.create({
   cardHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 6,
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
   },
   rfqLeftCluster: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  headerRightCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
-    flexWrap: 'wrap',
   },
   boxIconWrap: {
     width: 28,
     height: 28,
-    borderRadius: 6,
+    borderRadius: 7,
     backgroundColor: '#FFF4EE',
     alignItems: 'center',
     justifyContent: 'center',
   },
   rfqIdText: {
-    fontSize: 14,
+    fontSize: 12.5,
     fontWeight: '800',
-    color: '#172B4D',
+    color: '#0F172A',
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+    flexShrink: 1,
   },
   statusPill: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 6,
   },
   statusPillText: {
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '800',
+  },
+  capacityPill: {
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  capacityPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#C2410C',
+  },
+  titleDeadlineRow: {
+    marginBottom: 12,
+  },
+  materialTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 4,
+    letterSpacing: -0.2,
   },
   deadlineCluster: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
   },
   bidTillLabel: {
-    fontSize: 9,
-    color: '#667085',
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '600',
   },
   bidTillValue: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
-    color: '#F15A24',
+    color: '#EA580C',
   },
-  materialTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#667085',
-    marginBottom: 12,
-    marginLeft: 34,
-  },
-  /* Route */
-  routeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#FAFCFE',
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 12,
+  /* Vertical Route Timeline Box */
+  routeTimelineBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#EEF2F6',
+    borderColor: '#E2E8F0',
+    padding: 12,
+    marginBottom: 12,
   },
-  locationNode: {
+  timelineNodeRow: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  timelineIndicatorCol: {
+    width: 18,
     alignItems: 'center',
-    gap: 6,
+    paddingTop: 3,
+  },
+  pickupDotOuter: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#FFEDD5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickupDotInner: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FF5A1F',
+  },
+  timelineConnectorLine: {
+    width: 2,
+    minHeight: 22,
     flex: 1,
+    backgroundColor: '#CBD5E1',
+    marginVertical: 3,
+  },
+  timelineContentCol: {
+    flex: 1,
+    paddingBottom: 12,
+  },
+  timelinePickupLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#EA580C',
+    letterSpacing: 0.6,
+    marginBottom: 2,
+  },
+  timelineDropLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#0284C7',
+    letterSpacing: 0.6,
+    marginBottom: 2,
   },
   cityNameText: {
     fontSize: 13,
-    fontWeight: '800',
-    color: '#172B4D',
+    fontWeight: '600',
+    color: '#0F172A',
+    lineHeight: 18,
   },
-  locationTypeLabel: {
-    fontSize: 10,
-    color: '#667085',
-  },
-  routeArrowCluster: {
-    paddingHorizontal: 6,
-  },
-  dashedArrowText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#94A3B8',
-    letterSpacing: 1,
-  },
-  /* Bottom details row */
-  detailsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
+  /* 3-Column Spec Chips Grid */
   specChipsWrap: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'stretch',
     gap: 8,
-    flexWrap: 'wrap',
+    marginBottom: 14,
   },
-  specChip: {
+  specChipCard: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#EEF2F6',
+    paddingHorizontal: 8,
+    paddingVertical: 8,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
   },
-  specChipText: {
-    fontSize: 11,
-    color: '#667085',
+  specChipValue: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  specChipLabel: {
+    fontSize: 10,
+    color: '#64748B',
     fontWeight: '500',
+    marginTop: 1,
   },
-  viewDetailsBtn: {
+  /* Equal-Split Action Buttons Row */
+  actionButtonsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#F15A24',
-    paddingVertical: 7,
-    paddingHorizontal: 14,
-    borderRadius: 8,
+    gap: 10,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
   },
-  viewDetailsBtnText: {
-    fontSize: 12,
+  viewDetailsSecondaryBtn: {
+    flex: 1,
+    height: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+  },
+  viewDetailsSecondaryText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  submitQuotePrimaryBtn: {
+    flex: 1,
+    height: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#F15A24',
+    borderRadius: 10,
+    shadowColor: '#F15A24',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
+    elevation: 3,
+  },
+  submitQuotePrimaryText: {
+    fontSize: 13,
     fontWeight: '700',
     color: '#FFFFFF',
   },

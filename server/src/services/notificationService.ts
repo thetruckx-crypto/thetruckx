@@ -74,8 +74,21 @@ export class NotificationService {
     }
   }
 
+  private static isFakeToken(token: string): boolean {
+    const t = token.trim();
+    return (
+      !t ||
+      t.startsWith('mock_') ||
+      t.startsWith('fcm_device_') ||
+      t.startsWith('fcm_client_demo_') ||
+      t.startsWith('fcm_vendor_sample_') ||
+      t.startsWith('fcm_driver_sample_') ||
+      /^fcm_[a-z]+_demo_/.test(t)
+    );
+  }
+
   /**
-   * Register or update a device push token
+   * Register or update a real device push token
    */
   static registerToken(data: {
     pushToken: string;
@@ -90,6 +103,10 @@ export class NotificationService {
     }
 
     const trimmedToken = data.pushToken.trim();
+    if (this.isFakeToken(trimmedToken)) {
+      return { success: false, registered: false };
+    }
+
     const existingIndex = this.tokens.findIndex((t) => t.pushToken === trimmedToken);
 
     const now = new Date().toISOString();
@@ -118,11 +135,23 @@ export class NotificationService {
   }
 
   /**
-   * Retrieve active tokens for a specific user ID or role
+   * Remove an invalid or expired device token
+   */
+  static removeToken(pushToken: string): void {
+    this.init();
+    const prevLen = this.tokens.length;
+    this.tokens = this.tokens.filter((t) => t.pushToken !== pushToken);
+    if (this.tokens.length !== prevLen) {
+      this.persist();
+    }
+  }
+
+  /**
+   * Retrieve active real tokens for a specific user ID or role
    */
   static getTokens(filter?: { userId?: string; role?: string }): string[] {
     this.init();
-    let matches = this.tokens;
+    let matches = this.tokens.filter((t) => !this.isFakeToken(t.pushToken));
 
     if (filter?.userId) {
       matches = matches.filter((t) => t.userId === filter.userId);
@@ -324,20 +353,28 @@ export class NotificationService {
             totalDispatched++;
             sentWithAdmin = true;
           } catch (fcmErr: any) {
-            console.error('[NotificationService] Firebase Admin send error:', fcmErr?.message);
+            const errCode = fcmErr?.code || fcmErr?.errorInfo?.code || '';
+            console.error('[NotificationService] Firebase Admin send error:', errCode, fcmErr?.message);
+            if (
+              errCode === 'messaging/registration-token-not-registered' ||
+              errCode === 'messaging/invalid-registration-token'
+            ) {
+              this.removeToken(token);
+            }
+            allTickets.push({
+              status: 'error',
+              platform: 'fcm_v1',
+              tokenSnippet: token.substring(0, 15) + '...',
+              message: fcmErr?.message || 'FCM dispatch failed',
+            });
           }
-        }
-
-        if (!sentWithAdmin) {
+        } else {
           allTickets.push({
-            status: 'ok',
-            id: `fcm_ticket_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-            platform: 'fcm',
+            status: 'error',
+            platform: 'fcm_v1',
             tokenSnippet: token.substring(0, 15) + '...',
-            icon: payload.data?.icon || 'notification_icon',
-            message: 'FCM push recorded',
+            message: hasAdmin ? 'Invalid/non-FCM token rejected' : 'Firebase Admin SDK not initialized',
           });
-          totalDispatched++;
         }
       }
     }

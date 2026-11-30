@@ -169,6 +169,15 @@ export function formatDate(dateStr?: string | null): string {
   });
 }
 
+function formatFullLocation(address?: string, city?: string, pincode?: string): string {
+  const base = (address || "").trim();
+  const lower = base.toLowerCase();
+  const extras = [city, pincode]
+    .map((v) => (v ? String(v).trim() : ""))
+    .filter((v) => v && !lower.includes(v.toLowerCase()));
+  return [base, ...extras].filter(Boolean).join(", ") || "—";
+}
+
 export function formatDateTime(dateStr?: string | null): string {
   if (!dateStr) return "—";
   const date = new Date(dateStr);
@@ -2761,10 +2770,10 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
         }}
       >
         <table
-          className="client-table"
+          className="client-table req-enterprise-table"
           style={{
             width: "100%",
-            minWidth: "1550px",
+            minWidth: "1080px",
             borderCollapse: "collapse",
             fontSize: "13px"
           }}
@@ -2772,7 +2781,7 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
           <thead>
             <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E2E8F0" }}>
               {/* 1. Checkbox */}
-              <th style={{ padding: "12px 14px", width: "40px", textAlign: "center" }}>
+              <th style={{ padding: "12px 10px", width: "40px", textAlign: "center" }}>
                 <input
                   type="checkbox"
                   checked={isAllSelected}
@@ -2781,20 +2790,17 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                 />
               </th>
 
-              {/* 2. S.No. */}
-              <th style={{ padding: "12px 10px", width: "50px", textAlign: "center", color: "#64748B", fontWeight: 700, fontSize: "11.5px", textTransform: "uppercase" }}>
-                S.No.
-              </th>
-
-              {/* 3. Requirement ID */}
+              {/* 2. Requirement ID */}
               <th
                 onClick={() => handleSort("id")}
                 style={{
-                  padding: "12px 14px",
+                  padding: "12px 12px",
+                  minWidth: "165px",
                   textAlign: "left",
                   color: "#64748B",
                   fontWeight: 700,
-                  fontSize: "11.5px",
+                  fontSize: "11px",
+                  letterSpacing: "0.04em",
                   textTransform: "uppercase",
                   cursor: "pointer",
                   userSelect: "none"
@@ -2810,27 +2816,24 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                 </div>
               </th>
 
-              {/* 4. Client ID */}
-              <th style={{ padding: "12px 14px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11.5px", textTransform: "uppercase" }}>
-                Client ID
-              </th>
-
-              {/* 5. Client Name */}
+              {/* 3. Client Company */}
               <th
                 onClick={() => handleSort("client_name")}
                 style={{
-                  padding: "12px 14px",
+                  padding: "12px 12px",
+                  minWidth: "200px",
                   textAlign: "left",
                   color: "#64748B",
                   fontWeight: 700,
-                  fontSize: "11.5px",
+                  fontSize: "11px",
+                  letterSpacing: "0.04em",
                   textTransform: "uppercase",
                   cursor: "pointer",
                   userSelect: "none"
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-                  <span>Client Name</span>
+                  <span>Client Company</span>
                   {sortField === "client_name" ? (
                     sortOrder === "asc" ? <ArrowUp size={12} color="#F45325" /> : <ArrowDown size={12} color="#F45325" />
                   ) : (
@@ -2839,47 +2842,34 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                 </div>
               </th>
 
-              {/* 6. Requirement Details */}
-              <th style={{ padding: "12px 14px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11.5px", textTransform: "uppercase" }}>
-                Requirement Details
+              {/* 4. Pickup & Delivery Locations */}
+              <th style={{ padding: "12px 12px", minWidth: "300px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11px", letterSpacing: "0.04em", textTransform: "uppercase" }}>
+                Pickup &amp; Delivery Locations
               </th>
 
-              {/* 7. Pickup Location */}
-              <th style={{ padding: "12px 14px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11.5px", textTransform: "uppercase" }}>
-                Pickup Location
+              {/* 5. Cargo & Vehicle */}
+              <th style={{ padding: "12px 12px", minWidth: "175px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11px", letterSpacing: "0.04em", textTransform: "uppercase" }}>
+                Cargo &amp; Vehicle
               </th>
 
-              {/* 8. Delivery Location */}
-              <th style={{ padding: "12px 14px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11.5px", textTransform: "uppercase" }}>
-                Delivery Location
-              </th>
-
-              {/* 9. Vehicle Category */}
-              <th style={{ padding: "12px 14px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11.5px", textTransform: "uppercase" }}>
-                Vehicle Category
-              </th>
-
-              {/* 10. Cargo Details */}
-              <th style={{ padding: "12px 14px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11.5px", textTransform: "uppercase" }}>
-                Cargo Details
-              </th>
-
-              {/* 11. Required Pickup Date */}
+              {/* 6. Required Pickup Date */}
               <th
                 onClick={() => handleSort("required_date")}
                 style={{
-                  padding: "12px 14px",
+                  padding: "12px 10px",
+                  minWidth: "115px",
                   textAlign: "left",
                   color: "#64748B",
                   fontWeight: 700,
-                  fontSize: "11.5px",
+                  fontSize: "11px",
+                  letterSpacing: "0.04em",
                   textTransform: "uppercase",
                   cursor: "pointer",
                   userSelect: "none"
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-                  <span>Required Pickup</span>
+                  <span>Pickup Date</span>
                   {sortField === "required_date" ? (
                     sortOrder === "asc" ? <ArrowUp size={12} color="#F45325" /> : <ArrowDown size={12} color="#F45325" />
                   ) : (
@@ -2888,15 +2878,17 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                 </div>
               </th>
 
-              {/* 12. Status */}
+              {/* 7. Status */}
               <th
                 onClick={() => handleSort("status")}
                 style={{
-                  padding: "12px 14px",
+                  padding: "12px 10px",
+                  minWidth: "120px",
                   textAlign: "left",
                   color: "#64748B",
                   fontWeight: 700,
-                  fontSize: "11.5px",
+                  fontSize: "11px",
+                  letterSpacing: "0.04em",
                   textTransform: "uppercase",
                   cursor: "pointer",
                   userSelect: "none"
@@ -2912,22 +2904,24 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                 </div>
               </th>
 
-              {/* 13. Created Date */}
+              {/* 8. Created Date */}
               <th
                 onClick={() => handleSort("created_at")}
                 style={{
-                  padding: "12px 14px",
+                  padding: "12px 10px",
+                  minWidth: "105px",
                   textAlign: "left",
                   color: "#64748B",
                   fontWeight: 700,
-                  fontSize: "11.5px",
+                  fontSize: "11px",
+                  letterSpacing: "0.04em",
                   textTransform: "uppercase",
                   cursor: "pointer",
                   userSelect: "none"
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-                  <span>Created Date</span>
+                  <span>Created</span>
                   {sortField === "created_at" ? (
                     sortOrder === "asc" ? <ArrowUp size={12} color="#F45325" /> : <ArrowDown size={12} color="#F45325" />
                   ) : (
@@ -2936,8 +2930,8 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                 </div>
               </th>
 
-              {/* 14. Actions */}
-              <th style={{ padding: "12px 14px", textAlign: "center", color: "#64748B", fontWeight: 700, fontSize: "11.5px", textTransform: "uppercase", width: "70px" }}>
+              {/* 9. Actions */}
+              <th style={{ padding: "12px 10px", textAlign: "center", color: "#64748B", fontWeight: 700, fontSize: "11px", letterSpacing: "0.04em", textTransform: "uppercase", width: "60px" }}>
                 Actions
               </th>
             </tr>
@@ -2947,12 +2941,12 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
             {loading ? (
               Array.from({ length: 6 }).map((_, i) => (
                 <tr key={i} style={{ borderBottom: "1px solid #F1F5F9" }}>
-                  <td colSpan={14} style={{ padding: "16px 20px" }}>
+                  <td colSpan={9} style={{ padding: "16px 20px" }}>
                     <div
                       style={{
-                        height: "36px",
+                        height: "48px",
                         background: "#F8FAFC",
-                        borderRadius: "6px",
+                        borderRadius: "8px",
                         animation: "pulse 1.5s ease-in-out infinite"
                       }}
                     />
@@ -2961,7 +2955,7 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
               ))
             ) : paginatedRequirements.length === 0 ? (
               <tr>
-                <td colSpan={14} style={{ textAlign: "center", padding: "60px 20px" }}>
+                <td colSpan={9} style={{ textAlign: "center", padding: "60px 20px" }}>
                   <Package size={44} color="#CBD5E1" style={{ marginBottom: "14px" }} />
                   <h3 style={{ color: "#0F172A", margin: "0 0 6px", fontSize: "17px", fontWeight: 700 }}>
                     No transport requirements found
@@ -3016,161 +3010,195 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                   >
                     {/* 1. Checkbox */}
                     <td
-                      style={{ padding: "12px 14px", textAlign: "center" }}
+                      style={{ padding: "14px 10px", textAlign: "center", verticalAlign: "top" }}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <input
                         type="checkbox"
                         checked={isSelected}
                         onChange={(e) => handleSelectRow(req.id, e.target.checked)}
-                        style={{ cursor: "pointer", width: 15, height: 15 }}
+                        style={{ cursor: "pointer", width: 15, height: 15, marginTop: 4 }}
                       />
                     </td>
 
-                    {/* 2. S.No. */}
-                    <td style={{ padding: "12px 10px", textAlign: "center", color: "#64748B", fontWeight: 600 }}>
-                      {(page - 1) * pageSize + idx + 1}
-                    </td>
-
-                    {/* 3. Requirement ID (Exact ID, Character for Character) */}
-                    <td style={{ padding: "12px 14px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <span
-                          title={req.displayId || req.id}
-                          style={{
-                            fontWeight: 800,
-                            color: "#0F172A",
-                            fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                            fontSize: "12.5px"
-                          }}
-                        >
-                          {req.displayId || req.id}
+                    {/* 2. Requirement ID + Row Index */}
+                    <td style={{ padding: "14px 12px", verticalAlign: "top" }}>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <span
+                            title={req.displayId || req.id}
+                            style={{
+                              fontWeight: 800,
+                              color: "#0F172A",
+                              fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                              fontSize: "12.5px",
+                              whiteSpace: "nowrap"
+                            }}
+                          >
+                            {req.displayId || req.id}
+                          </span>
+                          <button
+                            onClick={(e) => handleCopyId(req.displayId || req.id, e)}
+                            title="Copy Requirement ID"
+                            style={{
+                              background: "none",
+                              border: "none",
+                              padding: "2px",
+                              cursor: "pointer",
+                              color: copiedId === req.id ? "#10B981" : "#94A3B8"
+                            }}
+                          >
+                            {copiedId === req.id ? <Check size={13} /> : <Copy size={13} />}
+                          </button>
+                        </div>
+                        <span style={{ fontSize: "11px", color: "#64748B", fontWeight: 600 }}>
+                          #{(page - 1) * pageSize + idx + 1} • FTL Standard
                         </span>
-                        <button
-                          onClick={(e) => handleCopyId(req.displayId || req.id, e)}
-                          title="Copy Requirement ID"
-                          style={{
-                            background: "none",
-                            border: "none",
-                            padding: "2px",
-                            cursor: "pointer",
-                            color: copiedId === req.id ? "#10B981" : "#94A3B8"
-                          }}
-                        >
-                          {copiedId === req.id ? <Check size={13} /> : <Copy size={13} />}
-                        </button>
                       </div>
                     </td>
 
-                    {/* 4. Client ID */}
-                    <td style={{ padding: "12px 14px" }}>
-                      <span
-                        title={req.client_company?.client_code || req.client_id}
-                        style={{
-                          fontSize: "12px",
-                          color: "#475569",
-                          fontWeight: 600,
-                          fontFamily: "monospace"
+                    {/* 3. Client Company (Full Registered Name + Client ID) */}
+                    <td style={{ padding: "14px 12px", verticalAlign: "top", minWidth: "200px", maxWidth: "250px" }}>
+                      <div
+                        style={{ display: "flex", alignItems: "flex-start", gap: "10px" }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenDetail(req);
+                          setDrawerActiveTab("client");
                         }}
+                        title={`View client details: ${req.client_company?.company_name || req.client_id}`}
                       >
-                        {req.client_company?.client_code || truncateText(req.client_id, 14)}
-                      </span>
-                    </td>
-
-                    {/* 5. Client Name */}
-                    <td style={{ padding: "12px 14px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         <div
                           style={{
-                            width: "26px",
-                            height: "26px",
-                            borderRadius: "6px",
-                            background: "#F45325",
+                            width: "34px",
+                            height: "34px",
+                            borderRadius: "9px",
+                            background: "linear-gradient(135deg, #F8642D 0%, #EA4D12 100%)",
                             color: "#FFFFFF",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
-                            fontSize: "11px",
+                            fontSize: "12px",
                             fontWeight: 800,
-                            flexShrink: 0
+                            flexShrink: 0,
+                            marginTop: "1px",
+                            boxShadow: "0 2px 6px rgba(240, 90, 34, 0.2)"
                           }}
                         >
                           {req.client_company?.company_name?.substring(0, 2).toUpperCase() || "CL"}
                         </div>
-                        <span style={{ fontWeight: 700, color: "#0F172A" }}>
-                          {req.client_company?.company_name || "—"}
-                        </span>
+                        <div style={{ display: "flex", flexDirection: "column", gap: "3px", minWidth: 0 }}>
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              color: "#0F172A",
+                              fontSize: "13.5px",
+                              lineHeight: 1.35,
+                              whiteSpace: "normal",
+                              wordBreak: "break-word"
+                            }}
+                          >
+                            {req.client_company?.company_name || "—"}
+                          </span>
+                          <span
+                            title={req.client_company?.client_code || req.client_id}
+                            style={{
+                              fontSize: "11px",
+                              color: "#64748B",
+                              fontWeight: 600,
+                              fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+                            }}
+                          >
+                            {req.client_company?.client_code || truncateText(req.client_id, 18)}
+                          </span>
+                        </div>
                       </div>
                     </td>
 
-                    {/* 6. Requirement Details */}
-                    <td style={{ padding: "12px 14px" }}>
-                      <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-                        <div style={{ fontWeight: 600, color: "#0F172A" }}>
-                          FTL Standard • {req.required_capacity_mt || 1} MT
+                    {/* 4. Pickup & Delivery Locations (Full Complete Addresses) */}
+                    <td style={{ padding: "14px 12px", verticalAlign: "top", minWidth: "300px", maxWidth: "390px" }}>
+                      {(() => {
+                        const fullPickup = formatFullLocation(req.pickup_address || req.origin, req.pickup_city, req.pickup_pincode);
+                        const fullDelivery = formatFullLocation(req.destination_address || req.destination, req.destination_city, req.destination_pincode);
+                        return (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                            {/* PICKUP */}
+                            <div style={{ display: "flex", alignItems: "flex-start", gap: "7px" }} title={fullPickup}>
+                              <MapPin size={14} color="#EA580C" style={{ flexShrink: 0, marginTop: "2px" }} />
+                              <div style={{ display: "flex", flexDirection: "column", gap: "1px", minWidth: 0 }}>
+                                <span style={{ fontSize: "10px", fontWeight: 800, letterSpacing: "0.05em", color: "#EA580C", textTransform: "uppercase" }}>
+                                  PICKUP
+                                </span>
+                                <span style={{ fontSize: "12.5px", fontWeight: 600, color: "#0F172A", lineHeight: 1.4, whiteSpace: "normal", wordBreak: "break-word" }}>
+                                  {fullPickup}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Connector Arrow */}
+                            <div style={{ paddingLeft: "4px", fontSize: "11px", fontWeight: 700, color: "#94A3B8", lineHeight: 1 }}>
+                              ↓
+                            </div>
+
+                            {/* DELIVERY */}
+                            <div style={{ display: "flex", alignItems: "flex-start", gap: "7px" }} title={fullDelivery}>
+                              <MapPin size={14} color="#2563EB" style={{ flexShrink: 0, marginTop: "2px" }} />
+                              <div style={{ display: "flex", flexDirection: "column", gap: "1px", minWidth: 0 }}>
+                                <span style={{ fontSize: "10px", fontWeight: 800, letterSpacing: "0.05em", color: "#2563EB", textTransform: "uppercase" }}>
+                                  DELIVERY
+                                </span>
+                                <span style={{ fontSize: "12.5px", fontWeight: 600, color: "#0F172A", lineHeight: 1.4, whiteSpace: "normal", wordBreak: "break-word" }}>
+                                  {fullDelivery}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </td>
+
+                    {/* 5. Cargo & Vehicle */}
+                    <td style={{ padding: "14px 12px", verticalAlign: "top", minWidth: "175px", maxWidth: "230px" }}>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                          <span style={{ fontWeight: 700, color: "#0F172A", fontSize: "12.5px" }}>
+                            {req.vehicle_type || "Standard Truck"}
+                          </span>
+                          <span style={{ fontSize: "11px", fontWeight: 700, color: "#475569", background: "#F1F5F9", padding: "1px 6px", borderRadius: "5px" }}>
+                            {req.required_capacity_mt || 1} MT
+                          </span>
+                        </div>
+                        <div style={{ color: "#334155", fontWeight: 500, fontSize: "12.5px", lineHeight: 1.35, whiteSpace: "normal", wordBreak: "break-word" }}>
+                          {req.cargo_description || req.material_type || "General Freight"}
                         </div>
                         {req.special_instructions && (
                           <div
                             title={req.special_instructions}
-                            style={{ fontSize: "11.5px", color: "#64748B", fontStyle: "italic" }}
+                            style={{ fontSize: "11px", color: "#64748B", fontStyle: "italic", lineHeight: 1.3 }}
                           >
-                            {truncateText(req.special_instructions, 26)}
+                            {truncateText(req.special_instructions, 36)}
                           </div>
                         )}
                       </div>
                     </td>
 
-                    {/* 7. Pickup Location */}
-                    <td style={{ padding: "12px 14px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <MapPin size={13} color="#F05A22" style={{ flexShrink: 0 }} />
-                        <span style={{ fontWeight: 600, color: "#0F172A", fontSize: "13px" }}>
-                          {req.pickup_city || truncateText(req.pickup_address, 22)}
-                        </span>
-                      </div>
-                    </td>
-
-                    {/* 8. Delivery Location */}
-                    <td style={{ padding: "12px 14px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <MapPin size={13} color="#2563EB" style={{ flexShrink: 0 }} />
-                        <span style={{ fontWeight: 600, color: "#0F172A", fontSize: "13px" }}>
-                          {req.destination_city || truncateText(req.destination_address, 22)}
-                        </span>
-                      </div>
-                    </td>
-
-                    {/* 9. Vehicle Category */}
-                    <td style={{ padding: "12px 14px" }}>
-                      <span style={{ fontWeight: 500, color: "#334155", fontSize: "13px" }}>
-                        {req.vehicle_type}
-                      </span>
-                    </td>
-
-                    {/* 10. Cargo Details */}
-                    <td style={{ padding: "12px 14px" }}>
-                      <div title={req.cargo_description || req.material_type} style={{ color: "#334155", fontWeight: 500, fontSize: "13px" }}>
-                        {truncateText(req.cargo_description || req.material_type, 24)}
-                      </div>
-                    </td>
-
-                    {/* 11. Required Pickup Date */}
-                    <td style={{ padding: "12px 14px" }}>
+                    {/* 6. Required Pickup Date */}
+                    <td style={{ padding: "14px 10px", verticalAlign: "top", whiteSpace: "nowrap" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
                         <Calendar size={13} color="#64748B" />
                         <span style={{ color: "#0F172A", fontWeight: 600, fontSize: "12.5px" }}>
-                          {formatDate(req.required_date)}
+                          {formatDate(req.required_date || req.loading_datetime)}
                         </span>
                       </div>
                     </td>
 
-                    {/* 12. Status */}
-                    <td style={{ padding: "12px 14px" }}>
+                    {/* 7. Status */}
+                    <td style={{ padding: "14px 10px", verticalAlign: "top", whiteSpace: "nowrap" }}>
                       {renderStatusBadge(req.status)}
                     </td>
 
-                    {/* 13. Created Date (Date on line 1, Time on line 2) */}
-                    <td style={{ padding: "12px 14px" }}>
+                    {/* 8. Created Date */}
+                    <td style={{ padding: "14px 10px", verticalAlign: "top", whiteSpace: "nowrap" }}>
                       {(() => {
                         const { date, time } = formatCreatedDate(req.created_at);
                         return (
@@ -3186,9 +3214,9 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                       })()}
                     </td>
 
-                    {/* 14. Actions (Three-Dot Menu) */}
+                    {/* 9. Actions (Three-Dot Menu) */}
                     <td
-                      style={{ padding: "12px 14px", textAlign: "center" }}
+                      style={{ padding: "14px 10px", textAlign: "center", verticalAlign: "top" }}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button

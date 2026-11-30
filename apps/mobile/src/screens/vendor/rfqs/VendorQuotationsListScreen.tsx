@@ -149,12 +149,10 @@ export const VendorQuotationsListScreen: React.FC<VendorQuotationsListScreenProp
                   >
                     <View style={styles.cardTop}>
                       <View style={styles.idWrap}>
-                        <Text style={styles.idText}>{q.id}</Text>
-                        {q.requirementId && (
-                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748B', marginTop: 2 }}>
-                            REQ: <Text style={{ color: '#F15A24' }}>{q.requirementId}</Text>
-                          </Text>
-                        )}
+                        <Text style={styles.idLabel}>QUOTATION ID</Text>
+                        <Text style={styles.idText} numberOfLines={1}>
+                          {q.id}
+                        </Text>
                       </View>
 
                       <View
@@ -164,8 +162,8 @@ export const VendorQuotationsListScreen: React.FC<VendorQuotationsListScreenProp
                           isPending && styles.badgePending,
                         ]}
                       >
-                        {isAwarded && <CheckCircle2 size={12} color="#10B981" />}
-                        {isPending && <Clock size={12} color="#F59E0B" />}
+                        {isAwarded && <CheckCircle2 size={12} color="#059669" />}
+                        {isPending && <Clock size={12} color="#D97706" />}
                         <Text
                           style={[
                             styles.statusText,
@@ -177,6 +175,15 @@ export const VendorQuotationsListScreen: React.FC<VendorQuotationsListScreenProp
                         </Text>
                       </View>
                     </View>
+
+                    {q.requirementId ? (
+                      <View style={styles.reqIdStrip}>
+                        <Text style={styles.reqIdLabel}>Requirement ID</Text>
+                        <Text style={styles.reqIdValue} numberOfLines={1}>
+                          {q.requirementId}
+                        </Text>
+                      </View>
+                    ) : null}
 
                     <Text style={styles.routeText}>{q.route}</Text>
                     <Text style={styles.materialText}>
@@ -309,26 +316,63 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 8,
   },
   idWrap: {
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 4,
+    flex: 1,
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  idLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#9A3412',
+    letterSpacing: 0.5,
   },
   idText: {
-    color: '#F05A22',
+    color: '#EA580C',
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: 1,
+  },
+  reqIdStrip: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 10,
+    gap: 8,
+  },
+  reqIdLabel: {
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  reqIdValue: {
+    flex: 1,
+    textAlign: 'right',
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#0F172A',
   },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    flexShrink: 0,
   },
   badgeAwarded: {
     backgroundColor: 'rgba(16, 185, 129, 0.12)',

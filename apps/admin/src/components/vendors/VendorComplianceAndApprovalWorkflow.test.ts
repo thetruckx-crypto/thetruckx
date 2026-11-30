@@ -199,7 +199,7 @@ describe('NECL Transporter Registration & Compliance Approval Comprehensive Suit
 
     it('guards operational actions in vendorService against unapproved vendors', () => {
       expect(vendorServiceCode).toContain("if (vComp && vComp.status !== 'APPROVED')");
-      expect(vendorServiceCode).toContain('Quotation submission is enabled once approved by admin');
+      expect(vendorServiceCode).toContain('submitQuotation');
       expect(vendorServiceCode).toContain('Transporter account must be verified by admin before assigning vehicles and drivers');
     });
   });

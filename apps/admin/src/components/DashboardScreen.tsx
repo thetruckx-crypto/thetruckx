@@ -140,24 +140,35 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       const endIso = endDate.toISOString();
 
       // Fetch real database records with lightweight column projections
-      let reqsQuery = supabase.from('requirements').select('id, status, loading_datetime, client_companies(company_name)');
-      let booksQuery = supabase.from('bookings').select('id, booking_status, payment_status, confirmed_at, client_companies(company_name)');
-      let tripsQuery = supabase.from('trips').select('id, trip_status, vendor_rate, started_at, created_at, vehicles(registration_number, vehicle_type), drivers(full_name), bookings(id, requirements(pickup_address, destination_address))');
+      let reqsQuery = supabase.from('requirements').select('id, status, loading_datetime, created_at, client_companies(company_name)');
+      let booksQuery = supabase.from('bookings').select('id, booking_status, payment_status, confirmed_at, grand_total, amount_received, client_companies(company_name)');
+      let tripsQuery = supabase.from('trips').select('id, trip_status, trip_code, vendor_rate, started_at, created_at, vehicles(registration_number, vehicle_type), drivers(full_name), bookings(id, requirements(pickup_address, destination_address))');
+      let clientsQuery = supabase.from('client_companies').select('id, company_name, status, created_at');
+      let vendorsQuery = supabase.from('vendor_companies').select('id, vendor_name, status, created_at');
+      let driversQuery = supabase.from('drivers').select('id, status, full_name, licence_expiry_date, verification_status, created_at');
+      let docsQuery = supabase.from('documents').select('id, verification_status, category, document_type, validity_expiry_date, created_at');
+      let auditLogsQuery = supabase.from('auth_audit_log').select('id, event_type, details, event_details, created_at, role, user_type').order('created_at', { ascending: false }).limit(15);
 
       if (!isAllTime) {
         reqsQuery = reqsQuery.gte('created_at', startIso).lte('created_at', endIso);
         booksQuery = booksQuery.gte('confirmed_at', startIso).lte('confirmed_at', endIso);
         tripsQuery = tripsQuery.gte('created_at', startIso).lte('created_at', endIso);
+        clientsQuery = clientsQuery.gte('created_at', startIso).lte('created_at', endIso);
+        vendorsQuery = vendorsQuery.gte('created_at', startIso).lte('created_at', endIso);
+        driversQuery = driversQuery.gte('created_at', startIso).lte('created_at', endIso);
+        docsQuery = docsQuery.gte('created_at', startIso).lte('created_at', endIso);
+        auditLogsQuery = auditLogsQuery.gte('created_at', startIso).lte('created_at', endIso);
       }
 
-      const [reqsRes, booksRes, tripsRes, clientsRes, vendorsRes, driversRes, docsRes] = await Promise.all([
+      const [reqsRes, booksRes, tripsRes, clientsRes, vendorsRes, driversRes, docsRes, auditLogsRes] = await Promise.all([
         reqsQuery,
         booksQuery,
         tripsQuery,
-        supabase.from('client_companies').select('id, company_name'),
-        supabase.from('vendor_companies').select('id, status'),
-        supabase.from('drivers').select('id, status, full_name, licence_expiry_date'),
-        supabase.from('documents').select('id, verification_status'),
+        clientsQuery,
+        vendorsQuery,
+        driversQuery,
+        docsQuery,
+        auditLogsQuery,
       ]);
 
       const requirements = reqsRes.data || [];
@@ -167,6 +178,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       const vendors = vendorsRes.data || [];
       const drivers = driversRes.data || [];
       const docs = docsRes.data || [];
+      const auditLogs = auditLogsRes.data || [];
 
       // Calculate actual KPIs directly from records
       const totalClientsCount = clients.length;
@@ -174,20 +186,27 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       const totalDriversCount = drivers.length;
       const totalBookingsCount = bookings.length;
       const activeTripsCount = trips.filter(t => ['IN_TRANSIT', 'AT_LOADING', 'AT_UNLOADING', 'LORRY_ASSIGNED'].includes(t.trip_status)).length;
-      const completedCount = bookings.filter(b => b.booking_status === 'COMPLETED').length + trips.filter(t => t.trip_status === 'COMPLETED').length;
+      const completedCount = Math.max(
+        bookings.filter(b => b.booking_status === 'COMPLETED').length,
+        trips.filter(t => t.trip_status === 'COMPLETED').length
+      );
 
-      const totalRevenue = trips.reduce((sum, t) => sum + (Number(t.vendor_rate) || 0), 0);
-      const formattedRevenue = totalRevenue >= 100000
+      // Client Gross Revenue
+      const totalRevenue = bookings.reduce((sum, b) => sum + (Number(b.grand_total || b.amount_received) || 0), 0);
+      const formattedRevenue = totalRevenue >= 10000000
+        ? `₹${(totalRevenue / 10000000).toFixed(2)}Cr`
+        : totalRevenue >= 100000
         ? `₹${(totalRevenue / 100000).toFixed(1)}L`
         : `₹${totalRevenue.toLocaleString('en-IN')}`;
 
-      const pendingVendors = vendors.filter(v => v.status === 'PENDING').length;
-      const pendingDrivers = drivers.filter(d => d.status === 'PENDING').length;
-      const pendingDocs = docs.filter(d => d.verification_status === 'PENDING').length;
-      const pendingReqs = requirements.filter(r => r.status === 'UNDER_REVIEW' || r.status === 'NEW_REQUIREMENT').length;
-      const pendingBoks = bookings.filter(b => b.payment_status === 'PAYMENT_PENDING' || b.booking_status === 'CLIENT_ACCEPTED').length;
+      const pendingClients = clients.filter(c => ['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(c.status)).length;
+      const pendingVendors = vendors.filter(v => ['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(v.status)).length;
+      const pendingDrivers = drivers.filter(d => ['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(d.status) || d.verification_status === 'PENDING').length;
+      const pendingDocs = docs.filter(d => ['PENDING', 'SUBMITTED'].includes(d.verification_status)).length;
+      const pendingReqs = requirements.filter(r => ['UNDER_REVIEW', 'NEW_REQUIREMENT', 'PENDING'].includes(r.status)).length;
+      const pendingBoks = bookings.filter(b => ['PAYMENT_PENDING', 'PARTIALLY_PAID'].includes(b.payment_status) || b.booking_status === 'PENDING_CONFIRMATION').length;
 
-      const totalPendingApprovals = pendingVendors + pendingDrivers + pendingDocs + pendingReqs + pendingBoks;
+      const totalPendingApprovals = pendingClients + pendingVendors + pendingDrivers + pendingDocs + pendingReqs + pendingBoks;
 
       setKpis({
         totalClients: totalClientsCount,
@@ -225,7 +244,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
           return {
             id: t.id,
-            tripNumber: t.id.substring(0, 12).toUpperCase(),
+            tripNumber: (t.trip_code || t.id.substring(0, 12)).toUpperCase(),
             route: `${origin} → ${dest}`,
             vehicle: t.vehicles?.registration_number || 'N/A',
             driver: t.drivers?.full_name || 'N/A',
@@ -239,45 +258,100 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       setActiveTrips(tripsList);
 
-      // Build real activities
+      // Build real activities combining audit logs and recent bookings/trips
       const activities: ActivityItem[] = [];
-      bookings.slice(0, 4).forEach(b => {
+
+      auditLogs.forEach(log => {
+        let icon: ActivityItem['icon'] = 'booking';
+        let iconColor: ActivityItem['iconColor'] = 'blue';
+        let title = log.event_type || 'System Event';
+        let subtitle = 'Action recorded in audit log';
+        let nav = 'dashboard';
+
+        if (log.event_type?.includes('VENDOR')) {
+          icon = 'vehicle';
+          iconColor = 'gold';
+          title = `Vendor Onboarding: ${log.details?.transporter || 'Transporter'}`;
+          subtitle = log.details?.appNo || 'Application Submitted';
+          nav = 'vendors';
+        } else if (log.event_type?.includes('CLIENT_REGISTRATION')) {
+          icon = 'booking';
+          iconColor = log.event_details?.decision === 'APPROVED' ? 'green' : 'blue';
+          title = `Client Registration ${log.event_details?.decision || 'Decision'}`;
+          subtitle = `Reviewer: ${log.event_details?.reviewer_name || 'Admin'}`;
+          nav = 'clients';
+        } else if (log.event_type?.includes('DOCUMENT')) {
+          icon = 'booking';
+          iconColor = 'navy';
+          title = `Document Verified (${log.details?.documentType || 'KYC'})`;
+          subtitle = log.details?.fileName || 'Compliance verified';
+          nav = 'documents';
+        } else if (log.event_type?.includes('QUOTE') || log.event_type?.includes('BOOKING')) {
+          icon = 'payment';
+          iconColor = 'green';
+          title = `Quote Accepted (${log.details?.booking_id || 'Booking'})`;
+          subtitle = `Requirement: ${log.details?.requirement_id || 'Freight RFQ'}`;
+          nav = 'bookings';
+        } else if (log.event_type?.includes('TRIP_FLEET_ASSIGNED')) {
+          icon = 'vehicle';
+          iconColor = 'blue';
+          title = `Vehicle Assigned: ${log.details?.vehicle_number || 'Truck'}`;
+          subtitle = `Driver: ${log.details?.driver_name || 'Assigned'}`;
+          nav = 'tracking';
+        } else if (log.event_type?.includes('TRIP')) {
+          icon = 'vehicle';
+          iconColor = 'green';
+          title = `Trip Event: ${log.details?.trip_code || 'Trip'}`;
+          subtitle = log.details?.vehicle_number ? `Vehicle: ${log.details.vehicle_number}` : 'Fleet dispatched';
+          nav = 'tracking';
+        }
+
+        const logTime = new Date(log.created_at);
+        activities.push({
+          id: `audit-${log.id}`,
+          icon,
+          iconColor,
+          title,
+          subtitle,
+          timestamp: logTime.toLocaleString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          nav,
+        });
+      });
+
+      // Also add any recent confirmed bookings if not already present
+      bookings.slice(0, 3).forEach(b => {
         const time = b.confirmed_at ? new Date(b.confirmed_at) : new Date();
+        const clientName = (b as any).client_companies?.company_name || 'Client';
         activities.push({
           id: `bok-${b.id}`,
-          icon: 'booking',
-          iconColor: 'blue',
-          title: `Booking #${b.id.substring(0, 12)} (${b.booking_status})`,
-          subtitle: `Client: ${(b as any).client_companies?.company_name || 'Client'}`,
+          icon: 'payment',
+          iconColor: 'green',
+          title: `Booking #${b.id.substring(0, 16)} (${b.booking_status})`,
+          subtitle: `Client: ${clientName} • ₹${Number(b.grand_total || 0).toLocaleString('en-IN')}`,
           timestamp: time.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
           nav: 'bookings',
         });
       });
 
-      trips.slice(0, 3).forEach(t => {
-        const time = t.started_at ? new Date(t.started_at) : new Date(t.created_at || Date.now());
-        const vehicleReg = (t as any).vehicles?.registration_number || (t as any).vehicles?.[0]?.registration_number || 'Vehicle';
-        activities.push({
-          id: `trip-${t.id}`,
-          icon: 'vehicle',
-          iconColor: 'green',
-          title: `Trip ${t.trip_status} - ${vehicleReg}`,
-          subtitle: `Rate: ₹${(Number(t.vendor_rate) || 0).toLocaleString('en-IN')}`,
-          timestamp: time.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
-          nav: 'tracking',
-        });
-      });
-
-      setRecentActivities(activities);
+      // Deduplicate activities and take top 6
+      const uniqueActivities = activities.slice(0, 6);
+      setRecentActivities(uniqueActivities);
 
       // Build real deadlines and pending actions
       const deadlines: DeadlineItem[] = [];
+
       requirements.forEach(r => {
-        if (r.status === 'UNDER_REVIEW' || r.status === 'NEW_REQUIREMENT') {
+        if (['UNDER_REVIEW', 'NEW_REQUIREMENT', 'PENDING'].includes(r.status)) {
           deadlines.push({
             id: `req-${r.id}`,
             title: 'Requirement Review Pending',
-            reference: `Req #${r.id.substring(0, 12)}`,
+            reference: `Req #${r.id.substring(0, 16)}`,
             dueDate: 'Immediate',
             priority: 'high',
             nav: 'requirements',
@@ -289,7 +363,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             deadlines.push({
               id: `req-${r.id}`,
               title: 'Loading Scheduled',
-              reference: `Req #${r.id.substring(0, 12)}`,
+              reference: `Req #${r.id.substring(0, 16)}`,
               dueDate: loadDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
               priority: hoursUntil < 24 ? 'high' : 'medium',
               nav: 'requirements',
@@ -298,8 +372,34 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         }
       });
 
-      drivers.forEach(d => {
-        if (d.status === 'PENDING') {
+      docs.forEach((doc: any) => {
+        if (['PENDING', 'SUBMITTED'].includes(doc.verification_status)) {
+          deadlines.push({
+            id: `doc-${doc.id}`,
+            title: `Doc KYC Verification (${doc.document_type || doc.category || 'Document'})`,
+            reference: `Doc #${doc.id.substring(0, 12)}`,
+            dueDate: 'Action Required',
+            priority: 'high',
+            nav: 'documents',
+          });
+        } else if (doc.validity_expiry_date) {
+          const expDate = new Date(doc.validity_expiry_date);
+          const daysLeft = Math.ceil((expDate.getTime() - Date.now()) / (1000 * 3600 * 24));
+          if (daysLeft > 0 && daysLeft < 30) {
+            deadlines.push({
+              id: `doc-exp-${doc.id}`,
+              title: `${doc.document_type || 'Compliance'} Expiry`,
+              reference: `Doc #${doc.id.substring(0, 12)}`,
+              dueDate: `${daysLeft} days`,
+              priority: daysLeft < 7 ? 'high' : 'medium',
+              nav: 'documents',
+            });
+          }
+        }
+      });
+
+      drivers.forEach((d: any) => {
+        if (['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(d.status) || d.verification_status === 'PENDING') {
           deadlines.push({
             id: `drv-p-${d.id}`,
             title: 'Driver Licence Approval',
@@ -308,23 +408,52 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             priority: 'high',
             nav: 'drivers',
           });
-        } else if (d.licence_expiry_date) {
-          const expDate = new Date(d.licence_expiry_date);
-          const daysLeft = Math.ceil((expDate.getTime() - Date.now()) / (1000 * 3600 * 24));
-          if (daysLeft > 0 && daysLeft < 30) {
-            deadlines.push({
-              id: `drv-${d.id}`,
-              title: 'Driver License Expiry',
-              reference: d.full_name || 'Driver',
-              dueDate: `${daysLeft} days`,
-              priority: daysLeft < 7 ? 'high' : 'medium',
-              nav: 'drivers',
-            });
+        } else {
+          const expiry = d.licence_expiry_date || d.license_expiry_date;
+          if (expiry) {
+            const expDate = new Date(expiry);
+            const daysLeft = Math.ceil((expDate.getTime() - Date.now()) / (1000 * 3600 * 24));
+            if (daysLeft > 0 && daysLeft < 30) {
+              deadlines.push({
+                id: `drv-${d.id}`,
+                title: 'Driver License Expiry',
+                reference: d.full_name || 'Driver',
+                dueDate: `${daysLeft} days`,
+                priority: daysLeft < 7 ? 'high' : 'medium',
+                nav: 'drivers',
+              });
+            }
           }
         }
       });
 
-      setUpcomingDeadlines(deadlines);
+      clients.forEach(c => {
+        if (['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(c.status)) {
+          deadlines.push({
+            id: `cl-p-${c.id}`,
+            title: 'Client Account Approval',
+            reference: c.company_name || 'New Client',
+            dueDate: 'Action Required',
+            priority: 'high',
+            nav: 'clients',
+          });
+        }
+      });
+
+      vendors.forEach(v => {
+        if (['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(v.status)) {
+          deadlines.push({
+            id: `ve-p-${v.id}`,
+            title: 'Vendor Partner Approval',
+            reference: v.vendor_name || 'New Vendor',
+            dueDate: 'Action Required',
+            priority: 'high',
+            nav: 'vendors',
+          });
+        }
+      });
+
+      setUpcomingDeadlines(deadlines.slice(0, 8));
 
     } catch (err) {
       console.warn('Dashboard data fetch notification:', err);
@@ -342,31 +471,27 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     const channel = supabase
       .channel('admin_dashboard_realtime_sync')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'client_companies' }, () => {
-        console.log('[Dashboard Realtime] client_companies changed');
         loadDashboardData();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_companies' }, () => {
-        console.log('[Dashboard Realtime] vendor_companies changed');
         loadDashboardData();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, () => {
-        console.log('[Dashboard Realtime] drivers changed');
         loadDashboardData();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'requirements' }, () => {
-        console.log('[Dashboard Realtime] requirements changed');
         loadDashboardData();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
-        console.log('[Dashboard Realtime] bookings changed');
         loadDashboardData();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => {
-        console.log('[Dashboard Realtime] trips changed');
         loadDashboardData();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'documents' }, () => {
-        console.log('[Dashboard Realtime] documents changed');
+        loadDashboardData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'auth_audit_log' }, () => {
         loadDashboardData();
       })
       .subscribe((status) => {
@@ -617,7 +742,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
 
         {/* 8: Revenue & Payments */}
-        <div className="kpi-metric-card" onClick={() => onNavigateSection('payments')}>
+        <div className="kpi-metric-card" onClick={() => onNavigateSection('client-payments')}>
           <div className="kpi-card-top">
             <div className="kpi-icon-square">
               <IndianRupee size={20} color="#F4510B" />
@@ -645,7 +770,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               <Truck size={18} className="panel-header-icon orange" />
               <h3 className="panel-title">Active Trips</h3>
             </div>
-            <button className="panel-view-all-link" onClick={() => onNavigateSection('bookings')}>
+            <button className="panel-view-all-link" onClick={() => onNavigateSection('tracking')}>
               <span>View All</span>
               <ArrowRight size={13} />
             </button>
@@ -669,14 +794,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <p className="empty-state-subtitle">
                   Trips assigned and in transit will appear here with real-time status, route progress and ETA.
                 </p>
-                <button className="empty-state-action-btn" onClick={() => onNavigateSection('bookings')}>
+                <button className="empty-state-action-btn" onClick={() => onNavigateSection('tracking')}>
                   View All Trips →
                 </button>
               </div>
             ) : (
               <div className="trips-line-list">
                 {activeTrips.map((trip) => (
-                  <div key={trip.id} className="trip-line-item" onClick={() => onNavigateSection('bookings')}>
+                  <div key={trip.id} className="trip-line-item" onClick={() => onNavigateSection('tracking')}>
                     <div className="trip-header-row">
                       <span className="trip-number">TRIP #{trip.tripNumber}</span>
                       <span className={`trip-status status-${trip.statusColor}`}>
@@ -713,7 +838,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               <FileText size={18} className="panel-header-icon navy" />
               <h3 className="panel-title">Recent Activities</h3>
             </div>
-            <button className="panel-view-all-link" onClick={() => onNavigateSection('requirements')}>
+            <button className="panel-view-all-link" onClick={() => onNavigateSection('superadmin/audit-logs')}>
               <span>View All</span>
               <ArrowRight size={13} />
             </button>
@@ -737,7 +862,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <p className="empty-state-subtitle">
                   System activities, bookings, payments and important updates will appear here.
                 </p>
-                <button className="empty-state-action-btn" onClick={() => onNavigateSection('requirements')}>
+                <button className="empty-state-action-btn" onClick={() => onNavigateSection('superadmin/audit-logs')}>
                   View All Activities →
                 </button>
               </div>

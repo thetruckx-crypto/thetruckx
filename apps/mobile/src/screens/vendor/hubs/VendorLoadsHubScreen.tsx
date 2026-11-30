@@ -136,8 +136,13 @@ export const VendorLoadsHubScreen: React.FC<VendorLoadsHubScreenProps> = ({
   };
 
   const handleSubmitBid = async () => {
-    if (!bidAmount || isNaN(Number(bidAmount)) || Number(bidAmount) <= 0) {
-      Alert.alert('Invalid Bid', 'Please enter a valid quotation amount in INR.');
+    if (submittingBid) return;
+    if (!bidAmount || isNaN(Number(bidAmount)) || Number(bidAmount) < 1000) {
+      Alert.alert('Invalid Bid', 'Please enter a valid quotation amount in INR (min ₹1,000).');
+      return;
+    }
+    if (!vendorId) {
+      Alert.alert('Session Error', 'Transporter account ID is missing. Please reopen your dashboard.');
       return;
     }
 
@@ -145,15 +150,20 @@ export const VendorLoadsHubScreen: React.FC<VendorLoadsHubScreenProps> = ({
       setSubmittingBid(true);
       const payload = {
         requirementId: selectedReq.id,
-        vendorId: vendorId || 'ven-demo',
+        vendorId,
         quotedRate: Number(bidAmount),
         transitDays: Number(transitDays) || 3,
         remarks: bidRemarks || 'Committed commercial vehicle ready for dispatch',
       };
 
       const res = await vendorService.submitQuotation(payload);
+      if (!res.success) {
+        Alert.alert('Unable to Submit Quote', res.error || 'Failed to record quotation. Please retry.');
+        return;
+      }
+
       setBidSuccessResult({
-        quotationId: res.quotationId || `QT-${Date.now().toString().slice(-6)}`,
+        quotationId: res.quotationId,
         quotedRate: Number(bidAmount),
         transitDays: Number(transitDays) || 3,
       });

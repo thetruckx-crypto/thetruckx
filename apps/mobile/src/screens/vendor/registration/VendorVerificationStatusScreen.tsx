@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,8 @@ import {
   ActivityIndicator,
   Alert,
   RefreshControl,
+  AppState,
+  AppStateStatus,
 } from 'react-native';
 import {
   ChevronLeft,
@@ -33,7 +35,7 @@ interface VendorVerificationStatusScreenProps {
   vendorName?: string;
   onBack?: () => void;
   onEnterDashboard: () => void;
-  onApprovedContinue?: () => void;
+  onApprovedContinue?: (approvedData?: any) => void;
   onCorrectDocuments: () => void;
   onCompleteRegistration?: () => void;
   onOpenSupport?: () => void;
@@ -57,8 +59,10 @@ export const VendorVerificationStatusScreen: React.FC<VendorVerificationStatusSc
   const [correctionNotes, setCorrectionNotes] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const hasNavigatedRef = useRef(false);
 
   const checkStatus = useCallback(async () => {
+    if (hasNavigatedRef.current) return;
     try {
       const res = await vendorService.getVendorVerificationStatus(vendorId, mobile);
       setStatus(res.status);
@@ -67,9 +71,10 @@ export const VendorVerificationStatusScreen: React.FC<VendorVerificationStatusSc
       if (res.rejectionReason) setRejectionReason(res.rejectionReason);
       if (res.correctionNotes) setCorrectionNotes(res.correctionNotes);
 
-      if (res.status === 'APPROVED') {
+      if (res.status === 'APPROVED' && !hasNavigatedRef.current) {
+        hasNavigatedRef.current = true;
         if (onApprovedContinue) {
-          onApprovedContinue();
+          onApprovedContinue(res);
         } else if (onEnterDashboard) {
           onEnterDashboard();
         }
@@ -88,7 +93,7 @@ export const VendorVerificationStatusScreen: React.FC<VendorVerificationStatusSc
     checkStatus();
 
     // Live Supabase Realtime channel for vendor approval sync
-    const cleanId = (vendorId || '').replace(/[^a-zA-Z0-9]/g, '').slice(-16);
+    const cleanId = (vendorId || mobile || '').replace(/[^a-zA-Z0-9]/g, '').slice(-16);
     const channelName = `realtime-vendor-status-${cleanId}`;
     const channel = supabase
       .channel(channelName)
@@ -103,16 +108,32 @@ export const VendorVerificationStatusScreen: React.FC<VendorVerificationStatusSc
       })
       .subscribe();
 
-    // Active polling fallback every 2.5s for instant reactivity upon Admin approval
+    const broadcastChannel = supabase
+      .channel('vendor-approvals-realtime')
+      .on('broadcast', { event: 'VENDOR_STATUS_UPDATED' }, () => {
+        checkStatus();
+      })
+      .subscribe();
+
+    // Active polling fallback every 2.0s for instant reactivity when realtime is interrupted
     const interval = setInterval(() => {
       checkStatus();
-    }, 2500);
+    }, 2000);
+
+    // AppState listener: recheck immediately when app returns to foreground
+    const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        checkStatus();
+      }
+    });
 
     return () => {
       clearInterval(interval);
       supabase.removeChannel(channel);
+      supabase.removeChannel(broadcastChannel);
+      appStateSub.remove();
     };
-  }, [vendorId, checkStatus]);
+  }, [vendorId, mobile, checkStatus]);
 
   const onManualRefresh = async () => {
     setRefreshing(true);

@@ -21,7 +21,9 @@ import {
   ShieldCheck,
   Phone,
   Layers,
-  ArrowUpRight
+  ArrowUpRight,
+  Download,
+  AlertCircle
 } from 'lucide-react';
 import { supabase, ensureAdminSession } from '../../utils/supabase';
 import { useToast } from '../../context/ToastContext';
@@ -78,6 +80,7 @@ export const VendorQuotationsModule: React.FC = () => {
 
   const [quotes, setQuotes] = useState<VendorQuoteItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'QUOTED' | 'SELECTED' | 'LOCKED'>('ALL');
   const [vendorFilter, setVendorFilter] = useState('ALL');
@@ -89,6 +92,7 @@ export const VendorQuotationsModule: React.FC = () => {
   // Fetch Vendor Quotations with multi-tier fallback & single error notice
   const fetchQuotes = useCallback(async () => {
     setLoading(true);
+    setError(null);
     let rawData: any[] | null = null;
 
     // TIER 1: Supabase Direct Query with full relations
@@ -99,6 +103,7 @@ export const VendorQuotationsModule: React.FC = () => {
         .from('vendor_quotations')
         .select(`
           id,
+          quotation_code,
           quoted_rate,
           version,
           is_locked,
@@ -182,13 +187,13 @@ export const VendorQuotationsModule: React.FC = () => {
             rawData = parsed;
           }
         }
-      } catch {}
+      } catch { }
     }
 
     if (!rawData || rawData.length === 0) {
       try {
         localStorage.removeItem('necl_cached_vendor_quotes');
-      } catch {}
+      } catch { }
       setQuotes([]);
       setLoading(false);
       return;
@@ -210,6 +215,7 @@ export const VendorQuotationsModule: React.FC = () => {
 
         return {
           id: item.id,
+          quotation_code: item.quotation_code,
           quoted_rate: Number(item.quoted_rate || 0),
           version: Number(item.version || 1),
           is_locked: Boolean(item.is_locked),
@@ -247,9 +253,10 @@ export const VendorQuotationsModule: React.FC = () => {
       setQuotes(mapped);
       try {
         localStorage.setItem('necl_cached_vendor_quotes', JSON.stringify(mapped));
-      } catch {}
+      } catch { }
     } catch (err: any) {
       console.error('Unexpected error parsing vendor quotes:', err);
+      setError(err?.message || 'Unable to load vendor quotations. Please retry.');
       setQuotes([]);
     } finally {
       setLoading(false);
@@ -258,6 +265,24 @@ export const VendorQuotationsModule: React.FC = () => {
 
   useEffect(() => {
     fetchQuotes();
+
+    // Supabase Realtime channel for live vendor quote additions
+    const channel = supabase
+      .channel('admin_vendor_quotes_realtime_sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_quotations' }, () => {
+        fetchQuotes();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_requests' }, () => {
+        fetchQuotes();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requirements' }, () => {
+        fetchQuotes();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [fetchQuotes]);
 
   // Unique vendors list for filter dropdown
@@ -344,6 +369,54 @@ export const VendorQuotationsModule: React.FC = () => {
     navigate(`/admin/pricing?requirementId=${quote.requirement_id}&quoteId=${quote.id}`);
   };
 
+  // Export Quotes to CSV
+  const handleExportCSV = () => {
+    if (filteredQuotes.length === 0) {
+      toast.warning('No quotation records available to export.');
+      return;
+    }
+
+    const headers = [
+      'Quote Reference,Requirement Code,Client,Pickup Location,Delivery Location,Transporter Name,Vendor Code,Quoted Cost,Vehicle Registration,Vehicle Type,Rated Capacity MT,Driver Name,Driver Phone,Driver License,Submitted At,Status\n',
+    ];
+
+    const escape = (val: any) => `"${String(val || '').replace(/"/g, '""')}"`;
+
+    const rows = filteredQuotes.map((q) => {
+      const quoteCode = q.quotation_code?.startsWith('TRUCKX-QT-')
+        ? q.quotation_code
+        : formatDisplayId('QT', q.id, q.submitted_at);
+
+      return [
+        escape(quoteCode),
+        escape(q.requirement_code),
+        escape(q.client_company_name),
+        escape(q.pickup_address),
+        escape(q.destination_address),
+        escape(q.vendor_name),
+        escape(q.vendor_code),
+        escape(q.quoted_rate),
+        escape(q.vehicle_registration || 'Pending placement'),
+        escape(q.vehicle_type || 'Lorry'),
+        escape(q.rated_capacity_mt ? `${q.rated_capacity_mt} MT` : '—'),
+        escape(q.driver_name || 'Pending placement'),
+        escape(q.driver_mobile || '—'),
+        escape(q.driver_licence || '—'),
+        escape(q.submitted_at),
+        escape(q.request_status),
+      ].join(',') + '\n';
+    });
+
+    const blob = new Blob([...headers, ...rows], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `THE_TRUCKX_Vendor_Quotations_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${filteredQuotes.length} quote record(s) to CSV.`);
+  };
+
   return (
     <div className="cli-dir-wrapper">
       {/* Breadcrumb */}
@@ -363,10 +436,16 @@ export const VendorQuotationsModule: React.FC = () => {
             Transporter-submitted bids, agreed freight rates, allocated vehicles &amp; driver credentials
           </p>
         </div>
-        <button className="btn-action-outline" onClick={fetchQuotes}>
-          <RefreshCw size={14} className={loading ? 'spin' : ''} />
-          <span>Refresh</span>
-        </button>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <button className="btn-action-outline" onClick={handleExportCSV}>
+            <Download size={14} />
+            <span>Export CSV</span>
+          </button>
+          <button className="btn-action-outline" onClick={fetchQuotes}>
+            <RefreshCw size={14} className={loading ? 'spin' : ''} />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {/* Top Module Mode Switcher Tabs */}
@@ -499,10 +578,10 @@ export const VendorQuotationsModule: React.FC = () => {
               {s === 'ALL'
                 ? 'All Quotes'
                 : s === 'QUOTED'
-                ? 'Under Review'
-                : s === 'SELECTED'
-                ? 'Awarded'
-                : 'Locked'}
+                  ? 'Under Review'
+                  : s === 'SELECTED'
+                    ? 'Awarded'
+                    : 'Locked'}
             </button>
           ))}
         </div>
@@ -538,29 +617,61 @@ export const VendorQuotationsModule: React.FC = () => {
           </div>
           <p className="empty-state-text">Loading vendor quotations from database...</p>
         </div>
+      ) : error ? (
+        <div className="table-empty-state" style={{ padding: '3rem', border: '1px solid #FECACA', background: '#FEF2F2', borderRadius: '12px' }}>
+          <AlertCircle size={40} style={{ color: '#DC2626', marginBottom: '12px' }} />
+          <h4 className="empty-state-heading" style={{ color: '#991B1B' }}>Unable to load vendor quotations</h4>
+          <p className="empty-state-text" style={{ color: '#B91C1C' }}>{error}</p>
+          <button
+            type="button"
+            className="btn-create-orange"
+            style={{ marginTop: '14px' }}
+            onClick={() => fetchQuotes()}
+          >
+            <RefreshCw size={14} />
+            <span>Retry</span>
+          </button>
+        </div>
       ) : filteredQuotes.length === 0 ? (
         <div className="table-empty-state" style={{ padding: '3rem' }}>
           <DollarSign size={44} style={{ color: '#94A3B8', marginBottom: '12px' }} />
           <h4 className="empty-state-heading">No vendor quotations found</h4>
           <p className="empty-state-text">
-            {search ? 'No quotes match your search criteria.' : 'No vendor bids have been submitted yet.'}
+            {search || statusFilter !== 'ALL' || vendorFilter !== 'ALL'
+              ? 'No quotes match your active search or filter criteria.'
+              : 'No vendor bids have been submitted yet.'}
           </p>
+          {(search || statusFilter !== 'ALL' || vendorFilter !== 'ALL') && (
+            <button
+              type="button"
+              className="btn-action-outline"
+              style={{ marginTop: '14px' }}
+              onClick={() => {
+                setSearch('');
+                setStatusFilter('ALL');
+                setVendorFilter('ALL');
+                setPage(1);
+              }}
+            >
+              Reset Filters
+            </button>
+          )}
         </div>
       ) : (
         <div className="client-table-card">
-          <div className="table-wrapper">
-            <table className="client-table">
+          <div className="table-wrapper" style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <table className="client-table" style={{ width: '100%', minWidth: '1240px' }}>
               <thead>
                 <tr>
-                  <th>Quote Ref</th>
-                  <th>Requirement &amp; Route</th>
-                  <th>Transporter / Vendor</th>
-                  <th style={{ textAlign: 'right' }}>Quoted Cost</th>
-                  <th>Allocated Lorry</th>
-                  <th>Assigned Driver</th>
-                  <th>Submitted At</th>
-                  <th>Status</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <th style={{ width: '150px' }}>Quote Ref</th>
+                  <th style={{ minWidth: '260px' }}>Requirement &amp; Route</th>
+                  <th style={{ minWidth: '190px' }}>Transporter / Vendor</th>
+                  <th style={{ width: '130px', textAlign: 'right' }}>Quoted Cost</th>
+                  <th style={{ minWidth: '160px' }}>Allocated Lorry</th>
+                  <th style={{ minWidth: '160px' }}>Assigned Driver</th>
+                  <th style={{ width: '130px' }}>Submitted At</th>
+                  <th style={{ width: '120px' }}>Status</th>
+                  <th style={{ width: '160px', textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -569,51 +680,84 @@ export const VendorQuotationsModule: React.FC = () => {
                     {/* Quote Ref */}
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span className="mono-code" style={{ color: '#F05A22', fontWeight: 700 }}>
+                        <span className="mono-code" style={{ color: '#F05A22', fontWeight: 800, fontSize: '13px' }}>
                           {quote.quotation_code?.startsWith('TRUCKX-QT-') ? quote.quotation_code : formatDisplayId('QT', quote.id, quote.submitted_at)}
                         </span>
                         {quote.version > 1 && (
-                          <span style={{ fontSize: '10px', background: '#F1F5F9', color: '#64748B', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>
+                          <span style={{ fontSize: '10.5px', background: '#F1F5F9', color: '#475569', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>
                             v{quote.version}
                           </span>
                         )}
                       </div>
                     </td>
 
-                    {/* Requirement & Route */}
+                    {/* Requirement & Route (Complete addresses without truncation) */}
                     <td>
                       <div>
                         <div
                           onClick={() => navigate(`/admin/requirements`)}
-                          style={{ fontWeight: 700, color: '#1E293B', fontSize: '13px', cursor: 'pointer' }}
+                          style={{ fontWeight: 800, color: '#0F172A', fontSize: '13px', cursor: 'pointer', fontFamily: 'monospace' }}
                           title="Click to view requirement"
                         >
                           {quote.requirement_code}
                         </div>
-                        <div style={{ fontSize: '11.5px', color: '#64748B', display: 'flex', alignItems: 'center', gap: '4px', marginTop: '2px' }}>
-                          <span style={{ maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {quote.pickup_address.split(',')[0]}
-                          </span>
-                          <span>→</span>
-                          <span style={{ maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {quote.destination_address.split(',')[0]}
-                          </span>
+                        <div style={{ fontSize: '11px', color: '#64748B', marginTop: '1px' }}>
+                          Client: <strong>{quote.client_company_name}</strong>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '6px' }}>
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                            <MapPin size={13} color="#F05A22" style={{ flexShrink: 0, marginTop: '2px' }} />
+                            <div>
+                              <span style={{ fontSize: '10px', fontWeight: 800, color: '#EA580C', textTransform: 'uppercase', letterSpacing: '0.5px' }}>PICKUP: </span>
+                              <span style={{ fontSize: '12px', fontWeight: 600, color: '#0F172A', lineHeight: 1.35 }}>{quote.pickup_address}</span>
+                            </div>
+                          </div>
+                          <div style={{ paddingLeft: '5px', color: '#CBD5E1', fontSize: '10px', lineHeight: 1 }}>↓</div>
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                            <MapPin size={13} color="#2563EB" style={{ flexShrink: 0, marginTop: '2px' }} />
+                            <div>
+                              <span style={{ fontSize: '10px', fontWeight: 800, color: '#2563EB', textTransform: 'uppercase', letterSpacing: '0.5px' }}>DELIVERY: </span>
+                              <span style={{ fontSize: '12px', fontWeight: 600, color: '#0F172A', lineHeight: 1.35 }}>{quote.destination_address}</span>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </td>
 
                     {/* Transporter */}
                     <td>
-                      <div>
-                        <span className="client-name-bold">{quote.vendor_name}</span>
-                        <div style={{ fontSize: '11px', color: '#64748B', fontFamily: 'monospace' }}>
-                          {quote.vendor_code}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <div
+                          style={{
+                            width: '34px',
+                            height: '34px',
+                            borderRadius: '8px',
+                            backgroundColor: '#FFF7ED',
+                            color: '#EA580C',
+                            border: '1px solid #FFEDD5',
+                            fontSize: '12px',
+                            fontWeight: 800,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {(quote.vendor_name || 'V').slice(0, 2).toUpperCase()}
+                        </div>
+                        <div>
+                          <div style={{ fontWeight: 700, color: '#0F172A', fontSize: '13px', lineHeight: 1.3 }}>
+                            {quote.vendor_name}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#64748B', fontFamily: 'monospace', marginTop: '2px' }}>
+                            {quote.vendor_code}
+                          </div>
                         </div>
                       </div>
                     </td>
 
                     {/* Quoted Cost */}
-                    <td style={{ textAlign: 'right', fontWeight: 800, fontSize: '14.5px', color: '#0F172A', fontVariantNumeric: 'tabular-nums' }}>
+                    <td style={{ textAlign: 'right', fontWeight: 800, fontSize: '15px', color: '#0F172A', fontVariantNumeric: 'tabular-nums' }}>
                       {fmt(quote.quoted_rate)}
                     </td>
 
@@ -621,11 +765,11 @@ export const VendorQuotationsModule: React.FC = () => {
                     <td>
                       {quote.vehicle_registration ? (
                         <div>
-                          <span style={{ fontWeight: 700, color: '#2563EB', fontFamily: 'monospace', fontSize: '12.5px' }}>
+                          <span style={{ fontWeight: 800, color: '#2563EB', fontFamily: 'monospace', fontSize: '12.5px', background: '#EFF6FF', padding: '2px 6px', borderRadius: '4px' }}>
                             {quote.vehicle_registration}
                           </span>
-                          <div style={{ fontSize: '11px', color: '#64748B' }}>
-                            {quote.vehicle_type || 'Lorry'} {quote.rated_capacity_mt ? `• ${quote.rated_capacity_mt} MT` : ''}
+                          <div style={{ fontSize: '11px', color: '#475569', marginTop: '3px', fontWeight: 500 }}>
+                            {quote.vehicle_type || 'Commercial Lorry'} {quote.rated_capacity_mt ? `• ${quote.rated_capacity_mt} MT` : ''}
                           </div>
                         </div>
                       ) : (
@@ -637,12 +781,17 @@ export const VendorQuotationsModule: React.FC = () => {
                     <td>
                       {quote.driver_name ? (
                         <div>
-                          <span style={{ fontWeight: 600, color: '#334155', fontSize: '13px' }}>
+                          <div style={{ fontWeight: 700, color: '#0F172A', fontSize: '13px' }}>
                             {quote.driver_name}
-                          </span>
+                          </div>
                           {quote.driver_mobile && (
-                            <div style={{ fontSize: '11px', color: '#64748B', fontFamily: 'monospace' }}>
-                              {quote.driver_mobile}
+                            <div style={{ fontSize: '11px', color: '#64748B', fontFamily: 'monospace', marginTop: '2px' }}>
+                              📞 {quote.driver_mobile}
+                            </div>
+                          )}
+                          {quote.driver_licence && (
+                            <div style={{ fontSize: '10.5px', color: '#94A3B8', fontFamily: 'monospace', marginTop: '1px' }}>
+                              DL: {quote.driver_licence}
                             </div>
                           )}
                         </div>
@@ -653,25 +802,24 @@ export const VendorQuotationsModule: React.FC = () => {
 
                     {/* Submission Date */}
                     <td>
-                      <span style={{ fontSize: '12px', color: '#64748B', whiteSpace: 'nowrap' }}>
+                      <span style={{ fontSize: '12px', color: '#475569', whiteSpace: 'nowrap', fontWeight: 500 }}>
                         {fmtDate(quote.submitted_at)}
                       </span>
                     </td>
 
                     {/* Status */}
                     <td>
-                      <span className={`status-badge-pastel ${
-                        quote.request_status === 'SELECTED' || quote.request_status === 'ACCEPTED'
-                          ? 'active'
-                          : quote.request_status === 'QUOTED' || quote.request_status === 'SENT'
+                      <span className={`status-badge-pastel ${quote.request_status === 'SELECTED' || quote.request_status === 'ACCEPTED'
+                        ? 'active'
+                        : quote.request_status === 'QUOTED' || quote.request_status === 'SENT'
                           ? 'pending'
                           : 'inactive'
-                      }`}>
+                        }`}>
                         {quote.request_status === 'SELECTED' || quote.request_status === 'ACCEPTED'
                           ? 'Awarded'
                           : quote.request_status === 'QUOTED' || quote.request_status === 'SENT'
-                          ? 'Under Review'
-                          : 'Archived'}
+                            ? 'Under Review'
+                            : 'Archived'}
                       </span>
                     </td>
 
@@ -687,9 +835,17 @@ export const VendorQuotationsModule: React.FC = () => {
                         </button>
 
                         <button
+                          className="btn-icon-action"
+                          onClick={() => navigate(`/admin/quotations?tab=rfq&search=${encodeURIComponent(quote.requirement_code)}`)}
+                          title="Compare with other bids in Sourcing & RFQ"
+                        >
+                          <Layers size={14} />
+                        </button>
+
+                        <button
                           onClick={() => handleForwardToPricing(quote)}
                           className="btn-create-orange"
-                          style={{ padding: '6px 12px', fontSize: '12px', gap: '4px' }}
+                          style={{ padding: '6px 12px', fontSize: '12px', gap: '4px', whiteSpace: 'nowrap' }}
                           title="Add margin and create client quote"
                         >
                           <span>Award &amp; Quote</span>
@@ -766,9 +922,8 @@ export const VendorQuotationsModule: React.FC = () => {
                   </div>
                 </div>
                 <div style={{ textAlign: 'right' }}>
-                  <span className={`status-badge-pastel ${
-                    selectedQuote.request_status === 'SELECTED' ? 'active' : 'pending'
-                  }`}>
+                  <span className={`status-badge-pastel ${selectedQuote.request_status === 'SELECTED' ? 'active' : 'pending'
+                    }`}>
                     {selectedQuote.request_status === 'SELECTED' ? 'Awarded' : 'Under Review'}
                   </span>
                 </div>

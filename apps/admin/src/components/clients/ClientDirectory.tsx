@@ -79,11 +79,6 @@ interface ParsedImportRow {
   errors: string[];
 }
 
-const DEFAULT_CITIES = [
-  "Guwahati", "Kolkata", "Delhi", "Mumbai", "Hyderabad",
-  "Bengaluru", "Chennai", "Dispur", "Siliguri", "Dibrugarh", "Jorhat"
-];
-
 const ENTITY_TYPES = [
   "Private Limited", "Partnership", "Proprietorship",
   "Public Limited", "LLP", "Manufacturer", "Trader", "Distributor"
@@ -251,6 +246,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING_APPROVAL" | "APPROVED" | "REJECTED">("ALL");
   const [activeTab, setActiveTab] = useState<"ALL" | "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "DRAFTS">("ALL");
   const [cityFilter, setCityFilter] = useState("ALL");
+  const [availableDbCities, setAvailableDbCities] = useState<string[]>([]);
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [kycStatusFilter, setKycStatusFilter] = useState<string>("ALL");
   const [dateFromFilter, setDateFromFilter] = useState<string>("");
@@ -766,16 +762,46 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
     }
   }, [statusFilter, cityFilter, searchQuery]);
 
+  const fetchUniqueClientCities = useCallback(async () => {
+    try {
+      await ensureAdminSession();
+      const { data, error: cityErr } = await supabase
+        .from("client_companies")
+        .select("city");
+      if (cityErr) return;
+
+      const deduped = new Map<string, string>();
+      (data || []).forEach((row: any) => {
+        const cleaned = String(row?.city || "").trim();
+        if (!cleaned) return;
+        const key = cleaned.toLowerCase();
+        if (!deduped.has(key)) {
+          deduped.set(key, cleaned);
+        }
+      });
+
+      const sorted = Array.from(deduped.values()).sort((a, b) => a.localeCompare(b));
+      setAvailableDbCities(sorted);
+      setCityFilter((prev) =>
+        prev !== "ALL" && !sorted.some((c) => c.toLowerCase() === prev.toLowerCase()) ? "ALL" : prev
+      );
+    } catch (err) {
+      console.warn("[ClientDirectory] Notice fetching unique client cities:", err);
+    }
+  }, []);
+
   // Initial load & real-time subscription
   useEffect(() => {
     fetchRealStats();
     fetchRealClients();
+    fetchUniqueClientCities();
 
     const channel = supabase
       .channel("client_management_realtime_sync")
       .on("postgres_changes", { event: "*", schema: "public", table: "client_companies" }, () => {
         fetchRealStats();
         fetchRealClients();
+        fetchUniqueClientCities();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "client_users" }, () => {
         fetchRealClients();
@@ -788,16 +814,27 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [fetchRealStats, fetchRealClients]);
+  }, [fetchRealStats, fetchRealClients, fetchUniqueClientCities]);
 
-  // Available cities & entity types
+  // Available cities & entity types (100% dynamic from actual DB client records)
   const availableCities = useMemo(() => {
-    const set = new Set<string>(DEFAULT_CITIES);
-    clients.forEach((c) => {
-      if (c.city) set.add(c.city);
+    const deduped = new Map<string, string>();
+    availableDbCities.forEach((city) => {
+      const cleaned = city.trim();
+      if (cleaned && !deduped.has(cleaned.toLowerCase())) {
+        deduped.set(cleaned.toLowerCase(), cleaned);
+      }
     });
-    return Array.from(set).sort();
-  }, [clients]);
+    if (availableDbCities.length === 0) {
+      clients.forEach((c) => {
+        const cleaned = (c.city || "").trim();
+        if (cleaned && !deduped.has(cleaned.toLowerCase())) {
+          deduped.set(cleaned.toLowerCase(), cleaned);
+        }
+      });
+    }
+    return Array.from(deduped.values()).sort((a, b) => a.localeCompare(b));
+  }, [availableDbCities, clients]);
 
   const availableTypes = useMemo(() => {
     const set = new Set<string>(ENTITY_TYPES);
@@ -837,7 +874,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
       }
 
       // 4. City filter
-      if (cityFilter !== "ALL" && (c.city || "").toLowerCase() !== cityFilter.toLowerCase()) {
+      if (cityFilter !== "ALL" && (c.city || "").trim().toLowerCase() !== cityFilter.trim().toLowerCase()) {
         return false;
       }
 
@@ -1881,23 +1918,6 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
             )}
           </div>
 
-          {/* Import Action */}
-          <button
-            className="btn-header-secondary"
-            onClick={() => {
-              setImportError(null);
-              setParsedRows([]);
-              setImportFile(null);
-              setShowImportModal(true);
-            }}
-            disabled={!canCreate}
-            title={canCreate ? "Upload CSV template to import clients" : "Create permission required"}
-            id="btn-import-clients"
-          >
-            <Upload size={15} />
-            <span>Import</span>
-          </button>
-
           {/* Primary Add Client Action */}
           <button
             className="btn-header-primary-orange"
@@ -1907,7 +1927,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
             id="btn-add-client"
           >
             <Plus size={16} />
-            <span>+ Add Client</span>
+            <span>Add Client</span>
           </button>
         </div>
       </div>
@@ -2032,147 +2052,156 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
       </div>
 
       {/* ── 3. Search and Filter Section Toolbar ── */}
-      <div className="filters-bar-card">
-        {/* Search Input */}
-        <div className="search-input-wrap">
-          <Search size={15} className="search-icon-abs" />
-          <input
-            type="text"
-            placeholder="Search by Client ID, company, GSTIN, contact person, phone..."
-            className="client-search-input"
-            value={searchQuery}
+      <div className="filters-bar-card" style={{ flexDirection: "column", alignItems: "stretch", gap: 12 }}>
+        {/* Row 1: Search Input + Primary Actions */}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", flexWrap: "wrap" }}>
+          <div className="search-input-wrap" style={{ flex: 1, minWidth: 260 }}>
+            <Search size={15} className="search-icon-abs" />
+            <input
+              type="text"
+              placeholder="Search by Client ID, company, GSTIN, contact person, phone..."
+              className="client-search-input"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  fetchRealClients();
+                }
+              }}
+              id="client-search-input"
+              aria-label="Search clients"
+            />
+            {searchQuery && (
+              <button
+                className="clear-search-btn"
+                onClick={() => { setSearchQuery(""); setPage(1); }}
+                aria-label="Clear search input"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          <button
+            className="btn-filter-search"
+            onClick={() => fetchRealClients()}
+            title="Execute search"
+            style={{ height: 38, padding: "0 18px" }}
+          >
+            <Search size={14} />
+            <span>Search</span>
+          </button>
+
+          <button
+            className="btn-filter-reset"
+            onClick={handleResetFilters}
+            title="Reset all search queries and filters"
+            style={{ height: 38 }}
+          >
+            <RotateCcw size={14} />
+            <span>Reset Filters</span>
+          </button>
+        </div>
+
+        {/* Row 2: Faceted Filter Controls */}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", flexWrap: "wrap" }}>
+          {/* Registration Status Dropdown */}
+          <select
+            className="filter-select"
+            value={statusFilter}
             onChange={(e) => {
-              setSearchQuery(e.target.value);
+              const val = e.target.value as any;
+              setStatusFilter(val);
+              setActiveTab(val);
               setPage(1);
             }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                fetchRealClients();
-              }
+            aria-label="Filter by Registration Status"
+            style={{ flex: "1 1 135px", minWidth: 130 }}
+          >
+            <option value="ALL">All Status</option>
+            <option value="PENDING_APPROVAL">Pending Approval</option>
+            <option value="APPROVED">Approved</option>
+            <option value="REJECTED">Rejected</option>
+          </select>
+
+          {/* KYC Status Dropdown */}
+          <select
+            className="filter-select"
+            value={kycStatusFilter}
+            onChange={(e) => {
+              setKycStatusFilter(e.target.value);
+              setPage(1);
             }}
-            id="client-search-input"
-            aria-label="Search clients"
-          />
-          {searchQuery && (
-            <button
-              className="clear-search-btn"
-              onClick={() => { setSearchQuery(""); setPage(1); }}
-              aria-label="Clear search input"
-            >
-              <X size={14} />
-            </button>
-          )}
+            aria-label="Filter by KYC Status"
+            style={{ flex: "1 1 135px", minWidth: 130 }}
+          >
+            <option value="ALL">All KYC Status</option>
+            <option value="VERIFIED">KYC Verified</option>
+            <option value="UNDER_REVIEW">Under Review</option>
+            <option value="SUBMITTED">Submitted</option>
+            <option value="REJECTED">Rejected</option>
+            <option value="NOT_SUBMITTED">Not Submitted</option>
+          </select>
+
+          {/* City Dropdown */}
+          <select
+            className="filter-select"
+            value={cityFilter}
+            onChange={(e) => {
+              setCityFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter by City"
+            style={{ flex: "1 1 125px", minWidth: 120 }}
+          >
+            <option value="ALL">All Cities</option>
+            {availableCities.map((city) => (
+              <option key={city} value={city}>{city}</option>
+            ))}
+          </select>
+
+          {/* Entity Type Dropdown */}
+          <select
+            className="filter-select"
+            value={typeFilter}
+            onChange={(e) => {
+              setTypeFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter by Entity Type"
+            style={{ flex: "1 1 135px", minWidth: 130 }}
+          >
+            <option value="ALL">All Entity Types</option>
+            {availableTypes.map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+
+          {/* Submission Date Range */}
+          <div className="filter-date-group">
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>From:</span>
+            <input
+              type="date"
+              className="filter-date-input"
+              value={dateFromFilter}
+              onChange={(e) => { setDateFromFilter(e.target.value); setPage(1); }}
+              aria-label="Filter from submission date"
+              style={{ border: "none", outline: "none", fontSize: 12.5, fontWeight: 600, color: "#0F172A", background: "transparent" }}
+            />
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>To:</span>
+            <input
+              type="date"
+              className="filter-date-input"
+              value={dateToFilter}
+              onChange={(e) => { setDateToFilter(e.target.value); setPage(1); }}
+              aria-label="Filter to submission date"
+              style={{ border: "none", outline: "none", fontSize: 12.5, fontWeight: 600, color: "#0F172A", background: "transparent" }}
+            />
+          </div>
         </div>
-
-        {/* Registration Status Dropdown */}
-        <select
-          className="filter-select"
-          value={statusFilter}
-          onChange={(e) => {
-            const val = e.target.value as any;
-            setStatusFilter(val);
-            setActiveTab(val);
-            setPage(1);
-          }}
-          aria-label="Filter by Registration Status"
-        >
-          <option value="ALL">All Status</option>
-          <option value="PENDING_APPROVAL">Pending Approval</option>
-          <option value="APPROVED">Approved</option>
-          <option value="REJECTED">Rejected</option>
-        </select>
-
-        {/* KYC Status Dropdown */}
-        <select
-          className="filter-select"
-          value={kycStatusFilter}
-          onChange={(e) => {
-            setKycStatusFilter(e.target.value);
-            setPage(1);
-          }}
-          aria-label="Filter by KYC Status"
-        >
-          <option value="ALL">All KYC Status</option>
-          <option value="VERIFIED">KYC Verified</option>
-          <option value="UNDER_REVIEW">Under Review</option>
-          <option value="SUBMITTED">Submitted</option>
-          <option value="REJECTED">Rejected</option>
-          <option value="NOT_SUBMITTED">Not Submitted</option>
-        </select>
-
-        {/* City Dropdown */}
-        <select
-          className="filter-select"
-          value={cityFilter}
-          onChange={(e) => {
-            setCityFilter(e.target.value);
-            setPage(1);
-          }}
-          aria-label="Filter by City"
-        >
-          <option value="ALL">All Cities</option>
-          {availableCities.map((city) => (
-            <option key={city} value={city}>{city}</option>
-          ))}
-        </select>
-
-        {/* Entity Type Dropdown */}
-        <select
-          className="filter-select"
-          value={typeFilter}
-          onChange={(e) => {
-            setTypeFilter(e.target.value);
-            setPage(1);
-          }}
-          aria-label="Filter by Entity Type"
-        >
-          <option value="ALL">All Entity Types</option>
-          {availableTypes.map((t) => (
-            <option key={t} value={t}>{t}</option>
-          ))}
-        </select>
-
-        {/* Submission Date Range */}
-        <div className="filter-date-group" style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#FFFFFF", border: "1px solid #D9E1EC", borderRadius: 8, padding: "4px 8px" }}>
-          <span style={{ fontSize: 11.5, fontWeight: 600, color: "#64748B" }}>From:</span>
-          <input
-            type="date"
-            className="filter-date-input"
-            value={dateFromFilter}
-            onChange={(e) => { setDateFromFilter(e.target.value); setPage(1); }}
-            aria-label="Filter from submission date"
-            style={{ border: "none", outline: "none", fontSize: 12, color: "#0F172A", background: "transparent" }}
-          />
-          <span style={{ fontSize: 11.5, fontWeight: 600, color: "#64748B" }}>To:</span>
-          <input
-            type="date"
-            className="filter-date-input"
-            value={dateToFilter}
-            onChange={(e) => { setDateToFilter(e.target.value); setPage(1); }}
-            aria-label="Filter to submission date"
-            style={{ border: "none", outline: "none", fontSize: 12, color: "#0F172A", background: "transparent" }}
-          />
-        </div>
-
-        {/* Reset Filters */}
-        <button
-          className="btn-filter-reset"
-          onClick={handleResetFilters}
-          title="Reset all search queries and filters"
-        >
-          <RotateCcw size={14} />
-          <span>Reset Filters</span>
-        </button>
-
-        {/* Search Action */}
-        <button
-          className="btn-filter-search"
-          onClick={() => fetchRealClients()}
-          title="Execute search"
-        >
-          <Search size={14} />
-          <span>Search</span>
-        </button>
       </div>
 
       {/* Active Filter Chips Strip */}
@@ -2290,7 +2319,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
             <span className="bulk-count-badge">
               {selectedRows.size} client{selectedRows.size > 1 ? "s" : ""} selected
             </span>
-            <span style={{ fontSize: 13, color: "#CBD5E1" }}>
+            <span style={{ fontSize: 13.5, color: "#0F172A", fontWeight: 700, letterSpacing: "-0.01em" }}>
               Apply bulk operations to selected accounts:
             </span>
           </div>
@@ -2298,16 +2327,18 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
           <div className="bulk-toolbar-actions">
             {canApprove && (
               <button
+                type="button"
                 className="btn-bulk-approve"
                 onClick={() => setShowBulkApproveModal(true)}
               >
-                <CheckCircle size={14} />
+                <CheckCircle size={15} strokeWidth={2.4} />
                 <span>Approve Selected</span>
               </button>
             )}
 
             {canReject && (
               <button
+                type="button"
                 className="btn-bulk-reject"
                 onClick={() => {
                   setBulkRejectionReason("");
@@ -2315,13 +2346,14 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                   setShowBulkRejectModal(true);
                 }}
               >
-                <X size={14} />
+                <X size={15} strokeWidth={2.4} />
                 <span>Reject Selected</span>
               </button>
             )}
 
             {canExport && (
               <button
+                type="button"
                 className="btn-bulk-export"
                 onClick={handleExportSelected}
               >
@@ -2331,6 +2363,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
             )}
 
             <button
+              type="button"
               className="btn-bulk-clear"
               onClick={() => setSelectedRows(new Set())}
             >
@@ -2546,7 +2579,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
               </th>
 
               {/* 3. Company Name */}
-              <th style={{ minWidth: 180 }}>
+              <th style={{ minWidth: 200 }}>
                 <button
                   type="button"
                   className={`th-sortable-button ${sortField === "company_name" ? "active-sort" : ""}`}
@@ -2562,28 +2595,23 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
               </th>
 
               {/* Contact Person */}
-              <th style={{ minWidth: 120 }}>
+              <th style={{ minWidth: 140 }}>
                 <span>Contact Person</span>
               </th>
 
-              {/* Verified Phone */}
-              <th style={{ minWidth: 115 }}>
-                <span>Verified Phone</span>
+              {/* Contact Info (Phone & Email) */}
+              <th style={{ minWidth: 180 }}>
+                <span>Contact Info</span>
               </th>
 
-              {/* Email */}
-              <th style={{ minWidth: 135 }}>
-                <span>Email</span>
-              </th>
-
-              {/* City */}
-              <th style={{ minWidth: 80 }}>
+              {/* Address */}
+              <th style={{ minWidth: 220 }}>
                 <button
                   type="button"
                   className={`th-sortable-button ${sortField === "city" ? "active-sort" : ""}`}
                   onClick={() => handleSort("city")}
                 >
-                  <span>City</span>
+                  <span>Address</span>
                   {sortField === "city" ? (
                     sortOrder === "asc" ? <ArrowUp size={13} /> : <ArrowDown size={13} />
                   ) : (
@@ -2593,18 +2621,18 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
               </th>
 
               {/* Entity Type */}
-              <th style={{ minWidth: 90 }}>
+              <th style={{ minWidth: 130 }}>
                 <span>Entity Type</span>
               </th>
 
               {/* Submission Date */}
-              <th style={{ minWidth: 95 }}>
+              <th style={{ minWidth: 105 }}>
                 <button
                   type="button"
                   className={`th-sortable-button ${sortField === "created_at" ? "active-sort" : ""}`}
                   onClick={() => handleSort("created_at")}
                 >
-                  <span>Submission Date</span>
+                  <span>Submitted</span>
                   {sortField === "created_at" ? (
                     sortOrder === "asc" ? <ArrowUp size={13} /> : <ArrowDown size={13} />
                   ) : (
@@ -2614,12 +2642,12 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
               </th>
 
               {/* KYC Status */}
-              <th style={{ minWidth: 100 }}>
+              <th style={{ minWidth: 110 }}>
                 <span>KYC Status</span>
               </th>
 
               {/* Registration Status */}
-              <th style={{ minWidth: 110 }}>
+              <th style={{ minWidth: 140 }}>
                 <button
                   type="button"
                   className={`th-sortable-button ${sortField === "status" ? "active-sort" : ""}`}
@@ -2635,7 +2663,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
               </th>
 
               {/* Actions */}
-              <th style={{ width: 48, minWidth: 48, textAlign: "center", paddingRight: 12 }}>Actions</th>
+              <th className="cli-th-sticky-action" style={{ width: 68, minWidth: 68, textAlign: "center" }}>Actions</th>
             </tr>
           </thead>
 
@@ -2665,7 +2693,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                   <td><div className="table-skeleton-cell" style={{ width: 75 }} /></td>
                   <td><div className="table-skeleton-cell" style={{ width: 80, height: 20, borderRadius: 6 }} /></td>
                   <td><div className="table-skeleton-cell" style={{ width: 85, height: 22, borderRadius: 9999 }} /></td>
-                  <td style={{ textAlign: "center", paddingRight: 12 }}>
+                  <td className="cli-td-sticky-action" style={{ textAlign: "center" }}>
                     <div className="table-skeleton-cell" style={{ width: 32, height: 28, borderRadius: 8, margin: "0 auto" }} />
                   </td>
                 </tr>
@@ -2699,7 +2727,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                     {canCreate && (
                       <button className="btn-header-primary-orange" onClick={() => onNavigateToCreate()}>
                         <Plus size={16} />
-                        <span>+ Add Client</span>
+                        <span>Add Client</span>
                       </button>
                     )}
                   </div>
@@ -2772,25 +2800,24 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
 
                     {/* 3. Company Name */}
                     <td>
-                      <div className="client-name-cell" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <div className="client-name-cell" style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
                         <div
                           className="client-avatar-squircle"
-                          style={{ background: avatarColor, color: "#FFFFFF", fontWeight: 700, fontSize: 13, flexShrink: 0 }}
+                          style={{ background: avatarColor, color: "#FFFFFF", fontWeight: 700, fontSize: 13, flexShrink: 0, marginTop: 2 }}
                           aria-hidden="true"
                         >
                           {initials}
                         </div>
-                        <div style={{ minWidth: 0, overflow: "hidden" }}>
+                        <div style={{ minWidth: 0 }}>
                           <div
                             className="client-name-text"
                             style={{
                               fontWeight: 700,
                               color: "#0F172A",
                               cursor: "pointer",
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              maxWidth: 190,
+                              whiteSpace: "normal",
+                              wordBreak: "break-word",
+                              lineHeight: 1.35,
                               fontSize: 13.5
                             }}
                             onClick={() => {
@@ -2802,7 +2829,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                             {client.company_name}
                           </div>
                           {client.gstin && (
-                            <div style={{ display: "inline-flex", alignItems: "center", gap: 4, marginTop: 2 }}>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 4, marginTop: 3 }}>
                               <span style={{ fontFamily: "monospace", fontSize: 11, color: "#64748B" }}>
                                 GSTIN: {client.gstin}
                               </span>
@@ -2826,87 +2853,91 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
 
                     {/* Contact Person */}
                     <td>
-                      <div style={{ minWidth: 0, overflow: "hidden" }}>
+                      <div style={{ minWidth: 0 }}>
                         <div
                           style={{
                             fontWeight: 600,
-                            color: "#1E293B",
+                            color: client.primary_contact_name ? "#0F172A" : "#475569",
                             fontSize: 13,
-                            whiteSpace: "nowrap",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            maxWidth: 130,
+                            lineHeight: 1.35,
+                            whiteSpace: "normal",
+                            wordBreak: "break-word",
                           }}
-                          title={client.primary_contact_name || "—"}
+                          title={client.primary_contact_name || "Authorized Contact (User not yet linked)"}
                         >
-                          {client.primary_contact_name || "—"}
+                          {client.primary_contact_name || "Authorized Contact"}
                         </div>
-                        {client.primary_contact_name && (
+                        <div
+                          style={{
+                            fontSize: 11,
+                            color: client.primary_contact_name ? "#64748B" : "#94A3B8",
+                            lineHeight: 1.3,
+                            marginTop: 2,
+                            whiteSpace: "normal",
+                            wordBreak: "break-word",
+                          }}
+                          title={client.primary_contact_name ? (client.primary_contact_designation || "Authorized Contact") : "Pending user link"}
+                        >
+                          {client.primary_contact_name
+                            ? (client.primary_contact_designation || "Authorized Contact")
+                            : "Pending user link"}
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* Contact Info (Verified Phone + Email) */}
+                    <td>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" }}>
+                          <span style={{ fontFamily: "monospace", fontSize: 12.5, color: "#0F172A", fontWeight: 600 }}>
+                            {client.primary_contact_phone || client.company_phone || "—"}
+                          </span>
+                          {(client.primary_contact_phone || client.company_phone) &&
+                            (client.primary_contact_phone !== "—" && client.company_phone !== "—") && (
+                            <span title="Verified mobile number via OTP" style={{ color: "#10B981", display: "inline-flex" }}>
+                              <ShieldCheck size={13} />
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            color: "#64748B",
+                            wordBreak: "break-all",
+                            lineHeight: 1.35,
+                            marginTop: 2,
+                          }}
+                          title={client.company_email || client.primary_contact_email || "—"}
+                        >
+                          {client.company_email || client.primary_contact_email || "—"}
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* Complete Address */}
+                    <td style={{ minWidth: 200, maxWidth: 280, whiteSpace: "normal" }}>
+                      {(() => {
+                        const base = (client.registered_address || "").trim();
+                        const lowerBase = base.toLowerCase();
+                        const extras = [client.city, (client as any).state, client.pincode]
+                          .map((p) => (p ? String(p).trim() : ""))
+                          .filter((p) => p && !lowerBase.includes(p.toLowerCase()));
+                        const fullAddress = [base, ...extras].filter(Boolean).join(", ");
+                        return (
                           <div
                             style={{
-                              fontSize: 11,
-                              color: "#64748B",
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              maxWidth: 130,
+                              fontSize: 12,
+                              color: "#334155",
+                              lineHeight: 1.4,
+                              whiteSpace: "normal",
+                              wordBreak: "break-word",
                             }}
-                            title={client.primary_contact_designation || "Authorized Contact"}
+                            title={fullAddress || "—"}
                           >
-                            {client.primary_contact_designation || "Authorized Contact"}
+                            {fullAddress || "—"}
                           </div>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Verified Phone */}
-                    <td style={{ whiteSpace: "nowrap" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                        <span style={{ fontFamily: "monospace", fontSize: 12.5, color: "#1E293B", fontWeight: 600 }}>
-                          {client.primary_contact_phone || client.company_phone || "—"}
-                        </span>
-                        {(client.primary_contact_phone || client.company_phone) &&
-                          (client.primary_contact_phone !== "—" && client.company_phone !== "—") && (
-                          <span title="Verified mobile number via OTP" style={{ color: "#10B981", display: "inline-flex" }}>
-                            <ShieldCheck size={14} />
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Email */}
-                    <td>
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: "#475569",
-                          maxWidth: 135,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                        title={client.company_email || client.primary_contact_email || "—"}
-                      >
-                        {client.company_email || client.primary_contact_email || "—"}
-                      </div>
-                    </td>
-
-                    {/* City */}
-                    <td>
-                      <span
-                        style={{
-                          fontSize: 12.5,
-                          color: "#334155",
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          maxWidth: 85,
-                          display: "inline-block",
-                        }}
-                        title={client.city || "—"}
-                      >
-                        {client.city || "—"}
-                      </span>
+                        );
+                      })()}
                     </td>
 
                     {/* Entity Type */}
@@ -2915,11 +2946,10 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                         style={{
                           fontSize: 12,
                           color: "#475569",
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          maxWidth: 95,
+                          fontWeight: 500,
+                          lineHeight: 1.35,
                           display: "inline-block",
+                          wordBreak: "break-word",
                         }}
                         title={client.client_type || "Private Limited"}
                       >
@@ -3013,8 +3043,17 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                       })()}
                     </td>
 
-                    {/* 8. Actions: Standardized Single 3-Dot Action Menu */}
-                    <td onClick={(e) => e.stopPropagation()} style={{ width: 48, minWidth: 48, textAlign: "center", paddingRight: 12 }}>
+                    {/* 8. Actions: Standardized Sticky Action Menu */}
+                    <td
+                      className="cli-td-sticky-action"
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        width: 68,
+                        minWidth: 68,
+                        textAlign: "center",
+                        backgroundColor: isSelected ? "#FFF7ED" : "#FFFFFF",
+                      }}
+                    >
                       <button
                         type="button"
                         className={`row-action-btn-circle ${menuAnchor?.id === client.id ? "active" : ""}`}
@@ -3023,7 +3062,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                         aria-label={`Actions for ${client.company_name}`}
                         aria-expanded={menuAnchor?.id === client.id}
                       >
-                        <MoreVertical size={15} />
+                        <MoreVertical size={16} />
                       </button>
                     </td>
                   </tr>

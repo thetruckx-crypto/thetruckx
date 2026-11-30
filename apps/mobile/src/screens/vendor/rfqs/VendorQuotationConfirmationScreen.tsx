@@ -52,27 +52,29 @@ export const VendorQuotationConfirmationScreen: React.FC<VendorQuotationConfirma
 
           {/* Receipt Card */}
           <View style={styles.receiptCard}>
-            <View style={styles.receiptRow}>
-              <Text style={styles.receiptLabel}>QUOTATION ID:</Text>
-              <Text style={styles.receiptId}>{quotationId}</Text>
+            <View style={styles.quotationIdBanner}>
+              <Text style={styles.quotationIdLabel}>QUOTATION ID</Text>
+              <Text style={styles.receiptId} selectable>
+                {quotationId || 'TRUCKX-QT-SUBMITTED'}
+              </Text>
             </View>
 
             <View style={styles.divider} />
 
             <View style={styles.receiptRow}>
-              <Text style={styles.receiptLabel}>OFFERED RATE:</Text>
-              <Text style={styles.rateValue}>₹{quotedRate.toLocaleString('en-IN')}</Text>
+              <Text style={styles.receiptLabel}>OFFERED RATE</Text>
+              <Text style={styles.rateValue}>₹{Number(quotedRate || 0).toLocaleString('en-IN')}</Text>
             </View>
 
             <View style={styles.receiptRow}>
-              <Text style={styles.receiptLabel}>TRANSIT TIME:</Text>
-              <Text style={styles.receiptVal}>{transitDays} Business Days</Text>
+              <Text style={styles.receiptLabel}>TRANSIT TIME</Text>
+              <Text style={styles.receiptVal}>{transitDays || 3} Business Days</Text>
             </View>
 
             <View style={styles.receiptRow}>
-              <Text style={styles.receiptLabel}>STATUS:</Text>
+              <Text style={styles.receiptLabel}>STATUS</Text>
               <View style={styles.statusPill}>
-                <Clock size={12} color="#F59E0B" />
+                <Clock size={12} color="#D97706" />
                 <Text style={styles.statusText}>Under Client Review</Text>
               </View>
             </View>
@@ -86,7 +88,7 @@ export const VendorQuotationConfirmationScreen: React.FC<VendorQuotationConfirma
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.secondaryBtn} onPress={onBackToBoard} activeOpacity={0.8}>
-            <Package size={16} color="#D4D6DB" />
+            <Package size={16} color="#F05A22" />
             <Text style={styles.secondaryBtnText}>Browse Other Freight Loads</Text>
           </TouchableOpacity>
         </View>
@@ -150,21 +152,41 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 24,
   },
+  quotationIdBanner: {
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  quotationIdLabel: {
+    color: '#9A3412',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
   receiptRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginVertical: 4,
+    marginVertical: 5,
+    gap: 8,
   },
   receiptLabel: {
     color: '#64748B',
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
   },
   receiptId: {
-    color: '#F05A22',
-    fontSize: 14,
+    color: '#EA580C',
+    fontSize: 14.5,
     fontWeight: '800',
+    letterSpacing: 0.3,
+    textAlign: 'center',
   },
   rateValue: {
     color: '#172B4D',

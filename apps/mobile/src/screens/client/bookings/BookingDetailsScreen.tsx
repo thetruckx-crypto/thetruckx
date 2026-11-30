@@ -673,7 +673,7 @@ export const BookingDetailsScreen: React.FC<BookingDetailsScreenProps> = ({
           <View style={styles.row}>
             <Text style={styles.label}>Assigned Driver</Text>
             <View style={styles.driverNameCol}>
-              <Text style={styles.value}>{driver?.name || 'Driver Allocation Pending'}</Text>
+              <Text style={styles.driverNameValue}>{driver?.name || 'Driver Allocation Pending'}</Text>
               {driver?.name && (
                 <View style={styles.kycBadge}>
                   <ShieldCheck size={11} color="#16A34A" />
@@ -1087,14 +1087,16 @@ const styles = StyleSheet.create({
   idBox: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
     marginTop: 3,
   },
   headerId: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '800',
     color: '#0C1A34',
     letterSpacing: -0.2,
+    flexShrink: 1,
   },
   copyBtn: {
     padding: 4,
@@ -1199,9 +1201,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
     backgroundColor: '#F8FAFC',
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#EEF2F6',
@@ -1211,16 +1214,21 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#64748B',
     letterSpacing: 0.4,
+    flexShrink: 0,
   },
   associatedIdValRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
     gap: 6,
   },
   associatedIdValue: {
     fontSize: 11.5,
     fontWeight: '700',
     color: '#0C1A34',
+    flexShrink: 1,
+    textAlign: 'right',
   },
   copyBtnTiny: {
     padding: 3,
@@ -1232,15 +1240,16 @@ const styles = StyleSheet.create({
   },
   actionTab: {
     flex: 1,
-    flexDirection: 'row',
+    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
+    gap: 6,
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     paddingVertical: 12,
+    paddingHorizontal: 6,
     shadowColor: '#0C1A34',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.04,
@@ -1248,8 +1257,9 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   actionTabText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
+    textAlign: 'center',
   },
   sectionCard: {
     backgroundColor: '#FFFFFF',
@@ -1469,10 +1479,19 @@ const styles = StyleSheet.create({
     color: '#F15A24',
   },
   driverNameCol: {
+    flex: 1.3,
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 6,
     justifyContent: 'flex-end',
+  },
+  driverNameValue: {
+    fontSize: 13.5,
+    color: '#0C1A34',
+    fontWeight: '600',
+    textAlign: 'right',
+    flexShrink: 1,
   },
   kycBadge: {
     flexDirection: 'row',
@@ -1551,6 +1570,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   timelineTitle: {
+    flex: 1,
     fontSize: 13.5,
     fontWeight: '700',
   },

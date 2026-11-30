@@ -36,28 +36,13 @@ interface AdminUser {
   last_sign_in_at?: string;
 }
 
-interface RoleDisputeRequest {
-  id: string;
-  mobile: string;
-  current_role: 'CLIENT' | 'VENDOR' | 'DRIVER';
-  desired_role: 'CLIENT' | 'VENDOR' | 'DRIVER';
-  reason: string;
-  status: 'PENDING_ADMIN_APPROVAL' | 'APPROVED_DEACTIVATED' | 'DELETED';
-  requested_at: string;
-}
-
 export const AdminUserManagement: React.FC = () => {
   const globalToast = useToast();
-  const [activeTab, setActiveTab] = useState<'ADMIN_STAFF' | 'ROLE_DISPUTES'>('ROLE_DISPUTES');
   const [users, setUsers] = useState<AdminUser[]>([]);
-  const [disputes, setDisputes] = useState<RoleDisputeRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [toast, setToast] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
-  const [showReleaseModal, setShowReleaseModal] = useState(false);
-  const [manualPhone, setManualPhone] = useState("");
-  const [manualDesiredRole, setManualDesiredRole] = useState<'CLIENT' | 'VENDOR' | 'DRIVER'>('CLIENT');
   const [form, setForm] = useState({ name: "", email: "", role: "ADMIN", password: "" });
   const [saving, setSaving] = useState(false);
 
@@ -73,48 +58,9 @@ export const AdminUserManagement: React.FC = () => {
     finally { setLoading(false); }
   }, []);
 
-  const fetchDisputes = useCallback(async () => {
-    try {
-      const { data } = await supabase
-        .from("role_change_requests")
-        .select("*")
-        .order("requested_at", { ascending: false });
-      if (data && data.length > 0) {
-        setDisputes(data as any);
-        return;
-      }
-    } catch (e) {
-      // fallback to auth_audit_log
-    }
-
-    try {
-      const { data: auditData } = await supabase
-        .from("auth_audit_log")
-        .select("*")
-        .eq("event_type", "ROLE_DEACTIVATION_REQUESTED")
-        .order("created_at", { ascending: false });
-
-      if (auditData && auditData.length > 0) {
-        const mapped: RoleDisputeRequest[] = auditData.map((a: any) => ({
-          id: a.details?.id || a.id,
-          mobile: a.details?.mobile || a.user_id,
-          current_role: a.details?.currentRole || "CLIENT",
-          desired_role: a.details?.requestedRole || "VENDOR",
-          reason: a.details?.reason || "User requested role correction",
-          status: a.details?.status || "PENDING",
-          requested_at: a.details?.requestedAt || a.created_at,
-        }));
-        setDisputes(mapped);
-      }
-    } catch (e) {
-      console.warn("Could not query role change disputes", e);
-    }
-  }, []);
-
   useEffect(() => {
     fetchUsers();
-    fetchDisputes();
-  }, [fetchUsers, fetchDisputes]);
+  }, [fetchUsers]);
 
   const handleCreate = async () => {
     if (!form.name || !form.email) {
@@ -162,106 +108,9 @@ export const AdminUserManagement: React.FC = () => {
     }
   };
 
-  const handleApproveDeactivation = async (req: RoleDisputeRequest) => {
-    try {
-      await supabase
-        .from("role_change_requests")
-        .update({ status: "APPROVED_DEACTIVATED" })
-        .eq("id", req.id);
-    } catch {}
-
-    const clean = req.mobile.replace(/\D/g, "").slice(-10);
-    try {
-      if (req.current_role === "CLIENT") {
-        await supabase.from("client_users").update({ status: "DEACTIVATED" }).eq("mobile", clean);
-      } else if (req.current_role === "VENDOR") {
-        await supabase.from("vendor_users").update({ status: "DEACTIVATED" }).eq("mobile", clean);
-      } else if (req.current_role === "DRIVER") {
-        await supabase.from("drivers").update({ status: "DEACTIVATED" }).or(`mobile.eq.${clean},phone.eq.${clean}`);
-      }
-    } catch {}
-
-    setDisputes(prev =>
-      prev.map(d => d.id === req.id ? { ...d, status: 'APPROVED_DEACTIVATED' } : d)
-    );
-    setToast(`Account +91 ${req.mobile} deactivated & released! User can now register as ${req.desired_role}.`);
-  };
-
-  const handleDeleteAccount = async (req: RoleDisputeRequest) => {
-    try {
-      await supabase
-        .from("role_change_requests")
-        .delete()
-        .eq("id", req.id);
-    } catch {}
-
-    try {
-      const res = await apiFetch("/admin/delete-user", {
-        method: "POST",
-        body: JSON.stringify({
-          mobile: req.mobile,
-          role: req.current_role,
-          reason: `SuperAdmin Role Dispute Release: ${req.reason || 'User registered wrong role'}`,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to delete user via API");
-      }
-    } catch (err: any) {
-      console.warn("delete-user API fallback:", err);
-      const clean = req.mobile.replace(/\D/g, "").slice(-10);
-      try {
-        if (req.current_role === "CLIENT") {
-          await supabase.from("client_users").delete().eq("mobile", clean);
-        } else if (req.current_role === "VENDOR") {
-          await supabase.from("vendor_users").delete().eq("mobile", clean);
-        } else if (req.current_role === "DRIVER") {
-          await supabase.from("drivers").delete().or(`mobile.eq.${clean},phone.eq.${clean}`);
-        }
-      } catch {}
-    }
-
-    setDisputes(prev => prev.filter(d => d.id !== req.id));
-    setToast(`Account +91 ${req.mobile} permanently deleted and released.`);
-  };
-
-  const handleManualRelease = async () => {
-    const clean = manualPhone.replace(/\D/g, "");
-    if (clean.length !== 10) {
-      globalToast.error("Please enter a valid 10-digit mobile number");
-      return;
-    }
-    const newEntry: RoleDisputeRequest = {
-      id: `manual-${Date.now()}`,
-      mobile: clean,
-      current_role: 'CLIENT',
-      desired_role: manualDesiredRole,
-      reason: 'Admin verified and released mobile manually.',
-      status: 'APPROVED_DEACTIVATED',
-      requested_at: new Date().toISOString()
-    };
-    try {
-      await supabase.from("role_change_requests").insert(newEntry);
-    } catch (e) {
-      console.warn(e);
-    }
-    setDisputes(prev => [newEntry, ...prev]);
-    setShowReleaseModal(false);
-    setManualPhone("");
-    setToast(`Mobile +91 ${clean} deactivated & released for registration as ${manualDesiredRole}.`);
-  };
-
   const filteredUsers = users.filter(u =>
     u.name?.toLowerCase().includes(search.toLowerCase()) ||
     u.email?.toLowerCase().includes(search.toLowerCase())
-  );
-
-  const filteredDisputes = disputes.filter(d =>
-    d.mobile.includes(search) ||
-    d.current_role.toLowerCase().includes(search.toLowerCase()) ||
-    d.desired_role.toLowerCase().includes(search.toLowerCase()) ||
-    d.reason.toLowerCase().includes(search.toLowerCase())
   );
 
   return (
@@ -271,232 +120,24 @@ export const AdminUserManagement: React.FC = () => {
       <div className="page-breadcrumb">
         <span className="breadcrumb-link">Super Admin</span>
         <span className="breadcrumb-sep">›</span>
-        <span className="breadcrumb-current">User Management & Role Verification</span>
+        <span className="breadcrumb-current">Users &amp; Roles</span>
       </div>
 
       <div className="page-header-row">
         <div>
-          <h1 className="page-title">User Management & Role Dispute Approvals</h1>
+          <h1 className="page-title">User &amp; Role Management</h1>
           <p className="page-subtitle">
-            Manage admin staff and review/approve mobile role deactivations for Client, Vendor, and Driver users
+            Manage admin panel staff accounts, roles, and access status
           </p>
         </div>
         <div style={{ display: "flex", gap: "0.75rem" }}>
-          {activeTab === 'ROLE_DISPUTES' ? (
-            <button className="btn-create-gold" onClick={() => setShowReleaseModal(true)}>
-              <Smartphone size={16} /><span>Release Mobile Number</span>
-            </button>
-          ) : (
-            <button className="btn-create-gold" onClick={() => setShowModal(true)}>
-              <Plus size={16} /><span>Add Admin User</span>
-            </button>
-          )}
+          <button className="btn-create-gold" onClick={() => setShowModal(true)}>
+            <Plus size={16} /><span>Add Admin User</span>
+          </button>
         </div>
       </div>
 
-      {/* Primary Sub-Tab Switcher */}
-      <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1.25rem", borderBottom: "2px solid rgba(244,83,37,0.15)", paddingBottom: "0.5rem" }}>
-        <button
-          onClick={() => setActiveTab('ROLE_DISPUTES')}
-          style={{
-            display: "flex", alignItems: "center", gap: "0.5rem",
-            padding: "0.6rem 1.2rem", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: 700, fontSize: "0.9rem",
-            background: activeTab === 'ROLE_DISPUTES' ? "#F45325" : "transparent",
-            color: activeTab === 'ROLE_DISPUTES' ? "#FFFFFF" : "#4A5568"
-          }}
-        >
-          <Smartphone size={16} />
-          <span>Mobile Role Dispute Approvals</span>
-          <span style={{
-            background: activeTab === 'ROLE_DISPUTES' ? "#FFFFFF" : "#F45325",
-            color: activeTab === 'ROLE_DISPUTES' ? "#F45325" : "#FFFFFF",
-            fontSize: "0.75rem", padding: "0.1rem 0.45rem", borderRadius: "999px"
-          }}>
-            {disputes.filter(d => d.status === 'PENDING_ADMIN_APPROVAL').length}
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('ADMIN_STAFF')}
-          style={{
-            display: "flex", alignItems: "center", gap: "0.5rem",
-            padding: "0.6rem 1.2rem", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: 700, fontSize: "0.9rem",
-            background: activeTab === 'ADMIN_STAFF' ? "#F45325" : "transparent",
-            color: activeTab === 'ADMIN_STAFF' ? "#FFFFFF" : "#4A5568"
-          }}
-        >
-          <Shield size={16} />
-          <span>Admin Panel Staff & Roles</span>
-          <span style={{
-            background: activeTab === 'ADMIN_STAFF' ? "#FFFFFF" : "#F45325",
-            color: activeTab === 'ADMIN_STAFF' ? "#F45325" : "#FFFFFF",
-            fontSize: "0.75rem", padding: "0.1rem 0.45rem", borderRadius: "999px"
-          }}>
-            {users.length}
-          </span>
-        </button>
-      </div>
-
-      {activeTab === 'ROLE_DISPUTES' ? (
-        <>
-          {/* KPI bar for Role Disputes */}
-          <div className="client-kpi-bar">
-            <div className="kpi-stat-card">
-              <div className="kpi-stat-icon" style={{ background: "rgba(244,83,37,0.12)" }}>
-                <Clock size={20} color="#F45325" />
-              </div>
-              <div>
-                <div className="kpi-stat-label">Pending Verification</div>
-                <div className="kpi-stat-value">
-                  {disputes.filter(d => d.status === 'PENDING_ADMIN_APPROVAL').length}
-                </div>
-              </div>
-            </div>
-            <div className="kpi-stat-card">
-              <div className="kpi-stat-icon" style={{ background: "rgba(16,185,129,0.12)" }}>
-                <CheckCircle size={20} color="#10B981" />
-              </div>
-              <div>
-                <div className="kpi-stat-label">Approved & Released</div>
-                <div className="kpi-stat-value">
-                  {disputes.filter(d => d.status === 'APPROVED_DEACTIVATED').length}
-                </div>
-              </div>
-            </div>
-            <div className="kpi-stat-card">
-              <div className="kpi-stat-icon" style={{ background: "rgba(59,130,246,0.12)" }}>
-                <Smartphone size={20} color="#3B82F6" />
-              </div>
-              <div>
-                <div className="kpi-stat-label">Total Requests</div>
-                <div className="kpi-stat-value">{disputes.length}</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Toolbar */}
-          <div className="client-toolbar-bar">
-            <div className="search-input-wrap">
-              <Search size={16} className="search-input-icon" />
-              <input
-                className="search-input-field" type="text"
-                placeholder="Search by mobile number, role, or reason..."
-                value={search} onChange={e => setSearch(e.target.value)}
-              />
-            </div>
-            <button className="btn-create-gold" style={{ background: "#FFFFFF", color: "#111111" }} onClick={fetchDisputes}>
-              <RefreshCw size={16} /><span>Refresh Queue</span>
-            </button>
-          </div>
-
-          {/* Role Disputes Table */}
-          <div className="white-data-table-card">
-            <table className="data-table-standard">
-              <thead>
-                <tr>
-                  <th>Mobile Number</th>
-                  <th>Registered Role</th>
-                  <th>Desired Role</th>
-                  <th>Reason for Dispute</th>
-                  <th>Status</th>
-                  <th>Submitted</th>
-                  <th style={{ textAlign: "center" }}>Admin Verification Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredDisputes.length === 0 && (
-                  <tr>
-                    <td colSpan={7} style={{ textAlign: "center", padding: "2.5rem", color: "#64748B" }}>
-                      No role disputes pending verification.
-                    </td>
-                  </tr>
-                )}
-                {filteredDisputes.map(req => (
-                  <tr key={req.id}>
-                    <td style={{ fontWeight: 700, color: "#0A1931" }}>
-                      +91 {req.mobile}
-                    </td>
-                    <td>
-                      <span className="status-badge" style={{ background: "#FEE2E2", color: "#DC2626", fontWeight: 700 }}>
-                        {req.current_role}
-                      </span>
-                    </td>
-                    <td>
-                      <span className="status-badge" style={{ background: "#DEF7EC", color: "#0E9F6E", fontWeight: 700 }}>
-                        {req.desired_role}
-                      </span>
-                    </td>
-                    <td style={{ color: "#374151", maxWidth: "280px" }}>
-                      {req.reason}
-                    </td>
-                    <td>
-                      <span className="status-badge" style={{
-                        background: req.status === 'PENDING_ADMIN_APPROVAL' ? "#FEF3EE" : "#E0F2FE",
-                        color: req.status === 'PENDING_ADMIN_APPROVAL' ? "#F45325" : "#0284C7",
-                        fontWeight: 700
-                      }}>
-                        {req.status === 'PENDING_ADMIN_APPROVAL' ? 'Pending Verification' : 'Approved & Released'}
-                      </span>
-                    </td>
-                    <td style={{ color: "#6B7280", fontSize: "0.85rem" }}>
-                      {new Date(req.requested_at).toLocaleString()}
-                    </td>
-                    <td style={{ textAlign: "center" }}>
-                      {req.status === 'PENDING_ADMIN_APPROVAL' ? (
-                        <div style={{ display: "flex", gap: "0.5rem", justifyContent: "center" }}>
-                          <button
-                            onClick={() => handleApproveDeactivation(req)}
-                            style={{
-                              padding: "0.45rem 0.9rem",
-                              background: "#F45325",
-                              color: "#FFFFFF",
-                              border: "none", borderRadius: "6px", cursor: "pointer",
-                              fontSize: "0.8rem", fontWeight: 700
-                            }}
-                          >
-                            Deactivate & Release
-                          </button>
-                          <button
-                            onClick={() => handleDeleteAccount(req)}
-                            style={{
-                              padding: "0.45rem 0.75rem",
-                              background: "#EF4444",
-                              color: "#FFFFFF",
-                              border: "none", borderRadius: "6px", cursor: "pointer",
-                              fontSize: "0.8rem", fontWeight: 700
-                            }}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      ) : (
-                        <div style={{ display: "flex", gap: "0.5rem", justifyContent: "center", alignItems: "center" }}>
-                          <span style={{ fontSize: "0.8rem", color: "#0E9F6E", fontWeight: 700 }}>
-                            Ready for Re-Registration
-                          </span>
-                          <button
-                            onClick={() => handleDeleteAccount(req)}
-                            style={{
-                              padding: "0.3rem 0.6rem",
-                              background: "#F3F4F6",
-                              color: "#6B7280",
-                              border: "none", borderRadius: "4px", cursor: "pointer",
-                              fontSize: "0.75rem"
-                            }}
-                          >
-                            Dismiss
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      ) : (
-        <>
+      <>
           {/* KPI bar for Admin Users */}
           <div className="client-kpi-bar">
             <div className="kpi-stat-card">
@@ -613,71 +254,7 @@ export const AdminUserManagement: React.FC = () => {
               </table>
             </div>
           )}
-        </>
-      )}
-
-      {/* Manual Release Mobile Modal */}
-      {showReleaseModal && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999, padding: "1.5rem" }}>
-          <div style={{ background: "#fff", borderRadius: "12px", padding: "2rem", width: "100%", maxWidth: "480px" }}>
-            <h2 style={{ fontSize: "1.2rem", fontWeight: 700, color: "#0A1931", marginBottom: "0.5rem" }}>
-              Release Mobile for Re-Registration
-            </h2>
-            <p style={{ fontSize: "0.85rem", color: "#6B7280", marginBottom: "1.5rem" }}>
-              Deactivates the existing account registered under the wrong role and allows the user to immediately register again.
-            </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-              <div>
-                <label style={{ display: "block", fontSize: "0.85rem", color: "#374151", fontWeight: 600, marginBottom: "0.4rem" }}>
-                  10-Digit Mobile Number *
-                </label>
-                <div style={{ display: "flex", alignItems: "center", border: "1px solid rgba(244,83,37,0.3)", borderRadius: "6px", overflow: "hidden" }}>
-                  <span style={{ padding: "0.75rem", background: "#F3F4F6", color: "#374151", fontWeight: 600, fontSize: "0.9rem" }}>+91</span>
-                  <input
-                    type="tel"
-                    maxLength={10}
-                    placeholder="9876543210"
-                    value={manualPhone}
-                    onChange={e => setManualPhone(e.target.value)}
-                    style={{ flex: 1, padding: "0.75rem", border: "none", outline: "none", fontSize: "0.9rem" }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "0.85rem", color: "#374151", fontWeight: 600, marginBottom: "0.4rem" }}>
-                  Authorized New Role *
-                </label>
-                <select
-                  value={manualDesiredRole}
-                  onChange={e => setManualDesiredRole(e.target.value as any)}
-                  style={{ width: "100%", padding: "0.75rem", border: "1px solid rgba(244,83,37,0.3)", borderRadius: "6px", fontSize: "0.9rem" }}
-                >
-                  <option value="CLIENT">Client (Enterprise Client)</option>
-                  <option value="VENDOR">Vendor (Transporter / Fleet Owner)</option>
-                  <option value="DRIVER">Driver</option>
-                </select>
-              </div>
-            </div>
-
-            <div style={{ display: "flex", gap: "1rem", marginTop: "1.75rem" }}>
-              <button
-                onClick={() => setShowReleaseModal(false)}
-                style={{ flex: 1, padding: "0.75rem", background: "#F3F4F6", border: "none", borderRadius: "6px", cursor: "pointer", fontWeight: 600, color: "#374151" }}
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleManualRelease}
-                className="btn-create-gold"
-                style={{ flex: 1 }}
-              >
-                Deactivate & Release
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      </>
 
       {/* Create Modal */}
       {showModal && (

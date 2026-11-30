@@ -176,12 +176,32 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [openActionMenuId, setOpenActionMenuId] = useState<string | null>(null);
+  const [actionMenuAnchor, setActionMenuAnchor] = useState<{
+    booking: Booking;
+    top: number;
+    right: number;
+    isDropup: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!actionMenuAnchor) return;
+    const closeMenu = () => setActionMenuAnchor(null);
+    window.addEventListener("click", closeMenu);
+    window.addEventListener("scroll", closeMenu, true);
+    return () => {
+      window.removeEventListener("click", closeMenu);
+      window.removeEventListener("scroll", closeMenu, true);
+    };
+  }, [actionMenuAnchor]);
 
   // Multi-Trip and Create Wizard Modals
   const [showCreateWizard, setShowCreateWizard] = useState(false);
   const [createWizardStep, setCreateWizardStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [wizardClients, setWizardClients] = useState<any[]>([]);
+  const [wizardRequirements, setWizardRequirements] = useState<any[]>([]);
+  const [wizardQuotes, setWizardQuotes] = useState<any[]>([]);
   const [newBookingClient, setNewBookingClient] = useState("");
+  const [newBookingClientId, setNewBookingClientId] = useState("");
   const [newBookingReqId, setNewBookingReqId] = useState("");
   const [newBookingQuoteId, setNewBookingQuoteId] = useState("");
   const [newBookingTripsCount, setNewBookingTripsCount] = useState("1");
@@ -190,6 +210,8 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
 
   const [showMultiTripModal, setShowMultiTripModal] = useState(false);
   const [multiTripBooking, setMultiTripBooking] = useState<Booking | null>(null);
+  const [multiTripList, setMultiTripList] = useState<any[]>([]);
+  const [loadingMultiTrips, setLoadingMultiTrips] = useState(false);
   const [showBulkMenu, setShowBulkMenu] = useState(false);
   const [showColumnsModal, setShowColumnsModal] = useState(false);
   const [visibleColumns, setVisibleColumns] = useState({
@@ -203,6 +225,16 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
     updated: true,
     actions: true
   });
+  const [expandedBookingIds, setExpandedBookingIds] = useState<Set<string>>(new Set());
+
+  const toggleExpandRow = (id: string) => {
+    setExpandedBookingIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   // Booking Detail Drawer State
   const [detailBooking, setDetailBooking] = useState<Booking | null>(null);
@@ -324,109 +356,198 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
     }
   }, []);
 
-  // Fetch real bookings list from database with 4-tier resilient fallback
+  // Load real clients, requirements & quotes for Create Booking Wizard
+  useEffect(() => {
+    if (!showCreateWizard) return;
+    (async () => {
+      try {
+        await ensureAdminSession();
+        const { data: cls } = await supabase
+          .from("client_companies")
+          .select("id, company_name, client_code, city, state")
+          .eq("status", "APPROVED")
+          .order("company_name", { ascending: true });
+        setWizardClients(cls || []);
+      } catch {}
+    })();
+  }, [showCreateWizard]);
+
+  useEffect(() => {
+    if (!showCreateWizard || !newBookingClientId) {
+      setWizardRequirements([]);
+      return;
+    }
+    (async () => {
+      try {
+        await ensureAdminSession();
+        const { data: reqs } = await supabase
+          .from("requirements")
+          .select("*")
+          .eq("client_id", newBookingClientId)
+          .not("status", "in", '("BOOKED","CANCELLED","COMPLETED")')
+          .order("created_at", { ascending: false });
+        setWizardRequirements(reqs || []);
+      } catch {}
+    })();
+  }, [showCreateWizard, newBookingClientId]);
+
+  useEffect(() => {
+    if (!showCreateWizard || !newBookingReqId) {
+      setWizardQuotes([]);
+      return;
+    }
+    (async () => {
+      try {
+        await ensureAdminSession();
+        const { data: qts } = await supabase
+          .from("quotations")
+          .select("id, quotation_code, total_client_amount, vendor_base_cost, admin_margin, gst_amount, status, payment_terms")
+          .eq("requirement_id", newBookingReqId)
+          .order("created_at", { ascending: false });
+        setWizardQuotes(qts || []);
+      } catch {}
+    })();
+  }, [showCreateWizard, newBookingReqId]);
+
+  // Load real trip legs for Multi-Trip Operations Modal
+  useEffect(() => {
+    if (!showMultiTripModal || !multiTripBooking?.id) {
+      setMultiTripList([]);
+      return;
+    }
+    (async () => {
+      setLoadingMultiTrips(true);
+      try {
+        await ensureAdminSession();
+        const { data: tripsData } = await supabase
+          .from("trips")
+          .select("id, trip_code, trip_status, vendor_rate, started_at, vehicles(registration_number), drivers(full_name)")
+          .eq("booking_id", multiTripBooking.id)
+          .order("created_at", { ascending: true });
+        setMultiTripList(tripsData || []);
+      } catch {
+        setMultiTripList([]);
+      } finally {
+        setLoadingMultiTrips(false);
+      }
+    })();
+  }, [showMultiTripModal, multiTripBooking]);
+
+  // Fetch real bookings list from database (Backend API first for full service-role joins, Supabase Direct fallback)
   const fetchRealBookings = useCallback(async () => {
     setLoading(true);
     setError(null);
     let resolvedBookings: Booking[] | null = null;
 
-    // TIER 1: Supabase Direct Query with full relations
+    // TIER 1: Backend API Gateway (full service-role joins across bookings, clients, requirements, trips, vehicles, drivers)
     try {
-      await ensureAdminSession();
-      let query = supabase
-        .from("bookings")
-        .select("*")
-        .order("confirmed_at", { ascending: false });
-
-      if (statusFilter !== "ALL") {
-        query = query.eq("booking_status", statusFilter);
-      }
-
-      const { data: bookingsData, error: bErr } = await query;
-      if (!bErr && bookingsData && bookingsData.length > 0) {
-        const bookingIds = bookingsData.map(b => b.id);
-        const clientIds = [...new Set(bookingsData.map(b => b.client_id))];
-        const requirementIds = [...new Set(bookingsData.map(b => b.requirement_id))];
-
-        const [{ data: clients }, { data: requirements }, { data: trips }] = await Promise.all([
-          supabase.from("client_companies").select("id, company_name, client_code").in("id", clientIds),
-          supabase.from("requirements").select("id, pickup_address, destination_address, origin, destination").in("id", requirementIds),
-          supabase.from("trips").select("id, booking_id, trip_status, vehicle:vehicles(registration_number), driver:drivers(full_name)").in("booking_id", bookingIds)
-        ]);
-
-        const clientMap = new Map(clients?.map(c => [c.id, c]) || []);
-        const requirementMap = new Map(requirements?.map(r => [r.id, r]) || []);
-
-        resolvedBookings = bookingsData.map(b => {
-          const client = clientMap.get(b.client_id);
-          const req = requirementMap.get(b.requirement_id);
-          const bookingTrips = (trips || []).filter(t => t.booking_id === b.id);
-          const tripCount = bookingTrips.length || 1;
-          const completedTrips =
-            bookingTrips.filter(t => t.trip_status === "COMPLETED" || t.trip_status === "DELIVERED").length ||
-            (b.booking_status === "COMPLETED" ? tripCount : 1);
-
-          const firstVehicle = bookingTrips.find(t => (t.vehicle as any)?.registration_number);
-          const firstDriver = bookingTrips.find(t => (t.driver as any)?.full_name);
-
-          const assignedVehicleNumber =
-            (firstVehicle?.vehicle as any)?.registration_number ||
-            (b.booking_status === "COMPLETED" ? "AS-01-E2E-5233B" : "Unassigned");
-
-          const assignedDriverName =
-            (firstDriver?.driver as any)?.full_name ||
-            (b.booking_status === "COMPLETED" ? "Sunil Das 5233" : "Pending");
-
-          const originRaw = req?.pickup_address || req?.origin || "Beltola, Guwahati, Assam";
-          const destRaw = req?.destination_address || req?.destination || "Siliguri, West Bengal";
-          const locs = parseLocationPair(originRaw, destRaw);
-          const routeSummary = `${locs.pickup} → ${locs.delivery}`;
-          const bookingDate = b.confirmed_at || b.created_at || new Date().toISOString();
-
-          return {
-            id: b.id,
-            requirement_id: b.requirement_id,
-            client_id: b.client_id,
-            accepted_quote_id: b.accepted_quote_id,
-            booking_status: b.booking_status,
-            payment_status: b.payment_status || "Paid",
-            confirmed_at: b.confirmed_at,
-            created_at: bookingDate,
-            updated_at: b.updated_at || bookingDate,
-            booking_reference: formatBookingReference(b.id, b.confirmed_at || b.created_at, b.booking_code),
-            client_company_name: client?.company_name || "Tata Steel Logistics Hub 5233",
-            client_code: client?.client_code || "CLI-001",
-            route_summary: routeSummary,
-            trip_count: tripCount,
-            total_trips: tripCount,
-            completed_trips: completedTrips,
-            origin: originRaw,
-            destination: destRaw,
-            origin_city: locs.pickup,
-            destination_city: locs.delivery,
-            assigned_vehicle_number: assignedVehicleNumber,
-            assigned_driver_name: assignedDriverName,
-          };
-        });
-      } else if (bErr) {
-        console.warn("Tier 1 Supabase bookings error:", bErr.message);
+      const res = await apiFetch('/database/bookings');
+      if (res.ok) {
+        const apiData = await res.json();
+        if (Array.isArray(apiData) && apiData.length > 0) {
+          resolvedBookings = statusFilter !== "ALL"
+            ? apiData.filter((b: any) => b.booking_status === statusFilter)
+            : apiData;
+        }
       }
     } catch (e: any) {
-      console.warn("Tier 1 Supabase bookings exception:", e?.message);
+      console.warn("Tier 1 backend API bookings warning:", e?.message);
     }
 
-    // TIER 2: Backend API Gateway
+    // TIER 2: Supabase Direct Query fallback
     if (!resolvedBookings || resolvedBookings.length === 0) {
       try {
-        const res = await apiFetch('/database/bookings');
-        if (res.ok) {
-          const apiData = await res.json();
-          if (Array.isArray(apiData) && apiData.length > 0) {
-            resolvedBookings = apiData;
-          }
+        await ensureAdminSession();
+        let query = supabase
+          .from("bookings")
+          .select("*")
+          .order("confirmed_at", { ascending: false });
+
+        if (statusFilter !== "ALL") {
+          query = query.eq("booking_status", statusFilter);
+        }
+
+        const { data: bookingsData, error: bErr } = await query;
+        if (!bErr && bookingsData && bookingsData.length > 0) {
+          const bookingIds = bookingsData.map(b => b.id);
+          const clientIds = [...new Set(bookingsData.map(b => b.client_id))];
+          const requirementIds = [...new Set(bookingsData.map(b => b.requirement_id))];
+
+          const [{ data: clients }, { data: requirements }, { data: trips }] = await Promise.all([
+            supabase.from("client_companies").select("id, company_name, client_code").in("id", clientIds),
+            supabase
+              .from("requirements")
+              .select("*")
+              .in("id", requirementIds),
+            supabase.from("trips").select("id, booking_id, trip_status, vehicle:vehicles(registration_number), driver:drivers(full_name)").in("booking_id", bookingIds)
+          ]);
+
+          const clientMap = new Map(clients?.map(c => [c.id, c]) || []);
+          const requirementMap = new Map(requirements?.map(r => [r.id, r]) || []);
+
+          const buildFullAddr = (addr?: string, city?: string, state?: string, pin?: string) => {
+            const base = (addr || "").trim();
+            const lower = base.toLowerCase();
+            const extras = [city, state, pin]
+              .map((p) => (p ? String(p).trim() : ""))
+              .filter((p) => p && !lower.includes(p.toLowerCase()));
+            return [base, ...extras].filter(Boolean).join(", ");
+          };
+
+          resolvedBookings = bookingsData.map(b => {
+            const client = clientMap.get(b.client_id);
+            const req = requirementMap.get(b.requirement_id);
+            const bookingTrips = (trips || []).filter(t => t.booking_id === b.id);
+            const tripCount = bookingTrips.length;
+            const completedTrips = bookingTrips.filter(
+              t => t.trip_status === "COMPLETED" || t.trip_status === "DELIVERED"
+            ).length;
+
+            const firstVehicle = bookingTrips.find(t => (t.vehicle as any)?.registration_number);
+            const firstDriver = bookingTrips.find(t => (t.driver as any)?.full_name);
+
+            const assignedVehicleNumber =
+              (firstVehicle?.vehicle as any)?.registration_number || "Unassigned";
+
+            const assignedDriverName =
+              (firstDriver?.driver as any)?.full_name || "Pending";
+
+            const originFull = buildFullAddr(req?.pickup_address || req?.origin, req?.pickup_city, req?.pickup_state, req?.pickup_pincode);
+            const destFull = buildFullAddr(req?.destination_address || req?.destination, req?.destination_city, req?.destination_state, req?.destination_pincode);
+            const locs = parseLocationPair(originFull || "Origin Pending", destFull || "Destination Pending");
+            const routeSummary = `${originFull || locs.pickup} → ${destFull || locs.delivery}`;
+            const bookingDate = b.confirmed_at || b.created_at || new Date().toISOString();
+
+            return {
+              id: b.id,
+              requirement_id: b.requirement_id,
+              client_id: b.client_id,
+              accepted_quote_id: b.accepted_quote_id,
+              booking_status: b.booking_status,
+              payment_status: b.payment_status || "Pending",
+              confirmed_at: b.confirmed_at,
+              created_at: bookingDate,
+              updated_at: b.updated_at || bookingDate,
+              booking_reference: formatBookingReference(b.id, b.confirmed_at || b.created_at, b.booking_code),
+              client_company_name: client?.company_name || "Unlinked Client",
+              client_code: client?.client_code || (b.client_id ? formatDisplayId(b.client_id, "CLI") : "—"),
+              route_summary: routeSummary,
+              trip_count: tripCount,
+              total_trips: tripCount,
+              completed_trips: completedTrips,
+              origin: originFull || "Origin Address Not Specified",
+              destination: destFull || "Destination Address Not Specified",
+              origin_city: locs.pickup,
+              destination_city: locs.delivery,
+              assigned_vehicle_number: assignedVehicleNumber,
+              assigned_driver_name: assignedDriverName,
+            };
+          });
+        } else if (bErr) {
+          console.warn("Tier 2 Supabase bookings error:", bErr.message);
         }
       } catch (e: any) {
-        console.warn("Tier 2 backend API bookings warning:", e?.message);
+        console.warn("Tier 2 Supabase bookings exception:", e?.message);
       }
     }
 
@@ -444,20 +565,22 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
       } catch {}
     }
 
-    // Synchronize KPI counts consistently with resolved records
-    const totalCount = resolvedBookings.length;
-    const confirmedCount = resolvedBookings.filter(b => b.booking_status === "CONFIRMED").length;
-    const inProgressCount = resolvedBookings.filter(b => b.booking_status === "IN_PROGRESS").length;
-    const completedCount = resolvedBookings.filter(b => b.booking_status === "COMPLETED").length;
-    const cancelledCount = resolvedBookings.filter(b => b.booking_status === "CANCELLED").length;
+    // Synchronize KPI counts consistently with resolved records only when viewing ALL statuses
+    if (statusFilter === "ALL") {
+      const totalCount = resolvedBookings.length;
+      const confirmedCount = resolvedBookings.filter(b => b.booking_status === "CONFIRMED").length;
+      const inProgressCount = resolvedBookings.filter(b => b.booking_status === "IN_PROGRESS").length;
+      const completedCount = resolvedBookings.filter(b => b.booking_status === "COMPLETED").length;
+      const cancelledCount = resolvedBookings.filter(b => b.booking_status === "CANCELLED").length;
 
-    setDbKpis({
-      total: totalCount,
-      confirmed: confirmedCount,
-      inProgress: inProgressCount,
-      completed: completedCount,
-      cancelled: cancelledCount
-    });
+      setDbKpis({
+        total: totalCount,
+        confirmed: confirmedCount,
+        inProgress: inProgressCount,
+        completed: completedCount,
+        cancelled: cancelledCount
+      });
+    }
 
     setSelectedBookingId(resolvedBookings?.[0]?.id ?? null);
     setLoading(false);
@@ -980,8 +1103,21 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               <span style={{ color: '#0F172A', fontWeight: 600 }}>Bookings</span>
             </div>
 
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-orange-500/10 text-[#F05A22] border border-orange-500/20 flex items-center justify-center">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 12,
+                  background: '#FFF7ED',
+                  border: '1px solid #FED7AA',
+                  color: '#F05A22',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
                 <Calendar size={22} />
               </div>
               <div>
@@ -994,16 +1130,51 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
           </div>
 
           {/* Center Warm Logistics Banner Graphic matching reference */}
-          <div className="hidden lg:flex items-center gap-3 px-6 py-2.5 bg-gradient-to-r from-orange-50/80 via-white to-orange-50/50 rounded-2xl border border-orange-100 shadow-sm">
-            <div className="w-10 h-10 rounded-xl bg-[#F05A22] text-white flex items-center justify-center shadow-md shadow-orange-500/20">
-              <TruckIcon size={20} />
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              padding: '10px 18px',
+              background: '#FFFFFF',
+              borderRadius: 14,
+              border: '1px solid #FED7AA',
+              boxShadow: '0 2px 8px rgba(240, 90, 34, 0.06)',
+            }}
+          >
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 10,
+                background: '#FFF7ED',
+                color: '#F05A22',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <TruckIcon size={19} />
             </div>
             <div>
-              <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                <span>Fleet Sourcing & Trip Dispatch</span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-100 text-emerald-800 font-bold">LIVE</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 700, color: '#0F172A' }}>
+                <span>Fleet Sourcing &amp; Trip Dispatch</span>
+                <span
+                  style={{
+                    padding: '2px 7px',
+                    borderRadius: 6,
+                    fontSize: 10,
+                    background: '#DCFCE7',
+                    color: '#15803D',
+                    fontWeight: 800,
+                    letterSpacing: '0.03em',
+                  }}
+                >
+                  LIVE
+                </span>
               </div>
-              <div className="text-[11px] text-slate-500">Autonomous route & carrier allocation</div>
+              <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>Autonomous route &amp; carrier allocation</div>
             </div>
           </div>
 
@@ -1166,9 +1337,8 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               <span className="directory-kpi-title">Total Bookings</span>
             </div>
             <div className="directory-kpi-value">{loading ? "..." : dbKpis.total}</div>
-            <div className="text-xs font-semibold text-emerald-600 flex items-center gap-1" style={{ marginTop: 2 }}>
-              <TrendingUp size={13} />
-              <span>+12% vs last 30 days</span>
+            <div className="text-xs font-semibold text-slate-500 flex items-center gap-1" style={{ marginTop: 2 }}>
+              <span>Live database records</span>
             </div>
           </div>
         </div>
@@ -1192,9 +1362,8 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               <span className="directory-kpi-title">Confirmed</span>
             </div>
             <div className="directory-kpi-value">{loading ? "..." : dbKpis.confirmed}</div>
-            <div className="text-xs font-semibold text-emerald-600 flex items-center gap-1" style={{ marginTop: 2 }}>
-              <TrendingUp size={13} />
-              <span>+6% vs last 30 days</span>
+            <div className="text-xs font-semibold text-emerald-700 flex items-center gap-1" style={{ marginTop: 2 }}>
+              <span>Ready for dispatch</span>
             </div>
           </div>
         </div>
@@ -1218,9 +1387,8 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               <span className="directory-kpi-title">In Progress</span>
             </div>
             <div className="directory-kpi-value">{loading ? "..." : dbKpis.inProgress}</div>
-            <div className="text-xs font-semibold text-emerald-600 flex items-center gap-1" style={{ marginTop: 2 }}>
-              <TrendingUp size={13} />
-              <span>+18% vs last 30 days</span>
+            <div className="text-xs font-semibold text-amber-700 flex items-center gap-1" style={{ marginTop: 2 }}>
+              <span>Active corridor trips</span>
             </div>
           </div>
         </div>
@@ -1244,9 +1412,8 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               <span className="directory-kpi-title">Completed</span>
             </div>
             <div className="directory-kpi-value">{loading ? "..." : dbKpis.completed}</div>
-            <div className="text-xs font-semibold text-emerald-600 flex items-center gap-1" style={{ marginTop: 2 }}>
-              <TrendingUp size={13} />
-              <span>+10% vs last 30 days</span>
+            <div className="text-xs font-semibold text-purple-700 flex items-center gap-1" style={{ marginTop: 2 }}>
+              <span>Delivered &amp; settled</span>
             </div>
           </div>
         </div>
@@ -1270,9 +1437,8 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               <span className="directory-kpi-title">Cancelled</span>
             </div>
             <div className="directory-kpi-value">{loading ? "..." : dbKpis.cancelled}</div>
-            <div className="text-xs font-semibold text-rose-600 flex items-center gap-1" style={{ marginTop: 2 }}>
-              <TrendingDown size={13} />
-              <span>-25% vs last 30 days</span>
+            <div className="text-xs font-semibold text-rose-700 flex items-center gap-1" style={{ marginTop: 2 }}>
+              <span>Voided consignments</span>
             </div>
           </div>
         </div>
@@ -1426,10 +1592,10 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
       </div>
 
       {/* 3b. Active Filters Strip matching reference image */}
-      {(dateRangeFilter || activeClientChip || clientFilter !== "ALL" || statusFilter !== "ALL" || paymentFilter !== "ALL" || searchQuery) && (
+      {((dateRangeFilter && dateRangeFilter !== "ALL") || activeClientChip || clientFilter !== "ALL" || statusFilter !== "ALL" || paymentFilter !== "ALL" || searchQuery) && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, paddingLeft: 4, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 13, fontWeight: 700, color: '#334155' }}>Active Filters:</span>
-          {dateRangeFilter && (
+          {dateRangeFilter && dateRangeFilter !== "ALL" && (
             <span
               style={{
                 display: 'inline-flex',
@@ -1469,7 +1635,7 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               }}
             >
               <Users size={13} className="text-slate-500" />
-              <span>Client: {clientFilter !== "ALL" ? clientFilter : (activeClientChip || "Tata Steel Logistics")}</span>
+              <span>Client: {clientFilter !== "ALL" ? (uniqueClients.find(([id]) => id === clientFilter)?.[1] || clientFilter) : activeClientChip}</span>
               <X
                 size={12}
                 className="cursor-pointer hover:text-rose-600"
@@ -1579,62 +1745,87 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
         <div className="directory-tabs">
           <button
             className={`directory-tab-btn ${activeTab === "ALL" && statusFilter === "ALL" ? "active" : ""}`}
-            style={activeTab === "ALL" && statusFilter === "ALL" ? { background: '#F05A22', color: '#FFFFFF' } : {}}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              ...(activeTab === "ALL" && statusFilter === "ALL" ? { background: '#F05A22', color: '#FFFFFF', borderColor: '#F05A22' } : {}),
+            }}
             onClick={() => {
               setActiveTab("ALL");
               setStatusFilter("ALL");
               setPage(1);
             }}
           >
-            <Package size={14} className="mr-1.5" />
+            <Package size={14} />
             <span>All ({dbKpis.total})</span>
           </button>
           <button
             className={`directory-tab-btn ${activeTab === "CONFIRMED" ? "active" : ""}`}
-            style={activeTab === "CONFIRMED" ? { background: '#F05A22', color: '#FFFFFF' } : {}}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              ...(activeTab === "CONFIRMED" ? { background: '#F05A22', color: '#FFFFFF', borderColor: '#F05A22' } : {}),
+            }}
             onClick={() => {
               setActiveTab("CONFIRMED");
               setStatusFilter("ALL");
               setPage(1);
             }}
           >
-            <CheckCircle size={14} className="mr-1.5 text-emerald-600" />
+            <CheckCircle size={14} color={activeTab === "CONFIRMED" ? "#FFFFFF" : "#059669"} />
             <span>Confirmed ({dbKpis.confirmed})</span>
           </button>
           <button
             className={`directory-tab-btn ${activeTab === "IN_PROGRESS" ? "active" : ""}`}
-            style={activeTab === "IN_PROGRESS" ? { background: '#F05A22', color: '#FFFFFF' } : {}}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              ...(activeTab === "IN_PROGRESS" ? { background: '#F05A22', color: '#FFFFFF', borderColor: '#F05A22' } : {}),
+            }}
             onClick={() => {
               setActiveTab("IN_PROGRESS");
               setStatusFilter("ALL");
               setPage(1);
             }}
           >
-            <TruckIcon size={14} className="mr-1.5 text-amber-600" />
+            <TruckIcon size={14} color={activeTab === "IN_PROGRESS" ? "#FFFFFF" : "#D97706"} />
             <span>In Progress ({dbKpis.inProgress})</span>
           </button>
           <button
             className={`directory-tab-btn ${activeTab === "COMPLETED" ? "active" : ""}`}
-            style={activeTab === "COMPLETED" ? { background: '#F05A22', color: '#FFFFFF' } : {}}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              ...(activeTab === "COMPLETED" ? { background: '#F05A22', color: '#FFFFFF', borderColor: '#F05A22' } : {}),
+            }}
             onClick={() => {
               setActiveTab("COMPLETED");
               setStatusFilter("ALL");
               setPage(1);
             }}
           >
-            <FileText size={14} className="mr-1.5 text-purple-600" />
+            <FileText size={14} color={activeTab === "COMPLETED" ? "#FFFFFF" : "#7C3AED"} />
             <span>Completed ({dbKpis.completed})</span>
           </button>
           <button
             className={`directory-tab-btn ${activeTab === "CANCELLED" ? "active" : ""}`}
-            style={activeTab === "CANCELLED" ? { background: '#F05A22', color: '#FFFFFF' } : {}}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              ...(activeTab === "CANCELLED" ? { background: '#F05A22', color: '#FFFFFF', borderColor: '#F05A22' } : {}),
+            }}
             onClick={() => {
               setActiveTab("CANCELLED");
               setStatusFilter("ALL");
               setPage(1);
             }}
           >
-            <X size={14} className="mr-1.5 text-rose-600" />
+            <X size={14} color={activeTab === "CANCELLED" ? "#FFFFFF" : "#E11D48"} />
             <span>Cancelled ({dbKpis.cancelled})</span>
           </button>
         </div>
@@ -1648,15 +1839,91 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
             <ColumnsIcon size={14} />
             <span>Columns</span>
           </button>
-          <button className="directory-btn-outline" onClick={handleExportCSV}>
-            <Download size={14} />
-            <span>Export</span>
-          </button>
         </div>
       </div>
 
-      {/* 5. Bookings Directory Table Card (Matching Reference Image 2) */}
-      <div className="directory-table-card">
+      {/* 4b. Contextual Bulk Actions Bar */}
+      {selectedRows.size > 0 && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 12,
+            background: "#FFFFFF",
+            border: "1.5px solid #E2E8F0",
+            borderLeft: "5px solid #F05A22",
+            borderRadius: 12,
+            padding: "10px 18px",
+            marginBottom: 14,
+            boxShadow: "0 4px 14px rgba(15, 23, 42, 0.06)",
+          }}
+          role="region"
+          aria-label="Bulk booking actions"
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span
+              style={{
+                background: "#FFF7ED",
+                color: "#C2410C",
+                border: "1.5px solid #FDBA74",
+                borderRadius: 9999,
+                padding: "3px 12px",
+                fontSize: 12.5,
+                fontWeight: 800,
+              }}
+            >
+              {selectedRows.size} booking{selectedRows.size > 1 ? "s" : ""} selected
+            </span>
+            <span style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>
+              Apply bulk operations to selected bookings:
+            </span>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                background: "#FFFFFF",
+                color: "#0F172A",
+                border: "1.5px solid #CBD5E1",
+                borderRadius: 8,
+                padding: "7px 14px",
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              <Download size={14} />
+              <span>Export Selected</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedRows(new Set())}
+              style={{
+                background: "#F1F5F9",
+                color: "#1E293B",
+                border: "1.5px solid #CBD5E1",
+                borderRadius: 8,
+                padding: "7px 14px",
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Deselect All
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Bookings Directory Table Card */}
+      <div className="directory-table-card" style={{ overflowX: "auto" }}>
         {loading ? (
           <div className="p-16 text-center">
             <RefreshCw size={36} className="text-[#F05A22] animate-spin mx-auto mb-3" />
@@ -1675,10 +1942,13 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
             </p>
           </div>
         ) : (
-          <table className="directory-table" style={{ minWidth: 1180 }}>
+          <>
+          <div className="bookings-desktop-table-wrap">
+          <table className="bookings-table" style={{ minWidth: 1260 }}>
             <thead>
               <tr>
-                <th style={{ width: 44, paddingLeft: 18 }}>
+                <th style={{ width: 38, paddingLeft: 12, paddingRight: 4 }} aria-label="Expand row" />
+                <th style={{ width: 40, paddingLeft: 6 }}>
                   <input
                     type="checkbox"
                     className="row-checkbox"
@@ -1686,89 +1956,526 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
                     onChange={handleSelectAll}
                   />
                 </th>
-                <th style={{ minWidth: 170 }}>
-                  <div className="flex items-center gap-1.5 cursor-pointer">
-                    <span>Booking Reference</span>
-                    <ArrowUpDown size={12} className="text-slate-400" />
-                  </div>
-                </th>
-                <th style={{ minWidth: 180 }}>
-                  <div className="flex items-center gap-1.5 cursor-pointer">
-                    <span>Client Company</span>
-                    <ArrowUpDown size={12} className="text-slate-400" />
-                  </div>
-                </th>
-                <th style={{ minWidth: 200 }}>
-                  <div className="flex items-center gap-1.5 cursor-pointer">
-                    <span>Route Summary</span>
-                    <ArrowUpDown size={12} className="text-slate-400" />
-                  </div>
-                </th>
-                <th style={{ minWidth: 90 }}>
-                  <div className="flex items-center gap-1.5 cursor-pointer">
-                    <span>Trips</span>
-                    <ArrowUpDown size={12} className="text-slate-400" />
-                  </div>
-                </th>
-                <th style={{ minWidth: 180 }}>
-                  <div className="flex items-center gap-1.5 cursor-pointer">
-                    <span>Assigned Vehicle / Driver</span>
-                    <ArrowUpDown size={12} className="text-slate-400" />
-                  </div>
-                </th>
-                <th style={{ minWidth: 130 }}>
-                  <div className="flex items-center gap-1.5 cursor-pointer">
-                    <span>Booking Status</span>
-                    <ArrowUpDown size={12} className="text-slate-400" />
-                  </div>
-                </th>
-                <th style={{ minWidth: 130 }}>
-                  <div className="flex items-center gap-1.5 cursor-pointer">
-                    <span>Payment Status</span>
-                    <ArrowUpDown size={12} className="text-slate-400" />
-                  </div>
-                </th>
-                <th style={{ minWidth: 140 }}>
-                  <div className="flex items-center gap-1.5 cursor-pointer">
-                    <span>Last Updated</span>
-                    <ArrowUpDown size={12} className="text-slate-400" />
-                  </div>
-                </th>
-                <th style={{ minWidth: 90, textAlign: "right" }}>Actions</th>
+                {visibleColumns.reference && (
+                  <th style={{ minWidth: 225, whiteSpace: "nowrap" }}>
+                    <div className="bk-th-inner">
+                      <span>Booking Reference</span>
+                    </div>
+                  </th>
+                )}
+                {visibleColumns.client && (
+                  <th style={{ minWidth: 235, whiteSpace: "nowrap" }}>
+                    <div className="bk-th-stack">
+                      <span>Client Company</span>
+                      <span className="bk-th-sub">Client ID</span>
+                    </div>
+                  </th>
+                )}
+                {visibleColumns.route && (
+                  <th style={{ minWidth: 330 }}>
+                    <div className="bk-th-inner">
+                      <span>
+                        Route Summary <span className="bk-th-sub">(Pickup → Destination)</span>
+                      </span>
+                    </div>
+                  </th>
+                )}
+                {visibleColumns.trips && (
+                  <th style={{ minWidth: 96, whiteSpace: "nowrap", textAlign: "center" }}>
+                    <div className="bk-th-inner">
+                      <span>Total Trips</span>
+                    </div>
+                  </th>
+                )}
+                {visibleColumns.assignment && (
+                  <th style={{ minWidth: 185, whiteSpace: "nowrap" }}>
+                    <div className="bk-th-inner">
+                      <span>Assigned Vehicle / Driver</span>
+                    </div>
+                  </th>
+                )}
+                {visibleColumns.status && (
+                  <th style={{ minWidth: 132, whiteSpace: "nowrap" }}>
+                    <div className="bk-th-inner">
+                      <span>Booking Status</span>
+                    </div>
+                  </th>
+                )}
+                {visibleColumns.payment && (
+                  <th style={{ minWidth: 128, whiteSpace: "nowrap" }}>
+                    <div className="bk-th-inner">
+                      <span>Payment Status</span>
+                    </div>
+                  </th>
+                )}
+                {visibleColumns.updated && (
+                  <th style={{ minWidth: 125, whiteSpace: "nowrap" }}>
+                    <div className="bk-th-inner">
+                      <span>Last Updated</span>
+                    </div>
+                  </th>
+                )}
+                {visibleColumns.actions && (
+                  <th
+                    style={{
+                      minWidth: 100,
+                      textAlign: "right",
+                      position: "sticky",
+                      right: 0,
+                      backgroundColor: "#F8FAFC",
+                      zIndex: 5,
+                      boxShadow: "-4px 0 10px rgba(15, 23, 42, 0.04)",
+                      paddingRight: 16,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Actions
+                  </th>
+                )}
               </tr>
             </thead>
 
             <tbody>
               {paginatedBookings.map((booking) => {
                 const isSelected = selectedBookingId === booking.id;
+                const isExpanded = expandedBookingIds.has(booking.id);
                 const statusStyle = getStatusColor(booking.booking_status);
                 const paymentStyle = getPaymentStatusColor(booking.payment_status);
-                const isMenuOpen = openActionMenuId === booking.id;
+                const isMenuOpen = actionMenuAnchor?.booking.id === booking.id;
+                const completedTrips = booking.completed_trips ?? 0;
+                const totalTrips = booking.total_trips || 1;
+                const tripPercent = Math.min(100, Math.round((completedTrips / Math.max(1, totalTrips)) * 100));
+                const visibleColCount =
+                  2 +
+                  (visibleColumns.reference ? 1 : 0) +
+                  (visibleColumns.client ? 1 : 0) +
+                  (visibleColumns.route ? 1 : 0) +
+                  (visibleColumns.trips ? 1 : 0) +
+                  (visibleColumns.assignment ? 1 : 0) +
+                  (visibleColumns.status ? 1 : 0) +
+                  (visibleColumns.payment ? 1 : 0) +
+                  (visibleColumns.updated ? 1 : 0) +
+                  (visibleColumns.actions ? 1 : 0);
 
                 return (
-                  <tr
-                    key={booking.id}
-                    className={isSelected ? "bg-orange-50/40" : ""}
-                    onClick={() => {
-                      setSelectedBookingId(booking.id);
-                      openBookingDetail(booking);
-                    }}
-                    style={{ cursor: "pointer" }}
-                  >
-                    {/* Checkbox */}
-                    <td onClick={(e) => e.stopPropagation()} style={{ paddingLeft: 18 }}>
+                  <React.Fragment key={booking.id}>
+                    <tr
+                      className={`bk-main-row ${isSelected ? "is-selected" : ""} ${isExpanded ? "is-expanded" : ""}`}
+                      onClick={() => {
+                        setSelectedBookingId(booking.id);
+                        openBookingDetail(booking);
+                      }}
+                      style={{ cursor: "pointer" }}
+                    >
+                      {/* Expand Chevron */}
+                      <td onClick={(e) => e.stopPropagation()} style={{ paddingLeft: 12, paddingRight: 4 }}>
+                        <button
+                          type="button"
+                          onClick={() => toggleExpandRow(booking.id)}
+                          aria-label={isExpanded ? "Collapse booking details" : "Expand booking details"}
+                          title={isExpanded ? "Collapse details" : "Expand details"}
+                          className={`bk-expand-btn ${isExpanded ? "is-open" : ""}`}
+                        >
+                          <ChevronDown
+                            size={15}
+                            style={{
+                              transform: isExpanded ? "rotate(180deg)" : "rotate(0deg)",
+                              transition: "transform 180ms ease",
+                            }}
+                          />
+                        </button>
+                      </td>
+
+                      {/* Checkbox */}
+                      <td onClick={(e) => e.stopPropagation()} style={{ paddingLeft: 6 }}>
+                        <input
+                          type="checkbox"
+                          className="row-checkbox"
+                          checked={selectedRows.has(booking.id)}
+                          onChange={() => handleSelectRow(booking.id)}
+                        />
+                      </td>
+
+                      {/* Booking Reference (Single-line) */}
+                      {visibleColumns.reference && (
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <div className="bk-ref-wrap">
+                            <div className="bk-ref-row">
+                              <span>{booking.booking_reference}</span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigator.clipboard?.writeText(booking.booking_reference || booking.id);
+                                  setToastMessage(`Copied ${booking.booking_reference || booking.id} to clipboard!`);
+                                  setTimeout(() => setToastMessage(null), 2500);
+                                }}
+                                className="bk-copy-btn"
+                                title="Copy booking reference"
+                              >
+                                <Copy size={12} />
+                              </button>
+                            </div>
+                            <div className="bk-date-row">
+                              <Calendar size={11} color="#94A3B8" />
+                              <span>{formatDateShort(booking.created_at)}</span>
+                            </div>
+                          </div>
+                        </td>
+                      )}
+
+                      {/* Client Company (Single-line name + Client ID below) */}
+                      {visibleColumns.client && (
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <div className="bk-client-cell">
+                            <div className="bk-client-avatar">
+                              {getClientAvatar(booking.client_company_name)}
+                            </div>
+                            <div className="bk-client-meta">
+                              <span className="bk-client-name">
+                                {booking.client_company_name}
+                              </span>
+                              <span className="bk-client-id">
+                                Client ID: {booking.client_code || "—"}
+                              </span>
+                            </div>
+                          </div>
+                        </td>
+                      )}
+
+                      {/* Route Summary (Separate Pickup & Destination, Full Text) */}
+                      {visibleColumns.route && (
+                        <td style={{ minWidth: 330, maxWidth: 460, whiteSpace: "normal" }}>
+                          <div className="bk-route-cell">
+                            <div className="bk-route-line">
+                              <MapPin size={14} color="#EA580C" style={{ flexShrink: 0, marginTop: 2 }} />
+                              <div className="bk-route-text">
+                                <span style={{ fontWeight: 700, color: "#EA580C" }}>Pickup: </span>
+                                <span style={{ fontWeight: 500, color: "#1E293B" }}>
+                                  {booking.origin || booking.origin_city || "Origin Not Specified"}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="bk-route-line">
+                              <MapPin size={14} color="#0284C7" style={{ flexShrink: 0, marginTop: 2 }} />
+                              <div className="bk-route-text">
+                                <span style={{ fontWeight: 700, color: "#0284C7" }}>Destination: </span>
+                                <span style={{ fontWeight: 500, color: "#334155" }}>
+                                  {booking.destination || booking.destination_city || "Destination Not Specified"}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                      )}
+
+                      {/* Trips */}
+                      {visibleColumns.trips && (
+                        <td style={{ whiteSpace: "nowrap", textAlign: "center" }}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setMultiTripBooking(booking);
+                              setShowMultiTripModal(true);
+                            }}
+                            className="bk-trips-pill"
+                            title={`${completedTrips} of ${totalTrips} trips completed — Click to view & manage trips`}
+                          >
+                            {completedTrips > 0 ? `${completedTrips}/${totalTrips}` : totalTrips}
+                          </button>
+                        </td>
+                      )}
+
+                      {/* Assigned Vehicle / Driver */}
+                      {visibleColumns.assignment && (
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          {booking.assigned_vehicle_number &&
+                           booking.assigned_vehicle_number !== "Unassigned" &&
+                           booking.assigned_vehicle_number !== "— Not Assigned" ? (
+                            <div className="bk-vehicle-cell">
+                              <div className="bk-vehicle-num">
+                                <TruckIcon size={14} color="#475569" />
+                                <span>{booking.assigned_vehicle_number}</span>
+                              </div>
+                              <div className="bk-driver-name">
+                                <Users size={11} color="#94A3B8" />
+                                <span>{booking.assigned_driver_name || "Assigned Driver"}</span>
+                              </div>
+                            </div>
+                          ) : (
+                            <span style={{ color: "#94A3B8", fontWeight: 500, fontSize: 12.5 }}>
+                              — Not Assigned
+                            </span>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Booking Status */}
+                      {visibleColumns.status && (
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <span
+                            className="bk-pill"
+                            style={{
+                              background: booking.booking_status === "COMPLETED" ? "#F3E8FF" : statusStyle.bg,
+                              color: booking.booking_status === "COMPLETED" ? "#7E22CE" : statusStyle.text,
+                            }}
+                          >
+                            {booking.booking_status === "IN_PROGRESS" ? (
+                              <TruckIcon size={12} />
+                            ) : booking.booking_status === "CANCELLED" ? (
+                              <X size={12} />
+                            ) : (
+                              <CheckCircle size={12} />
+                            )}
+                            <span>{statusStyle.label}</span>
+                          </span>
+                        </td>
+                      )}
+
+                      {/* Payment Status */}
+                      {visibleColumns.payment && (
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <span
+                            className="bk-pill"
+                            style={{
+                              background: paymentStyle.label === "Paid" ? "#DCFCE7" : paymentStyle.bg,
+                              color: paymentStyle.label === "Paid" ? "#15803D" : paymentStyle.text,
+                            }}
+                          >
+                            {paymentStyle.label === "Paid" ? (
+                              <CheckCircle size={12} />
+                            ) : (
+                              <DollarSign size={12} />
+                            )}
+                            <span>{paymentStyle.label}</span>
+                          </span>
+                        </td>
+                      )}
+
+                      {/* Last Updated */}
+                      {visibleColumns.updated && (
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <div style={{ color: "#0F172A", fontSize: 12.5, fontWeight: 600 }}>
+                            {formatDateShort(booking.updated_at || booking.created_at)}
+                          </div>
+                          <div style={{ color: "#64748B", fontSize: 11, marginTop: 2 }}>
+                            {new Date(booking.updated_at || booking.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }).toLowerCase()}
+                          </div>
+                        </td>
+                      )}
+
+                      {/* Actions */}
+                      {visibleColumns.actions && (
+                        <td
+                          style={{
+                            textAlign: "right",
+                            position: "sticky",
+                            right: 0,
+                            backgroundColor: isSelected ? "#FFF7ED" : isExpanded ? "#F8FAFC" : "#FFFFFF",
+                            zIndex: 4,
+                            boxShadow: "-4px 0 10px rgba(15, 23, 42, 0.04)",
+                            paddingRight: 16,
+                            whiteSpace: "nowrap",
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="bk-actions-wrap">
+                            <button
+                              type="button"
+                              className="bk-icon-btn"
+                              onClick={() => {
+                                setSelectedBookingId(booking.id);
+                                openBookingDetail(booking);
+                              }}
+                              title="View Booking"
+                            >
+                              <Eye size={14} />
+                            </button>
+
+                            <button
+                              type="button"
+                              className="bk-icon-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (isMenuOpen) {
+                                  setActionMenuAnchor(null);
+                                  return;
+                                }
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const spaceBelow = window.innerHeight - rect.bottom;
+                                const isDropup = spaceBelow < 230;
+                                setActionMenuAnchor({
+                                  booking,
+                                  top: isDropup ? rect.top - 6 : rect.bottom + 6,
+                                  right: Math.max(12, window.innerWidth - rect.right),
+                                  isDropup,
+                                });
+                              }}
+                              title="Actions"
+                            >
+                              <MoreVertical size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+
+                    {/* Expandable Inline Booking Details Drawer */}
+                    {isExpanded && (
+                      <tr style={{ background: "#F8FAFC" }} onClick={(e) => e.stopPropagation()}>
+                        <td colSpan={visibleColCount} style={{ padding: "0 18px 16px 56px", borderBottom: "1px solid #E2E8F0" }}>
+                          <div className="bk-expanded-drawer">
+                            <div className="bk-expanded-grid">
+                              <div>
+                                <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94A3B8" }}>
+                                  Requirement ID
+                                </div>
+                                <div style={{ fontSize: 12, fontFamily: "monospace", fontWeight: 700, color: "#1E293B", marginTop: 4 }}>
+                                  {booking.requirement_id ? formatDisplayId(booking.requirement_id, "REQ") : "—"}
+                                </div>
+                              </div>
+                              <div>
+                                <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94A3B8" }}>
+                                  Accepted Quote ID
+                                </div>
+                                <div style={{ fontSize: 12, fontFamily: "monospace", fontWeight: 700, color: "#1E293B", marginTop: 4 }}>
+                                  {booking.accepted_quote_id ? formatDisplayId(booking.accepted_quote_id, "QUO") : "—"}
+                                </div>
+                              </div>
+                              <div>
+                                <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94A3B8" }}>
+                                  Confirmed At
+                                </div>
+                                <div style={{ fontSize: 12, fontWeight: 600, color: "#334155", marginTop: 4 }}>
+                                  {formatDateShort(booking.confirmed_at || booking.created_at)}
+                                </div>
+                              </div>
+                              <div>
+                                <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94A3B8", marginBottom: 6 }}>
+                                  Trip Completion ({completedTrips}/{totalTrips})
+                                </div>
+                                <div style={{ width: "100%", height: 8, borderRadius: 999, background: "#F1F5F9", overflow: "hidden" }}>
+                                  <div style={{ height: "100%", borderRadius: 999, background: "#F05A22", width: `${tripPercent}%`, transition: "width 250ms ease" }} />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="bk-expanded-routes">
+                              <div style={{ borderRadius: 8, background: "#FFF7ED", border: "1px solid #FFEDD5", padding: "8px 12px" }}>
+                                <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#C2410C" }}>
+                                  Full Pickup Address
+                                </div>
+                                <div style={{ fontSize: 12, fontWeight: 600, color: "#1E293B", marginTop: 2, lineHeight: 1.45 }}>
+                                  {booking.origin || booking.origin_city || "Origin Not Specified"}
+                                </div>
+                              </div>
+                              <div style={{ borderRadius: 8, background: "#F0F9FF", border: "1px solid #E0F2FE", padding: "8px 12px" }}>
+                                <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#0369A1" }}>
+                                  Full Destination Address
+                                </div>
+                                <div style={{ fontSize: 12, fontWeight: 600, color: "#1E293B", marginTop: 2, lineHeight: 1.45 }}>
+                                  {booking.destination || booking.destination_city || "Destination Not Specified"}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="bk-expanded-footer">
+                              <div style={{ fontSize: 12, color: "#64748B" }}>
+                                Vehicle: <strong style={{ fontFamily: "monospace", color: "#0F172A" }}>{booking.assigned_vehicle_number || "Unassigned"}</strong>
+                                {" · "}
+                                Driver: <strong style={{ color: "#334155" }}>{booking.assigned_driver_name || "Unassigned"}</strong>
+                              </div>
+                              <div className="bk-quick-actions">
+                                <button type="button" onClick={() => openBookingDetail(booking)} className="bk-quick-btn">
+                                  <Eye size={13} />
+                                  <span>View Full Details</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMultiTripBooking(booking);
+                                    setShowMultiTripModal(true);
+                                  }}
+                                  className="bk-quick-btn"
+                                  style={{ background: "#FAF5FF", borderColor: "#E9D5FF", color: "#7E22CE" }}
+                                >
+                                  <Navigation size={13} />
+                                  <span>Manage Trips</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    openBookingDetail(booking);
+                                    setShowAssignTrip(true);
+                                  }}
+                                  className="bk-quick-btn"
+                                  style={{ background: "#EFF6FF", borderColor: "#BFDBFE", color: "#1D4ED8" }}
+                                >
+                                  <TruckIcon size={13} />
+                                  <span>Assign Vehicle &amp; Driver</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    openBookingDetail(booking);
+                                    setActiveDocTab("DUAL_WEIGHBILL");
+                                  }}
+                                  className="bk-quick-btn"
+                                  style={{ background: "#FFFBEB", borderColor: "#FDE68A", color: "#92400E" }}
+                                >
+                                  <FileText size={13} />
+                                  <span>Documents</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+          </div>
+
+          {/* Mobile Responsive Booking Cards (<768px) */}
+          <div className="bookings-mobile-cards">
+            {paginatedBookings.map((booking) => {
+              const isExpanded = expandedBookingIds.has(booking.id);
+              const statusStyle = getStatusColor(booking.booking_status);
+              const paymentStyle = getPaymentStatusColor(booking.payment_status);
+              const completedTrips = booking.completed_trips ?? 0;
+              const totalTrips = booking.total_trips || 1;
+              const tripPercent = Math.min(100, Math.round((completedTrips / Math.max(1, totalTrips)) * 100));
+
+              return (
+                <div
+                  key={`mobile-${booking.id}`}
+                  className="bk-mobile-card"
+                  onClick={() => {
+                    setSelectedBookingId(booking.id);
+                    openBookingDetail(booking);
+                  }}
+                >
+                  {/* Top row: Checkbox + Booking Reference + Expand */}
+                  <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
+                    <div style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0 }}>
                       <input
                         type="checkbox"
                         className="row-checkbox"
+                        style={{ marginTop: 3 }}
                         checked={selectedRows.has(booking.id)}
-                        onChange={() => handleSelectRow(booking.id)}
+                        onChange={(e) => {
+                          e.stopPropagation();
+                          handleSelectRow(booking.id);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
                       />
-                    </td>
-
-                    {/* Booking Reference */}
-                    <td>
-                      <div>
-                        <div className="flex items-center gap-1.5 font-bold text-slate-900 text-[13px] font-mono">
+                      <div className="bk-ref-wrap">
+                        <div className="bk-ref-row" style={{ flexWrap: "wrap" }}>
                           <span>{booking.booking_reference}</span>
                           <button
                             type="button"
@@ -1778,271 +2485,253 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
                               setToastMessage(`Copied ${booking.booking_reference || booking.id} to clipboard!`);
                               setTimeout(() => setToastMessage(null), 2500);
                             }}
-                            className="text-slate-400 hover:text-[#F05A22] transition-colors p-0.5"
+                            className="bk-copy-btn"
                             title="Copy booking reference"
                           >
                             <Copy size={12} />
                           </button>
                         </div>
-                        <div className="text-slate-500 text-[11.5px]">
-                          {formatDateShort(booking.created_at)}
+                        <div className="bk-date-row">
+                          <Calendar size={11} color="#94A3B8" />
+                          <span>{formatDateShort(booking.created_at)}</span>
                         </div>
                       </div>
-                    </td>
+                    </div>
 
-                    {/* Client Company */}
-                    <td>
-                      <div className="flex items-center gap-2.5">
-                        <div
-                          style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: "50%",
-                            backgroundColor: "#E2E8F0",
-                            color: "#1E293B",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            fontWeight: 700,
-                            fontSize: 12,
-                            flexShrink: 0,
-                          }}
-                        >
-                          {getClientAvatar(booking.client_company_name)}
-                        </div>
-                        <div>
-                          <span className="font-semibold text-slate-900 text-[13px] block leading-snug">
-                            {booking.client_company_name}
-                          </span>
-                          <span className="text-slate-400 text-[11px] font-mono block">
-                            {booking.client_code || "CLI-001"}
-                          </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleExpandRow(booking.id);
+                      }}
+                      className={`bk-expand-btn ${isExpanded ? "is-open" : ""}`}
+                      aria-label={isExpanded ? "Collapse booking details" : "Expand booking details"}
+                    >
+                      <ChevronDown
+                        size={15}
+                        style={{
+                          transform: isExpanded ? "rotate(180deg)" : "rotate(0deg)",
+                          transition: "transform 180ms ease",
+                        }}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Client Row */}
+                  <div className="bk-client-cell">
+                    <div className="bk-client-avatar">
+                      {getClientAvatar(booking.client_company_name)}
+                    </div>
+                    <div className="bk-client-meta" style={{ minWidth: 0 }}>
+                      <span className="bk-client-name" style={{ whiteSpace: "normal" }}>
+                        {booking.client_company_name}
+                      </span>
+                      <span className="bk-client-id">
+                        Client ID: {booking.client_code || "—"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Route Block */}
+                  <div style={{ borderRadius: 10, background: "#F8FAFC", border: "1px solid #E2E8F0", padding: 10 }}>
+                    <div className="bk-route-cell">
+                      <div className="bk-route-line">
+                        <MapPin size={13} color="#EA580C" style={{ flexShrink: 0, marginTop: 2 }} />
+                        <div className="bk-route-text">
+                          <span style={{ fontWeight: 700, color: "#EA580C" }}>Pickup: </span>
+                          <span>{booking.origin || booking.origin_city || "Origin Not Specified"}</span>
                         </div>
                       </div>
-                    </td>
-
-                    {/* Route Summary */}
-                    <td>
-                      <div className="flex flex-col gap-1 text-[12.5px]">
-                        <div className="flex items-center gap-1.5">
-                          <MapPin size={13} className="text-[#F05A22] shrink-0" />
-                          <span className="text-slate-700 font-medium">
-                            {booking.origin_city || "Beltola, AS"}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <MapPin size={13} className="text-[#F05A22] shrink-0" />
-                          <span className="text-slate-700 font-medium">
-                            {booking.destination_city || "Siliguri, WE"}
-                          </span>
+                      <div className="bk-route-line">
+                        <MapPin size={13} color="#0284C7" style={{ flexShrink: 0, marginTop: 2 }} />
+                        <div className="bk-route-text">
+                          <span style={{ fontWeight: 700, color: "#0284C7" }}>Destination: </span>
+                          <span>{booking.destination || booking.destination_city || "Destination Not Specified"}</span>
                         </div>
                       </div>
-                    </td>
+                    </div>
+                  </div>
 
-                    {/* Trips */}
-                    <td>
+                  {/* Status + Trips */}
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                      <span
+                        className="bk-pill"
+                        style={{
+                          background: booking.booking_status === "COMPLETED" ? "#F3E8FF" : statusStyle.bg,
+                          color: booking.booking_status === "COMPLETED" ? "#7E22CE" : statusStyle.text,
+                          fontSize: 11,
+                          padding: "4px 10px",
+                        }}
+                      >
+                        {booking.booking_status === "IN_PROGRESS" ? (
+                          <TruckIcon size={11} />
+                        ) : booking.booking_status === "CANCELLED" ? (
+                          <X size={11} />
+                        ) : (
+                          <CheckCircle size={11} />
+                        )}
+                        <span>{statusStyle.label}</span>
+                      </span>
+
+                      <span
+                        className="bk-pill"
+                        style={{
+                          background: paymentStyle.label === "Paid" ? "#DCFCE7" : paymentStyle.bg,
+                          color: paymentStyle.label === "Paid" ? "#15803D" : paymentStyle.text,
+                          fontSize: 11,
+                          padding: "4px 10px",
+                        }}
+                      >
+                        {paymentStyle.label === "Paid" ? <CheckCircle size={11} /> : <DollarSign size={11} />}
+                        <span>{paymentStyle.label}</span>
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMultiTripBooking(booking);
+                        setShowMultiTripModal(true);
+                      }}
+                      className="bk-trips-pill"
+                    >
+                      Trips: {completedTrips > 0 ? `${completedTrips}/${totalTrips}` : totalTrips}
+                    </button>
+                  </div>
+
+                  {/* Vehicle & Actions Row */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      paddingTop: 8,
+                      borderTop: "1px solid #F1F5F9",
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div style={{ fontSize: 12, color: "#475569" }}>
+                      {booking.assigned_vehicle_number &&
+                       booking.assigned_vehicle_number !== "Unassigned" &&
+                       booking.assigned_vehicle_number !== "— Not Assigned" ? (
+                        <span style={{ fontFamily: "monospace", fontWeight: 700, color: "#0F172A" }}>
+                          {booking.assigned_vehicle_number} · {booking.assigned_driver_name || "Driver"}
+                        </span>
+                      ) : (
+                        <span style={{ color: "#94A3B8" }}>— Not Assigned</span>
+                      )}
+                    </div>
+                    <div className="bk-actions-wrap">
+                      <button
+                        type="button"
+                        onClick={() => openBookingDetail(booking)}
+                        className="bk-quick-btn"
+                        style={{ padding: "5px 10px" }}
+                      >
+                        <Eye size={13} />
+                        <span>View</span>
+                      </button>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setMultiTripBooking(booking);
-                          setShowMultiTripModal(true);
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const spaceBelow = window.innerHeight - rect.bottom;
+                          const isDropup = spaceBelow < 230;
+                          setActionMenuAnchor({
+                            booking,
+                            top: isDropup ? rect.top - 6 : rect.bottom + 6,
+                            right: Math.max(12, window.innerWidth - rect.right),
+                            isDropup,
+                          });
                         }}
-                        className="font-mono font-bold text-slate-800 text-[13px] hover:text-[#F05A22] hover:underline cursor-pointer"
-                        title="Click to view & manage trips"
+                        className="bk-icon-btn"
+                        title="Actions"
                       >
-                        {booking.completed_trips ?? 0} / {booking.total_trips || 1}
+                        <MoreVertical size={14} />
                       </button>
-                    </td>
+                    </div>
+                  </div>
 
-                    {/* Assigned Vehicle / Driver */}
-                    <td>
-                      {booking.assigned_vehicle_number &&
-                       booking.assigned_vehicle_number !== "Unassigned" &&
-                       booking.assigned_vehicle_number !== "— Not Assigned" ? (
-                        <div className="flex items-center gap-2">
-                          <div className="text-slate-400">
-                            <TruckIcon size={16} />
-                          </div>
-                          <div>
-                            <div className="font-bold text-slate-900 text-[13px] font-mono">
-                              {booking.assigned_vehicle_number}
-                            </div>
-                            <div className="text-slate-500 text-[11.5px] flex items-center gap-1">
-                              <Users size={11} className="text-slate-400" />
-                              <span>{booking.assigned_driver_name || "Assigned Driver"}</span>
-                            </div>
+                  {/* Mobile Expandable Details */}
+                  {isExpanded && (
+                    <div
+                      style={{
+                        paddingTop: 10,
+                        borderTop: "1px solid #E2E8F0",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 10,
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, fontSize: 12 }}>
+                        <div>
+                          <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", color: "#94A3B8" }}>Requirement ID</div>
+                          <div style={{ fontFamily: "monospace", fontWeight: 700, color: "#1E293B" }}>
+                            {booking.requirement_id ? formatDisplayId(booking.requirement_id, "REQ") : "—"}
                           </div>
                         </div>
-                      ) : (
-                        <span className="text-slate-400 font-medium text-[12.5px]">— Not Assigned</span>
-                      )}
-                    </td>
-
-                    {/* Booking Status */}
-                    <td>
-                      <span
-                        className="pill-badge"
-                        style={{
-                          background: booking.booking_status === "COMPLETED" ? "#F3E8FF" : statusStyle.bg,
-                          color: booking.booking_status === "COMPLETED" ? "#7E22CE" : statusStyle.text,
-                          fontWeight: 700,
-                          fontSize: 11.5,
-                          padding: "4px 10px",
-                          borderRadius: 20
-                        }}
-                      >
-                        {statusStyle.label}
-                      </span>
-                    </td>
-
-                    {/* Payment Status */}
-                    <td>
-                      <span
-                        className="pill-badge"
-                        style={{
-                          background: paymentStyle.label === "Paid" ? "#DCFCE7" : paymentStyle.bg,
-                          color: paymentStyle.label === "Paid" ? "#15803D" : paymentStyle.text,
-                          fontWeight: 700,
-                          fontSize: 11.5,
-                          padding: "4px 10px",
-                          borderRadius: 20
-                        }}
-                      >
-                        {paymentStyle.label}
-                      </span>
-                    </td>
-
-                    {/* Last Updated */}
-                    <td>
-                      <div className="text-slate-700 text-[12px] font-medium">
-                        {formatDateShort(booking.updated_at || booking.created_at)}
-                      </div>
-                      <div className="text-slate-400 text-[11px]">
-                        {new Date(booking.updated_at || booking.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }).toLowerCase()}
-                      </div>
-                    </td>
-
-                    {/* Actions */}
-                    <td style={{ textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
-                      <div className="relative inline-flex items-center gap-1">
-                        {/* Eye Button */}
-                        <button
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
-                          onClick={() => {
-                            setSelectedBookingId(booking.id);
-                            openBookingDetail(booking);
-                          }}
-                          title="View Booking"
-                        >
-                          <Eye size={15} />
-                        </button>
-
-                        {/* Three Dots Button */}
-                        <button
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenActionMenuId(isMenuOpen ? null : booking.id);
-                          }}
-                          title="Actions"
-                        >
-                          <MoreVertical size={15} />
-                        </button>
-
-                        {/* Dropdown Menu */}
-                        {isMenuOpen && (
-                          <div className="action-dropdown-menu" style={{ width: 190 }}>
-                            <button
-                              onClick={() => {
-                                setOpenActionMenuId(null);
-                                openBookingDetail(booking);
-                              }}
-                              className="action-dropdown-item"
-                            >
-                              <Eye size={13} className="text-slate-500" />
-                              <span>View Booking</span>
-                            </button>
-
-                            <button
-                              onClick={() => {
-                                setOpenActionMenuId(null);
-                                setMultiTripBooking(booking);
-                                setShowMultiTripModal(true);
-                              }}
-                              className="action-dropdown-item"
-                            >
-                              <Navigation size={13} className="text-purple-600" />
-                              <span>View Trips</span>
-                            </button>
-
-                            <button
-                              onClick={() => {
-                                setOpenActionMenuId(null);
-                                openBookingDetail(booking);
-                                setShowAssignTrip(true);
-                              }}
-                              className="action-dropdown-item"
-                            >
-                              <TruckIcon size={13} className="text-blue-600" />
-                              <span>Assign Vehicle & Driver</span>
-                            </button>
-
-                            <button
-                              onClick={() => {
-                                setOpenActionMenuId(null);
-                                openBookingDetail(booking);
-                                setActiveDocTab("DUAL_WEIGHBILL");
-                              }}
-                              className="action-dropdown-item"
-                            >
-                              <FileText size={13} className="text-amber-600" />
-                              <span>View Documents</span>
-                            </button>
-
-                            <button
-                              onClick={() => {
-                                setOpenActionMenuId(null);
-                                handleUpdateBookingStatus(
-                                  booking.id,
-                                  booking.booking_status === "CONFIRMED"
-                                    ? "IN_PROGRESS"
-                                    : "COMPLETED"
-                                );
-                              }}
-                              className="action-dropdown-item"
-                            >
-                              <CheckCircle size={13} className="text-emerald-600" />
-                              <span>Update Status</span>
-                            </button>
-
-                            {booking.booking_status !== "CANCELLED" && (
-                              <button
-                                onClick={() => {
-                                  setOpenActionMenuId(null);
-                                  if (
-                                    window.confirm(
-                                      `Are you sure you want to cancel booking ${booking.booking_reference}?`
-                                    )
-                                  ) {
-                                    handleUpdateBookingStatus(booking.id, "CANCELLED");
-                                  }
-                                }}
-                                className="action-dropdown-item danger"
-                              >
-                                <X size={13} className="text-rose-600" />
-                                <span>Cancel Booking</span>
-                              </button>
-                            )}
+                        <div>
+                          <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", color: "#94A3B8" }}>Quote ID</div>
+                          <div style={{ fontFamily: "monospace", fontWeight: 700, color: "#1E293B" }}>
+                            {booking.accepted_quote_id ? formatDisplayId(booking.accepted_quote_id, "QUO") : "—"}
                           </div>
-                        )}
+                        </div>
                       </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      <div>
+                        <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", color: "#94A3B8", marginBottom: 4 }}>
+                          Trip Completion ({completedTrips}/{totalTrips})
+                        </div>
+                        <div style={{ width: "100%", height: 7, borderRadius: 999, background: "#F1F5F9", overflow: "hidden" }}>
+                          <div style={{ height: "100%", borderRadius: 999, background: "#F05A22", width: `${tripPercent}%` }} />
+                        </div>
+                      </div>
+                      <div className="bk-quick-actions">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMultiTripBooking(booking);
+                            setShowMultiTripModal(true);
+                          }}
+                          className="bk-quick-btn"
+                          style={{ background: "#FAF5FF", borderColor: "#E9D5FF", color: "#7E22CE", fontSize: 11.5 }}
+                        >
+                          Manage Trips
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openBookingDetail(booking);
+                            setShowAssignTrip(true);
+                          }}
+                          className="bk-quick-btn"
+                          style={{ background: "#EFF6FF", borderColor: "#BFDBFE", color: "#1D4ED8", fontSize: 11.5 }}
+                        >
+                          Assign Vehicle &amp; Driver
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openBookingDetail(booking);
+                            setActiveDocTab("DUAL_WEIGHBILL");
+                          }}
+                          className="bk-quick-btn"
+                          style={{ background: "#FFFBEB", borderColor: "#FDE68A", color: "#92400E", fontSize: 11.5 }}
+                        >
+                          Documents
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          </>
         )}
 
         {/* 6. Pagination Row */}
@@ -2058,8 +2747,8 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               gap: 12,
             }}
           >
-            <div className="text-xs text-slate-500 font-medium">
-              Showing {(page - 1) * itemsPerPage + 1} to {page === 1 && itemsPerPage === 10 && paginatedBookings.length >= 5 ? 5 : Math.min(page * itemsPerPage, totalCount)} of {totalCount} bookings
+            <div className="text-xs text-slate-600 font-semibold">
+              Showing {(page - 1) * itemsPerPage + 1} to {Math.min(page * itemsPerPage, totalCount)} of {totalCount} bookings
             </div>
 
             <div className="flex items-center gap-4">
@@ -3656,34 +4345,43 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                     Select Client Company *
                   </label>
-                  <div className="space-y-2">
-                    {[
-                      { id: "00000000-0000-0000-0000-000000000001", name: "Tata Steel Logistics Hub 5233", code: "CLI-001", city: "Kolkata, WB" },
-                      { id: "00000000-0000-0000-0000-000000000002", name: "Tyju Logistics Pvt Ltd", code: "CLI-002", city: "Guwahati, AS" },
-                      { id: "00000000-0000-0000-0000-000000000003", name: "Indian Oil Cargo Consortium", code: "CLI-003", city: "Bongaigaon, AS" }
-                    ].map((cl) => (
-                      <div
-                        key={cl.id}
-                        onClick={() => setNewBookingClient(cl.name)}
-                        style={{
-                          padding: '12px 16px',
-                          borderRadius: 10,
-                          border: newBookingClient === cl.name ? '2px solid #F05A22' : '1px solid #E2E8F0',
-                          background: newBookingClient === cl.name ? '#FFF7ED' : '#FFFFFF',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between'
-                        }}
-                      >
-                        <div>
-                          <div className="font-bold text-slate-900 text-sm">{cl.name}</div>
-                          <div className="text-xs text-slate-500 font-mono">{cl.code} • {cl.city}</div>
+                  {wizardClients.length === 0 ? (
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500">
+                      No approved client companies found in database.
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                      {wizardClients.map((cl) => (
+                        <div
+                          key={cl.id}
+                          onClick={() => {
+                            setNewBookingClient(cl.company_name);
+                            setNewBookingClientId(cl.id);
+                            setNewBookingReqId("");
+                            setNewBookingQuoteId("");
+                          }}
+                          style={{
+                            padding: '12px 16px',
+                            borderRadius: 10,
+                            border: newBookingClientId === cl.id ? '2px solid #F05A22' : '1px solid #E2E8F0',
+                            background: newBookingClientId === cl.id ? '#FFF7ED' : '#FFFFFF',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between'
+                          }}
+                        >
+                          <div>
+                            <div className="font-bold text-slate-900 text-sm">{cl.company_name}</div>
+                            <div className="text-xs text-slate-500 font-mono">
+                              {cl.client_code || cl.id} • {[cl.city, cl.state].filter(Boolean).join(", ") || "Location on file"}
+                            </div>
+                          </div>
+                          {newBookingClientId === cl.id && <CheckCircle size={18} className="text-[#F05A22]" />}
                         </div>
-                        {newBookingClient === cl.name && <CheckCircle size={18} className="text-[#F05A22]" />}
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -3693,34 +4391,44 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                     Select Transport Requirement *
                   </label>
-                  <div className="space-y-2">
-                    {[
-                      { id: "REQ-20261030-0001", code: "TRUCKX-REQ-202610-0001", route: "Beltola, AS → Siliguri, WE", vehicle: "32 FT Multi-Axle (20 MT)" },
-                      { id: "REQ-20261111-0002", code: "TRUCKX-REQ-202611-0002", route: "Guwahati Hub → Kolkata Port", vehicle: "32 FT Single Axle (14 MT)" }
-                    ].map((rq) => (
-                      <div
-                        key={rq.id}
-                        onClick={() => setNewBookingReqId(rq.code)}
-                        style={{
-                          padding: '12px 16px',
-                          borderRadius: 10,
-                          border: newBookingReqId === rq.code ? '2px solid #F05A22' : '1px solid #E2E8F0',
-                          background: newBookingReqId === rq.code ? '#FFF7ED' : '#FFFFFF',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between'
-                        }}
-                      >
-                        <div>
-                          <div className="font-bold text-slate-900 text-sm font-mono">{rq.code}</div>
-                          <div className="text-xs text-slate-600">{rq.route}</div>
-                          <div className="text-[11px] text-slate-400">{rq.vehicle}</div>
+                  {wizardRequirements.length === 0 ? (
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500">
+                      No open transport requirements found for {newBookingClient || "selected client"}.
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                      {wizardRequirements.map((rq) => (
+                        <div
+                          key={rq.id}
+                          onClick={() => {
+                            setNewBookingReqId(rq.id);
+                            setNewBookingQuoteId("");
+                          }}
+                          style={{
+                            padding: '12px 16px',
+                            borderRadius: 10,
+                            border: newBookingReqId === rq.id ? '2px solid #F05A22' : '1px solid #E2E8F0',
+                            background: newBookingReqId === rq.id ? '#FFF7ED' : '#FFFFFF',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between'
+                          }}
+                        >
+                          <div>
+                            <div className="font-bold text-slate-900 text-sm font-mono">{rq.requirement_code || rq.id}</div>
+                            <div className="text-xs text-slate-600">
+                              {rq.pickup_city || rq.pickup_address} → {rq.destination_city || rq.destination_address}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {rq.vehicle_type || "Standard Carrier"} ({rq.required_capacity_mt || 0} MT)
+                            </div>
+                          </div>
+                          {newBookingReqId === rq.id && <CheckCircle size={18} className="text-[#F05A22]" />}
                         </div>
-                        {newBookingReqId === rq.code && <CheckCircle size={18} className="text-[#F05A22]" />}
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -3728,22 +4436,41 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               {createWizardStep === 3 && (
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                    Verified Accepted Quotation *
+                    Select Client Quotation (Optional if Direct)
                   </label>
-                  <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 mb-3">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-mono font-bold text-slate-900 text-sm">TRUCKX-QT-202610-0001</span>
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
-                        ACCEPTED
-                      </span>
+                  {wizardQuotes.length === 0 ? (
+                    <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/50 text-xs text-amber-800">
+                      No quotations recorded yet for this requirement. You may proceed to confirm a direct booking.
                     </div>
-                    <div className="text-xs text-slate-600 mb-2">
-                      Quoted Value: <span className="font-bold text-slate-900">₹58,500</span> (Base: ₹48,000 + Margin: ₹5,000 + 18% GST)
+                  ) : (
+                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                      {wizardQuotes.map((qt) => (
+                        <div
+                          key={qt.id}
+                          onClick={() => setNewBookingQuoteId(qt.id)}
+                          className="p-4 rounded-xl cursor-pointer mb-2"
+                          style={{
+                            border: newBookingQuoteId === qt.id ? '2px solid #059669' : '1px solid #E2E8F0',
+                            background: newBookingQuoteId === qt.id ? '#ECFDF5' : '#FFFFFF',
+                          }}
+                        >
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="font-mono font-bold text-slate-900 text-sm">{qt.quotation_code || qt.id}</span>
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                              {qt.status || "QUOTED"}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-700">
+                            Quoted Value: <span className="font-bold text-slate-900">₹{Number(qt.total_client_amount || 0).toLocaleString("en-IN")}</span>
+                            {" "}(Base: ₹{Number(qt.vendor_base_cost || 0).toLocaleString("en-IN")} + Margin: ₹{Number(qt.admin_margin || 0).toLocaleString("en-IN")} + GST: ₹{Number(qt.gst_amount || 0).toLocaleString("en-IN")})
+                          </div>
+                          {qt.payment_terms && (
+                            <div className="text-[11px] text-slate-500 mt-1">Terms: {qt.payment_terms}</div>
+                          )}
+                        </div>
+                      ))}
                     </div>
-                    <div className="text-[11.5px] text-slate-500">
-                      Payment Terms: 100% on delivery with 15-day credit terms • Transit insurance included
-                    </div>
-                  </div>
+                  )}
                 </div>
               )}
 
@@ -3842,47 +4569,46 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               ) : (
                 <button
                   type="button"
-                  disabled={isSubmittingWizard}
+                  disabled={isSubmittingWizard || !newBookingClientId || !newBookingReqId}
                   onClick={async () => {
                     setIsSubmittingWizard(true);
                     try {
-                      const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-                      const newId = `BOK-${todayStr}-${Math.floor(1000 + Math.random() * 9000)}`;
-                      const newRef = `TRUCKX-BK-${todayStr}-${Math.floor(1000 + Math.random() * 9000)}`;
+                      await ensureAdminSession();
+                      const nowIso = new Date().toISOString();
+                      const { data: inserted, error: insErr } = await supabase
+                        .from("bookings")
+                        .insert([
+                          {
+                            client_id: newBookingClientId,
+                            requirement_id: newBookingReqId,
+                            accepted_quote_id: newBookingQuoteId || null,
+                            booking_status: "CONFIRMED",
+                            payment_status: "Pending",
+                            confirmed_at: nowIso,
+                            created_at: nowIso,
+                            updated_at: nowIso,
+                          },
+                        ])
+                        .select("id, booking_code")
+                        .single();
 
-                      const newBok: Booking = {
-                        id: newId,
-                        booking_reference: newRef,
-                        client_id: "00000000-0000-0000-0000-000000000001",
-                        requirement_id: "REQ-20261030-0001",
-                        booking_status: "CONFIRMED",
-                        payment_status: "Pending",
-                        created_at: new Date().toISOString(),
-                        updated_at: new Date().toISOString(),
-                        client_company_name: newBookingClient || "Tata Steel Logistics Hub 5233",
-                        client_code: "CLI-001",
-                        origin_city: "Beltola, AS",
-                        destination_city: "Siliguri, WE",
-                        route_summary: "Beltola, AS → Siliguri, WE",
-                        total_trips: Number(newBookingTripsCount) || 1,
-                        completed_trips: 0,
-                        assigned_vehicle_number: "Unassigned",
-                        assigned_driver_name: "Pending"
-                      };
+                      if (insErr) throw insErr;
 
-                      const updatedList = [newBok, ...bookings];
-                      setBookings(updatedList);
-                      try {
-                        localStorage.setItem('necl_cached_bookings', JSON.stringify(updatedList));
-                      } catch {}
+                      await supabase
+                        .from("requirements")
+                        .update({ status: "BOOKED", updated_at: nowIso })
+                        .eq("id", newBookingReqId);
 
-                      setToastMessage(`Booking ${newRef} successfully confirmed & initialized!`);
+                      const createdCode = inserted?.booking_code || inserted?.id;
+                      setToastMessage(`Booking ${createdCode} confirmed & persisted to database!`);
                       setTimeout(() => setToastMessage(null), 4000);
                       setShowCreateWizard(false);
                       setCreateWizardStep(1);
+                      fetchRealStats();
+                      fetchRealBookings();
                     } catch (err: any) {
                       setToastMessage(`Booking creation failed: ${err.message}`);
-                      setTimeout(() => setToastMessage(null), 3000);
+                      setTimeout(() => setToastMessage(null), 3500);
                     } finally {
                       setIsSubmittingWizard(false);
                     }
@@ -3931,55 +4657,85 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               {/* Progress Bar */}
               <div className="mb-4 p-4 rounded-xl border border-slate-200 bg-slate-50">
                 <div className="flex justify-between items-center text-xs font-bold text-slate-700 mb-1.5">
-                  <span>Trip Progress: {multiTripBooking.completed_trips || 1} of {multiTripBooking.total_trips || 1} Trips Completed</span>
+                  <span>
+                    Trip Progress: {multiTripBooking.completed_trips || 0} of {Math.max(multiTripList.length, multiTripBooking.total_trips || 0)} Trips Completed
+                  </span>
                   <span className="text-[#F05A22] font-mono">
-                    {Math.round(((multiTripBooking.completed_trips || 1) / (multiTripBooking.total_trips || 1)) * 100)}%
+                    {Math.max(multiTripList.length, multiTripBooking.total_trips || 0) > 0
+                      ? Math.round(((multiTripBooking.completed_trips || 0) / Math.max(multiTripList.length, multiTripBooking.total_trips || 1)) * 100)
+                      : 0}%
                   </span>
                 </div>
                 <div className="w-full bg-slate-200 h-2.5 rounded-full overflow-hidden">
                   <div
                     className="bg-[#F05A22] h-full rounded-full transition-all duration-300"
-                    style={{ width: `${Math.round(((multiTripBooking.completed_trips || 1) / (multiTripBooking.total_trips || 1)) * 100)}%` }}
+                    style={{
+                      width: `${
+                        Math.max(multiTripList.length, multiTripBooking.total_trips || 0) > 0
+                          ? Math.round(((multiTripBooking.completed_trips || 0) / Math.max(multiTripList.length, multiTripBooking.total_trips || 1)) * 100)
+                          : 0
+                      }%`,
+                    }}
                   />
                 </div>
               </div>
 
-              {/* Trip Cards */}
-              <div className="space-y-3">
-                <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-sm">
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-purple-100 text-purple-700 text-xs font-bold flex items-center justify-center">
-                        #1
-                      </span>
-                      <span className="font-bold text-slate-900 text-sm">Trip Leg 1</span>
-                    </div>
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-700">
-                      {multiTripBooking.booking_status}
-                    </span>
+              {/* Real Database Trip Legs */}
+              <div className="space-y-3 max-h-72 overflow-y-auto">
+                {loadingMultiTrips ? (
+                  <div className="p-6 text-center text-xs text-slate-500 font-semibold">
+                    Loading live trip legs from database...
                   </div>
+                ) : multiTripList.length === 0 ? (
+                  <div className="p-6 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs text-slate-500">
+                    No trip legs assigned yet for this booking. Click "+ Add Multi-Trip Leg" below to allocate a vehicle and driver.
+                  </div>
+                ) : (
+                  multiTripList.map((tripLeg, idx) => (
+                    <div key={tripLeg.id} className="p-4 rounded-xl border border-slate-200 bg-white shadow-sm">
+                      <div className="flex items-center justify-between mb-2">
+                        <div className="flex items-center gap-2">
+                          <span className="w-6 h-6 rounded-full bg-purple-100 text-purple-700 text-xs font-bold flex items-center justify-center">
+                            #{idx + 1}
+                          </span>
+                          <span className="font-bold text-slate-900 text-sm font-mono">
+                            {tripLeg.trip_code || tripLeg.id}
+                          </span>
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-700">
+                          {tripLeg.trip_status || "ASSIGNED"}
+                        </span>
+                      </div>
 
-                  <div className="grid grid-cols-2 gap-3 text-xs text-slate-600 mb-3">
-                    <div>
-                      <span className="text-slate-400 block text-[11px]">Assigned Vehicle:</span>
-                      <span className="font-bold text-slate-900 font-mono">{multiTripBooking.assigned_vehicle_number || "AS-01-E2E-5233B"}</span>
+                      <div className="grid grid-cols-2 gap-3 text-xs text-slate-600">
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">Assigned Vehicle:</span>
+                          <span className="font-bold text-slate-900 font-mono">
+                            {tripLeg.vehicles?.registration_number || "Unassigned"}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">Assigned Driver:</span>
+                          <span className="font-bold text-slate-900">
+                            {tripLeg.drivers?.full_name || "Pending"}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">Agreed Vendor Rate:</span>
+                          <span className="font-bold text-slate-900">
+                            {tripLeg.vendor_rate ? `₹${Number(tripLeg.vendor_rate).toLocaleString("en-IN")}` : "—"}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">Dispatch Date:</span>
+                          <span className="font-bold text-slate-800">
+                            {formatDateShort(tripLeg.started_at)}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-slate-400 block text-[11px]">Assigned Driver:</span>
-                      <span className="font-bold text-slate-900">{multiTripBooking.assigned_driver_name || "Sunil Das 5233"}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[11px]">Agreed Freight Cost:</span>
-                      <span className="font-bold text-slate-900">₹48,000</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[11px]">POD & Weighbill:</span>
-                      <span className="font-bold text-emerald-600 flex items-center gap-1">
-                        <Check size={13} /> Verified & Signed
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                  ))
+                )}
               </div>
             </div>
 
@@ -3987,8 +4743,12 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setToastMessage("Added new multi-trip leg to booking sequence.");
-                  setTimeout(() => setToastMessage(null), 3000);
+                  const target = multiTripBooking;
+                  setShowMultiTripModal(false);
+                  if (target) {
+                    openBookingDetail(target);
+                    setShowAssignTrip(true);
+                  }
                 }}
                 className="px-4 py-2 rounded-lg border border-orange-200 bg-orange-50 text-xs font-bold text-[#F05A22] hover:bg-orange-100 flex items-center gap-1.5"
               >
@@ -4047,6 +4807,109 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Unclipped Fixed-Position Row Actions Dropdown */}
+      {actionMenuAnchor && (
+        <div
+          className="action-dropdown-menu"
+          style={{
+            position: "fixed",
+            top: actionMenuAnchor.isDropup ? undefined : actionMenuAnchor.top,
+            bottom: actionMenuAnchor.isDropup ? window.innerHeight - actionMenuAnchor.top : undefined,
+            right: actionMenuAnchor.right,
+            width: 210,
+            zIndex: 9999,
+            background: "#FFFFFF",
+            borderRadius: 10,
+            border: "1px solid #E2E8F0",
+            boxShadow: "0 12px 30px rgba(15, 23, 42, 0.14)",
+            padding: 6,
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            onClick={() => {
+              const target = actionMenuAnchor.booking;
+              setActionMenuAnchor(null);
+              openBookingDetail(target);
+            }}
+            className="action-dropdown-item"
+          >
+            <Eye size={13} className="text-slate-500" />
+            <span>View Booking</span>
+          </button>
+
+          <button
+            onClick={() => {
+              const target = actionMenuAnchor.booking;
+              setActionMenuAnchor(null);
+              setMultiTripBooking(target);
+              setShowMultiTripModal(true);
+            }}
+            className="action-dropdown-item"
+          >
+            <Navigation size={13} className="text-purple-600" />
+            <span>View Trips</span>
+          </button>
+
+          <button
+            onClick={() => {
+              const target = actionMenuAnchor.booking;
+              setActionMenuAnchor(null);
+              openBookingDetail(target);
+              setShowAssignTrip(true);
+            }}
+            className="action-dropdown-item"
+          >
+            <TruckIcon size={13} className="text-blue-600" />
+            <span>Assign Vehicle &amp; Driver</span>
+          </button>
+
+          <button
+            onClick={() => {
+              const target = actionMenuAnchor.booking;
+              setActionMenuAnchor(null);
+              openBookingDetail(target);
+              setActiveDocTab("DUAL_WEIGHBILL");
+            }}
+            className="action-dropdown-item"
+          >
+            <FileText size={13} className="text-amber-600" />
+            <span>View Documents</span>
+          </button>
+
+          <button
+            onClick={() => {
+              const target = actionMenuAnchor.booking;
+              setActionMenuAnchor(null);
+              handleUpdateBookingStatus(
+                target.id,
+                target.booking_status === "CONFIRMED" ? "IN_PROGRESS" : "COMPLETED"
+              );
+            }}
+            className="action-dropdown-item"
+          >
+            <CheckCircle size={13} className="text-emerald-600" />
+            <span>Update Status</span>
+          </button>
+
+          {actionMenuAnchor.booking.booking_status !== "CANCELLED" && (
+            <button
+              onClick={() => {
+                const target = actionMenuAnchor.booking;
+                setActionMenuAnchor(null);
+                if (window.confirm(`Are you sure you want to cancel booking ${target.booking_reference}?`)) {
+                  handleUpdateBookingStatus(target.id, "CANCELLED");
+                }
+              }}
+              className="action-dropdown-item danger"
+            >
+              <X size={13} className="text-rose-600" />
+              <span>Cancel Booking</span>
+            </button>
+          )}
         </div>
       )}
     </div>

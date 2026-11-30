@@ -2282,10 +2282,8 @@ export const authService = {
       const effectiveRole: MobileRole = role || session?.role || 'CLIENT';
       const cleanPhone = (session?.mobile || effectiveUserId || 'common').replace(/[^0-9]/g, '').slice(-10);
 
-      // 1. Fetch user-specific custom notifications strictly scoped to role (prevents cross-role collision)
-      const customItems = await this.getUserCustomNotifications(cleanPhone, effectiveRole);
-
-      const items: any[] = [...customItems];
+      // 1. Initialize real operational database notifications array (strictly zero fake/mock local notifications)
+      const items: any[] = [];
 
       // 2. Fetch role-specific operational database notifications
       if (effectiveRole === 'VENDOR') {
@@ -2493,7 +2491,7 @@ export const authService = {
           let boksQuery = supabase
             .from('bookings')
             .select('*, requirements(*)')
-            .order('created_at', { ascending: false })
+            .order('confirmed_at', { ascending: false })
             .limit(30);
           if (targetCompanyId) {
             boksQuery = boksQuery.or(`client_id.eq.${targetCompanyId},client_id.eq.${effectiveUserId}`);

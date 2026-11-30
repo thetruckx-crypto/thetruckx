@@ -18,7 +18,6 @@ import {
   CheckCircle2,
   Navigation,
   LogOut,
-  Bell,
   RefreshCw,
   AlertCircle,
   Users,
@@ -30,6 +29,8 @@ import {
   MapPin,
   Clock,
   Weight,
+  Eye,
+  ShieldCheck,
 } from 'lucide-react-native';
 import { vendorService } from '../../../services/vendorService';
 import { authService, AuthSessionData } from '../../../services/authService';
@@ -197,29 +198,45 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
       });
 
       if (reqs && reqs.length > 0) {
-        // Map database requirements to match the exact card structure
+        const buildFullAddress = (addr?: string, city?: string, state?: string, pin?: string) => {
+          const base = (addr || '').trim();
+          const lower = base.toLowerCase();
+          const extras = [city, state, pin]
+            .map((p) => (p ? String(p).trim() : ''))
+            .filter((p) => p && !lower.includes(p.toLowerCase()));
+          return [base, ...extras].filter(Boolean).join(', ');
+        };
+
+        // Map database requirements to match the exact card structure (Blind Bidding: No client names)
         const mapped = reqs.map((r: any, idx: number) => {
           const capacityNum = parseFloat(r.requiredCapacityMt) || (idx === 0 ? 45 : 1);
-          const vCount = Math.max(1, Math.round(capacityNum / 15)) || (idx === 0 ? 3 : 2);
-          const perVWeight = Math.round(capacityNum / vCount) || (idx === 0 ? 15 : 16);
+          const vCount = r.vehiclesCount || Math.max(1, Math.round(capacityNum / 15)) || 1;
+          const perVWeight = Math.round(capacityNum / vCount) || 15;
+          const fullPickup = buildFullAddress(r.pickupAddress, r.pickupCity, r.pickupState, r.pickupPincode) || 'Pickup Address Not Specified';
+          const fullDrop = buildFullAddress(r.destinationAddress, r.destinationCity, r.destinationState, r.destinationPincode) || 'Dropping Address Not Specified';
 
           return {
             id: r.id,
-            pickupAddress: r.pickupAddress ? r.pickupAddress.split(',')[0].trim() : 'Manikanta Nilyam',
-            destinationAddress: r.destinationAddress ? r.destinationAddress.split(',')[0].trim() : 'Ayyappa Swami Temple Street',
+            requirementCode: r.requirementCode || r.requirement_code || r.id,
+            pickupAddress: fullPickup,
+            destinationAddress: fullDrop,
             materialType: r.materialType || 'Industrial Machinery and Parts',
             requiredCapacityMt: capacityNum,
             vehicleCount: vCount,
             vehicleType: r.vehicleType || 'Lorry',
-            bodyType: 'Open Body',
+            bodyType: r.packagingType || 'Open Body',
             weightPerVehicle: perVWeight,
-            clientName: r.clientName || 'Srisai enterprises',
-            customerRole: 'Customer',
-            postedTime: 'Posted Recently',
+            verifiedBadge: 'Verified Load',
+            packaging: r.packagingType || 'Direct Client RFQ',
+            customerRole: 'Direct Client',
+            loadingDatetime: r.loadingDatetime,
+            postedTime: r.loadingDatetime
+              ? `Load: ${new Date(r.loadingDatetime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
+              : 'Posted Recently',
             rawRequirement: r,
           };
         });
-        setRecentReqs(mapped.slice(0, 4));
+        setRecentReqs(mapped.slice(0, 6));
       } else {
         setRecentReqs(FALLBACK_LIVE_RFQS);
       }
@@ -294,21 +311,6 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
             activeOpacity={0.7}
           >
             <Search size={22} color="#0F172A" strokeWidth={2} />
-          </TouchableOpacity>
-
-          {/* Notification Bell with Red Badge */}
-          <TouchableOpacity
-            style={styles.headerIconBtn}
-            onPress={onOpenNotifications || (() => {})}
-            accessibilityLabel="Notifications"
-            activeOpacity={0.7}
-          >
-            <Bell size={22} color="#0F172A" strokeWidth={2} />
-            <View style={styles.notificationBadge}>
-              <Text style={styles.notificationBadgeText}>
-                {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
-              </Text>
-            </View>
           </TouchableOpacity>
         </View>
       </View>
@@ -581,40 +583,62 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
           <View style={styles.rfqListCol}>
             {recentReqs.map((req) => (
               <View key={req.id} style={styles.liveRfqCard}>
-                {/* Badges Row */}
+                {/* 1. Top Header Strip: Status + RFQ Code + Capacity */}
                 <View style={styles.rfqBadgesRow}>
-                  <View style={styles.openRfqBadge}>
-                    <Text style={styles.openRfqBadgeText}>Open RFQ</Text>
+                  <View style={styles.rfqHeaderLeft}>
+                    <View style={styles.openRfqBadge}>
+                      <View style={styles.liveDot} />
+                      <Text style={styles.openRfqBadgeText}>Open RFQ</Text>
+                    </View>
+                    <View style={styles.postedTimeWrap}>
+                      <Clock size={13} color="#64748B" />
+                      <Text style={styles.postedTimeText}>{req.postedTime || 'Posted Recently'}</Text>
+                    </View>
                   </View>
                   <View style={styles.capacityBadge}>
                     <Text style={styles.capacityBadgeText}>{req.requiredCapacityMt} MT</Text>
                   </View>
                 </View>
 
-                {/* Route Row: Pin + Origin + Arrow + Pin + Destination */}
-                <View style={styles.routeRow}>
-                  <MapPin size={15} color="#FF5A1F" fill="#FF5A1F" />
-                  <Text style={styles.routeLocationText} numberOfLines={1}>
-                    {req.pickupAddress}
-                  </Text>
-                  <ArrowRight size={14} color="#64748B" strokeWidth={2.2} />
-                  <MapPin size={15} color="#FF5A1F" fill="#FF5A1F" />
-                  <Text style={styles.routeLocationText} numberOfLines={1}>
-                    {req.destinationAddress}
-                  </Text>
-                </View>
-
-                {/* Commodity Title */}
+                {/* 2. Commodity Title */}
                 <Text style={styles.commodityTitle}>{req.materialType}</Text>
 
-                {/* 3-Column Specifications Grid */}
+                {/* 3. Structured Vertical Route Timeline (Complete Pickup & Dropping Point) */}
+                <View style={styles.routeTimelineBox}>
+                  {/* Pickup Point */}
+                  <View style={styles.timelineNodeRow}>
+                    <View style={styles.timelineIndicatorCol}>
+                      <View style={styles.pickupDotOuter}>
+                        <View style={styles.pickupDotInner} />
+                      </View>
+                      <View style={styles.timelineConnectorLine} />
+                    </View>
+                    <View style={styles.timelineContentCol}>
+                      <Text style={styles.timelinePickupLabel}>PICKUP POINT</Text>
+                      <Text style={styles.timelineAddressText}>{req.pickupAddress}</Text>
+                    </View>
+                  </View>
+
+                  {/* Dropping Point */}
+                  <View style={styles.timelineNodeRow}>
+                    <View style={styles.timelineIndicatorCol}>
+                      <MapPin size={15} color="#0284C7" strokeWidth={2.4} />
+                    </View>
+                    <View style={[styles.timelineContentCol, { paddingBottom: 0 }]}>
+                      <Text style={styles.timelineDropLabel}>DROPPING POINT</Text>
+                      <Text style={styles.timelineAddressText}>{req.destinationAddress}</Text>
+                    </View>
+                  </View>
+                </View>
+
+                {/* 4. 3-Column Specifications Grid */}
                 <View style={styles.specsRow}>
                   {/* Col 1: Truck Type */}
-                  <View style={styles.specItem}>
-                    <Truck size={20} color="#64748B" strokeWidth={1.6} />
+                  <View style={styles.specCardItem}>
+                    <Truck size={16} color="#FF5A1F" strokeWidth={2} />
                     <View style={styles.specTextCol}>
                       <Text style={styles.specBoldText} numberOfLines={1}>
-                        {req.vehicleCount} x {req.vehicleType}
+                        {req.vehicleCount} × {req.vehicleType}
                       </Text>
                       <Text style={styles.specSubText} numberOfLines={1}>
                         {req.bodyType}
@@ -623,46 +647,52 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
                   </View>
 
                   {/* Col 2: Capacity Weight */}
-                  <View style={styles.specItem}>
-                    <Weight size={20} color="#64748B" strokeWidth={1.6} />
+                  <View style={styles.specCardItem}>
+                    <Weight size={16} color="#0284C7" strokeWidth={2} />
                     <View style={styles.specTextCol}>
                       <Text style={styles.specBoldText} numberOfLines={1}>
                         {req.weightPerVehicle} MT
                       </Text>
                       <Text style={styles.specSubText} numberOfLines={1}>
-                        Each
+                        Per Vehicle
                       </Text>
                     </View>
                   </View>
 
-                  {/* Col 3: Customer Enterprise */}
-                  <View style={styles.specItem}>
-                    <Building2 size={20} color="#64748B" strokeWidth={1.6} />
+                  {/* Col 3: Verified Freight (Blind Bidding Enforced) */}
+                  <View style={styles.specCardItem}>
+                    <ShieldCheck size={16} color="#16A34A" strokeWidth={2} />
                     <View style={styles.specTextCol}>
                       <Text style={styles.specBoldText} numberOfLines={1}>
-                        {req.clientName}
+                        {req.packaging || 'Verified'}
                       </Text>
                       <Text style={styles.specSubText} numberOfLines={1}>
-                        {req.customerRole || 'Customer'}
+                        Direct RFQ
                       </Text>
                     </View>
                   </View>
                 </View>
 
-                {/* Footer: Posted Recently + Submit Quote Button */}
+                {/* 5. Dedicated Equal-Split Action Buttons Row (Zero Overlap) */}
                 <View style={styles.cardFooterRow}>
-                  <View style={styles.postedTimeWrap}>
-                    <Clock size={16} color="#64748B" />
-                    <Text style={styles.postedTimeText}>{req.postedTime || 'Posted Recently'}</Text>
-                  </View>
+                  <TouchableOpacity
+                    style={styles.viewDetailsSecondaryBtn}
+                    onPress={() => onViewRequirementDetails(req.id)}
+                    activeOpacity={0.8}
+                    accessibilityLabel="View Details"
+                  >
+                    <Eye size={15} color="#0F172A" strokeWidth={2.2} />
+                    <Text style={styles.viewDetailsSecondaryText}>View Details</Text>
+                  </TouchableOpacity>
 
                   <TouchableOpacity
                     style={styles.submitQuoteBtn}
                     onPress={() => handleQuotePress(req)}
                     activeOpacity={0.85}
+                    accessibilityLabel="Submit Quote"
                   >
                     <Text style={styles.submitQuoteBtnText}>Submit Quote</Text>
-                    <ArrowRight size={14} color="#FFFFFF" strokeWidth={2.6} />
+                    <ArrowRight size={15} color="#FFFFFF" strokeWidth={2.5} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -935,13 +965,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     padding: 16,
     elevation: 2,
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
   },
   rfqBadgesRow: {
     flexDirection: 'row',
@@ -949,116 +979,206 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 10,
   },
+  rfqHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
   openRfqBadge: {
     backgroundColor: '#ECFDF5',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
     borderRadius: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#10B981',
   },
   openRfqBadgeText: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '700',
-    color: '#10B981',
+    color: '#047857',
   },
   capacityBadge: {
     backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: 8,
   },
   capacityBadgeText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#EA580C',
-  },
-
-  /* Route Row */
-  routeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 8,
-  },
-  routeLocationText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0F172A',
-    maxWidth: '42%',
+    color: '#C2410C',
   },
 
   /* Commodity Title */
   commodityTitle: {
-    fontSize: 15,
+    fontSize: 15.5,
     fontWeight: '800',
     color: '#0F172A',
     marginBottom: 12,
+    letterSpacing: -0.2,
+  },
+
+  /* Vertical Route Timeline Box */
+  routeTimelineBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 12,
+    marginBottom: 12,
+  },
+  timelineNodeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  timelineIndicatorCol: {
+    width: 18,
+    alignItems: 'center',
+    paddingTop: 3,
+  },
+  pickupDotOuter: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#FFEDD5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickupDotInner: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FF5A1F',
+  },
+  timelineConnectorLine: {
+    width: 2,
+    minHeight: 22,
+    flex: 1,
+    backgroundColor: '#CBD5E1',
+    marginVertical: 3,
+  },
+  timelineContentCol: {
+    flex: 1,
+    paddingBottom: 12,
+  },
+  timelinePickupLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#EA580C',
+    letterSpacing: 0.6,
+    marginBottom: 2,
+  },
+  timelineDropLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#0284C7',
+    letterSpacing: 0.6,
+    marginBottom: 2,
+  },
+  timelineAddressText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#0F172A',
+    lineHeight: 18,
   },
 
   /* 3-Column Specs Grid */
   specsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#F8FAFC',
-    marginBottom: 10,
+    alignItems: 'stretch',
+    gap: 8,
+    marginBottom: 14,
   },
-  specItem: {
+  specCardItem: {
     flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#EEF2F6',
+    paddingHorizontal: 8,
+    paddingVertical: 8,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    marginRight: 4,
+    gap: 6,
   },
   specTextCol: {
     flex: 1,
   },
   specBoldText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
     color: '#0F172A',
   },
   specSubText: {
-    fontSize: 11,
+    fontSize: 10,
     color: '#64748B',
     fontWeight: '500',
     marginTop: 1,
   },
 
-  /* Card Footer */
+  /* Equal-Split Card Footer Action Bar */
   cardFooterRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 10,
+    gap: 10,
+    paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: '#F1F5F9',
   },
   postedTimeWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
   postedTimeText: {
-    fontSize: 12,
+    fontSize: 11.5,
     color: '#64748B',
-    fontWeight: '500',
+    fontWeight: '600',
   },
-  submitQuoteBtn: {
-    backgroundColor: '#FF5A1F',
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+  viewDetailsSecondaryBtn: {
+    flex: 1,
+    height: 42,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  viewDetailsSecondaryText: {
+    color: '#0F172A',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  submitQuoteBtn: {
+    flex: 1,
+    height: 42,
+    backgroundColor: '#FF5A1F',
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     shadowColor: '#FF5A1F',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 2,
+    shadowRadius: 5,
+    elevation: 3,
   },
   submitQuoteBtnText: {
     color: '#FFFFFF',

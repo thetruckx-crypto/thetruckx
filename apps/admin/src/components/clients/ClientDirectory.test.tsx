@@ -19,11 +19,10 @@ describe('ClientDirectory - Client Management Module Requirements', () => {
       );
     });
 
-    it('should provide "+ Add Client", "Export", and "Import" buttons in header', () => {
-      expect(directoryCode).toContain('+ Add Client');
+    it('should provide "Add Client" and "Export" buttons in header', () => {
+      expect(directoryCode).toContain('<span>Add Client</span>');
       expect(directoryCode).toContain('id="btn-add-client"');
       expect(directoryCode).toContain('id="btn-export-clients"');
-      expect(directoryCode).toContain('id="btn-import-clients"');
     });
   });
 
@@ -178,11 +177,10 @@ describe('ClientDirectory - Client Management Module Requirements', () => {
       expect(directoryCode).toContain('<span>Client ID</span>');
       expect(directoryCode).toContain('<span>Company Name</span>');
       expect(directoryCode).toContain('<span>Contact Person</span>');
-      expect(directoryCode).toContain('<span>Verified Phone</span>');
-      expect(directoryCode).toContain('<span>Email</span>');
-      expect(directoryCode).toContain('<span>City</span>');
+      expect(directoryCode).toContain('<span>Contact Info</span>');
+      expect(directoryCode).toContain('<span>Address</span>');
       expect(directoryCode).toContain('<span>Entity Type</span>');
-      expect(directoryCode).toContain('<span>Submission Date</span>');
+      expect(directoryCode).toContain('<span>Submitted</span>');
       expect(directoryCode).toContain('<span>KYC Status</span>');
       expect(directoryCode).toContain('<span>Registration Status</span>');
     });

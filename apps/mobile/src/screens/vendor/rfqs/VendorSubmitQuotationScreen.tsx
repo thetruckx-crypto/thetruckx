@@ -12,6 +12,7 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  Dimensions,
 } from 'react-native';
 import {
   ChevronLeft,
@@ -23,6 +24,9 @@ import {
   ArrowRight,
   ShieldCheck,
   Check,
+  MapPin,
+  Package,
+  AlertTriangle,
 } from 'lucide-react-native';
 import { vendorService } from '../../../services/vendorService';
 import { formatINR, numberToIndianWords } from '../../../utils/formatters';
@@ -43,16 +47,37 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
   const [quotedRate, setQuotedRate] = useState('');
   const [transitDays, setTransitDays] = useState('');
   const [remarks, setRemarks] = useState('');
-  
+
   const [vehicles, setVehicles] = useState<any[]>([]);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | undefined>(undefined);
-  
+
   const [drivers, setDrivers] = useState<any[]>([]);
   const [selectedDriverId, setSelectedDriverId] = useState<string | undefined>(undefined);
-  
+
   const [loading, setLoading] = useState(false);
   const [loadingFleet, setLoadingFleet] = useState(true);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [activeReq, setActiveReq] = useState<any>(() => requirement?.rawRequirement || requirement || {});
+
+  useEffect(() => {
+    const base = requirement?.rawRequirement || requirement || {};
+    setActiveReq(base);
+
+    const targetId = base?.id || requirement?.id;
+    if (!targetId) return;
+
+    (async () => {
+      try {
+        const fullDetails = await vendorService.getRequirementDetails(targetId, vendorId);
+        if (fullDetails) {
+          setActiveReq((prev: any) => ({ ...prev, ...fullDetails }));
+        }
+      } catch {
+        // Retain initial requirement payload
+      }
+    })();
+  }, [requirement, vendorId]);
 
   useEffect(() => {
     (async () => {
@@ -65,11 +90,11 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
         setDrivers(dList);
 
         if (vList.length > 0) {
-          const verified = vList.find((v: any) => v.verificationStatus === 'APPROVED' || v.status === 'ACTIVE') || vList[0];
+          const verified = vList.find((v: any) => v.verificationStatus === 'APPROVED' || v.status === 'ACTIVE');
           if (verified?.id) setSelectedVehicleId(verified.id);
         }
         if (dList.length > 0) {
-          const verified = dList.find((d: any) => d.status === 'APPROVED' || d.verificationStatus === 'APPROVED') || dList[0];
+          const verified = dList.find((d: any) => d.status === 'APPROVED' || d.verificationStatus === 'APPROVED');
           if (verified?.id) setSelectedDriverId(verified.id);
         }
       } catch {
@@ -80,6 +105,47 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
     })();
   }, [vendorId]);
 
+  const buildFullAddress = (addr?: string, city?: string, state?: string, pin?: string) => {
+    const base = (addr || '').trim();
+    const lower = base.toLowerCase();
+    const extras = [city, state, pin]
+      .map((p) => (p ? String(p).trim() : ''))
+      .filter((p) => p && !lower.includes(p.toLowerCase()));
+    return [base, ...extras].filter(Boolean).join(', ');
+  };
+
+  const displayReqCode =
+    activeReq.requirementCode || activeReq.requirement_code || activeReq.id || 'TRUCKX-REQ';
+  const fullPickupAddress =
+    buildFullAddress(
+      activeReq.pickupAddress,
+      activeReq.pickupCity,
+      activeReq.pickupState,
+      activeReq.pickupPincode
+    ) || 'Pickup Address Not Specified';
+  const fullDestinationAddress =
+    buildFullAddress(
+      activeReq.destinationAddress,
+      activeReq.destinationCity,
+      activeReq.destinationState,
+      activeReq.destinationPincode
+    ) || 'Destination Address Not Specified';
+  const reqVehiclesCount = Number(activeReq.vehiclesCount || activeReq.vehicleCount) || 1;
+  const reqVehicleType = activeReq.vehicleType || 'Commercial Carrier';
+  const capacityMt = activeReq.requiredCapacityMt ? parseFloat(activeReq.requiredCapacityMt) : 0;
+  const loadPerVehicleMt =
+    capacityMt > 0 && reqVehiclesCount > 0 ? +(capacityMt / reqVehiclesCount).toFixed(2) : 0;
+  const specialReqsText = [
+    Array.isArray(activeReq.handlingRequirements) && activeReq.handlingRequirements.length > 0
+      ? `Handling: ${activeReq.handlingRequirements.join(', ')}`
+      : null,
+    activeReq.isHazardous ? 'Hazardous Cargo' : null,
+    activeReq.transitInsuranceNeeded ? 'Transit Insurance Required' : null,
+    activeReq.specialInstructions ? String(activeReq.specialInstructions).trim() : null,
+  ]
+    .filter(Boolean)
+    .join(' • ');
+
   const adjustRate = (delta: number) => {
     const current = parseFloat(quotedRate.replace(/[^0-9.]/g, '')) || 0;
     const next = Math.max(1000, current + delta);
@@ -88,7 +154,6 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
 
   const currentRateNum = parseFloat(quotedRate.replace(/[^0-9.]/g, '')) || 0;
   const rateInWords = currentRateNum > 0 ? numberToIndianWords(currentRateNum) : '';
-  const capacityMt = requirement.requiredCapacityMt ? parseFloat(requirement.requiredCapacityMt) : 0;
   const ratePerMt = capacityMt > 0 && currentRateNum > 0 ? Math.round(currentRateNum / capacityMt) : null;
 
   const handleInitiateSubmit = () => {
@@ -104,6 +169,7 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
       return;
     }
 
+    setSubmitError(null);
     setConfirmModalOpen(true);
   };
 
@@ -112,6 +178,7 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
     const rateNum = parseFloat(quotedRate.replace(/[^0-9.]/g, ''));
     const daysNum = parseInt(transitDays, 10);
 
+    setSubmitError(null);
     setLoading(true);
     try {
       const res = await vendorService.submitQuotation({
@@ -125,6 +192,7 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
       });
 
       if (res.success) {
+        setSubmitError(null);
         setConfirmModalOpen(false);
         onSubmitSuccess({
           quotationId: res.quotationId,
@@ -132,10 +200,11 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
           transitDays: daysNum,
         });
       } else {
-        Alert.alert('Unable to Submit Quote', res.error || 'Failed to record quotation. Please retry.');
+        const errMsg = res.error || 'Failed to record quotation. Please retry.';
+        setSubmitError(errMsg);
       }
     } catch (e: any) {
-      Alert.alert('Notice', e.message || 'Error submitting quote');
+      setSubmitError(e?.message || 'Error submitting quote. Please retry.');
     } finally {
       setLoading(false);
     }
@@ -168,17 +237,60 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
                 Submit Freight <Text style={styles.goldText}>Quotation</Text>
               </Text>
               <Text style={styles.subText}>
-                Enter your competitive carrier rate for {requirement.pickupAddress?.split(',')[0]} →{' '}
-                {requirement.destinationAddress?.split(',')[0]}.
+                Enter your competitive carrier rate for this verified transport requirement.
               </Text>
             </View>
 
-            {/* Requirement Summary Tag */}
-            <View style={styles.summaryBox}>
-              <Text style={styles.summaryRoute}>
-                {requirement.id} • {requirement.materialType || 'Industrial Machinery'} (
-                {requirement.requiredCapacityMt} MT)
-              </Text>
+            {/* Complete Blind-Bidding RFQ Summary Card (Always accessible while quoting) */}
+            <View style={[styles.card, { backgroundColor: '#F8FAFC', borderColor: '#E2E8F0', marginBottom: 14 }]}>
+              <View style={[styles.cardHeader, { marginBottom: 10 }]}>
+                <FileText size={16} color="#F05A22" />
+                <Text style={styles.cardHeaderText}>
+                  RFQ DETAILS • {displayReqCode}
+                </Text>
+              </View>
+
+              <View style={{ gap: 10 }}>
+                <View>
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#F05A22', textTransform: 'uppercase' }}>
+                    Pickup Location / Address
+                  </Text>
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#0F172A', marginTop: 2, lineHeight: 18 }}>
+                    {fullPickupAddress}
+                  </Text>
+                </View>
+
+                <View>
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#2563EB', textTransform: 'uppercase' }}>
+                    Destination Location / Address
+                  </Text>
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#0F172A', marginTop: 2, lineHeight: 18 }}>
+                    {fullDestinationAddress}
+                  </Text>
+                </View>
+
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
+                  <Text style={{ fontSize: 12, color: '#334155', fontWeight: '600' }}>
+                    Vehicles: {reqVehiclesCount} × {reqVehicleType}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: '#334155', fontWeight: '600' }}>
+                    Load: {capacityMt} MT Total
+                    {loadPerVehicleMt > 0 ? ` (${loadPerVehicleMt} MT/veh)` : ''}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: '#334155', fontWeight: '600' }}>
+                    Cargo: {activeReq.materialType || 'Industrial Cargo'}
+                    {activeReq.packagingType ? ` (${activeReq.packagingType})` : ''}
+                  </Text>
+                </View>
+
+                {specialReqsText ? (
+                  <View style={{ backgroundColor: '#FFF7ED', padding: 9, borderRadius: 8, borderWidth: 1, borderColor: '#FED7AA' }}>
+                    <Text style={{ fontSize: 11.5, color: '#9A3412', fontWeight: '700', lineHeight: 17 }}>
+                      Special Requirements: {specialReqsText}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
             </View>
 
             {/* Rate & Transit Form */}
@@ -378,14 +490,15 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
           if (!loading) setConfirmModalOpen(false);
         }}
       >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => {
-            if (!loading) setConfirmModalOpen(false);
-          }}
-        >
-          <View style={styles.confirmModalCard} onStartShouldSetResponder={() => true}>
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={() => {
+              if (!loading) setConfirmModalOpen(false);
+            }}
+          />
+          <View style={styles.confirmModalCard}>
             <View style={styles.confirmModalHeader}>
               <View style={styles.confirmIconWrap}>
                 <DollarSign size={22} color="#F05A22" />
@@ -396,50 +509,121 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
               </View>
             </View>
 
-            <View style={styles.confirmDetailsBlock}>
-              <View style={styles.confirmRow}>
-                <Text style={styles.confirmRowLabel}>Requirement Ref</Text>
-                <Text style={styles.confirmRowVal}>{requirement.id || 'TRUCKX-REQ'}</Text>
-              </View>
-              <View style={styles.confirmRow}>
-                <Text style={styles.confirmRowLabel}>Route</Text>
-                <Text style={[styles.confirmRowVal, { flex: 1, textAlign: 'right' }]} numberOfLines={1}>
-                  {requirement.pickupAddress?.split(',')[0]} → {requirement.destinationAddress?.split(',')[0]}
-                </Text>
-              </View>
-              <View style={styles.confirmRow}>
-                <Text style={styles.confirmRowLabel}>Quoted Rate</Text>
-                <Text style={styles.confirmRateVal}>{formatINR(currentRateNum)}</Text>
-              </View>
-              {rateInWords ? (
-                <Text style={styles.confirmRateWords}>{rateInWords}</Text>
-              ) : null}
-              <View style={styles.confirmRow}>
-                <Text style={styles.confirmRowLabel}>Estimated Transit</Text>
-                <Text style={styles.confirmRowVal}>{transitDays} Business Days</Text>
-              </View>
-              {remarks.trim() ? (
-                <View style={styles.confirmRow}>
-                  <Text style={styles.confirmRowLabel}>Remarks</Text>
-                  <Text style={[styles.confirmRowVal, { flex: 1, textAlign: 'right' }]} numberOfLines={1}>
-                    {remarks.trim()}
+            <ScrollView
+              style={styles.confirmScrollArea}
+              contentContainerStyle={{ paddingBottom: 6 }}
+              showsVerticalScrollIndicator={true}
+              nestedScrollEnabled={true}
+            >
+              {/* 1. Complete RFQ Reference & Route Details */}
+              <View style={styles.confirmDetailsBlock}>
+                <View style={styles.confirmRefHeader}>
+                  <Text style={styles.confirmRowLabel}>RFQ Reference ID</Text>
+                  <Text style={styles.confirmRefCode}>{displayReqCode}</Text>
+                </View>
+
+                <View style={styles.confirmRouteSection}>
+                  <View style={styles.confirmRouteRow}>
+                    <View style={styles.confirmDotCol}>
+                      <View style={styles.confirmPickupDot} />
+                      <View style={styles.confirmRouteLine} />
+                    </View>
+                    <View style={{ flex: 1, paddingBottom: 10 }}>
+                      <Text style={styles.confirmRoutePickupLbl}>PICKUP LOCATION</Text>
+                      <Text style={styles.confirmRouteAddress}>{fullPickupAddress}</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.confirmRouteRow}>
+                    <View style={styles.confirmDotCol}>
+                      <MapPin size={14} color="#0284C7" strokeWidth={2.5} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.confirmRouteDropLbl}>DESTINATION LOCATION</Text>
+                      <Text style={styles.confirmRouteAddress}>{fullDestinationAddress}</Text>
+                    </View>
+                  </View>
+                </View>
+
+                {/* 2. Vehicle, Quantity & Load Specifications */}
+                <View style={styles.confirmSpecsSection}>
+                  <View style={styles.confirmSpecRow}>
+                    <Text style={styles.confirmRowLabel}>Vehicles Required</Text>
+                    <Text style={styles.confirmSpecVal}>
+                      {reqVehiclesCount} × {reqVehicleType}
+                    </Text>
+                  </View>
+                  <View style={styles.confirmSpecRow}>
+                    <Text style={styles.confirmRowLabel}>Cargo & Total Load</Text>
+                    <Text style={styles.confirmSpecVal}>
+                      {activeReq.materialType || 'Industrial Cargo'} • {capacityMt} MT
+                    </Text>
+                  </View>
+                  <View style={styles.confirmSpecRow}>
+                    <Text style={styles.confirmRowLabel}>Load Per Vehicle</Text>
+                    <Text style={styles.confirmSpecVal}>
+                      {loadPerVehicleMt > 0 ? `${loadPerVehicleMt} MT / Vehicle` : `${capacityMt} MT`}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.confirmSpecialBox}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 3 }}>
+                    <AlertTriangle size={12} color="#B45309" />
+                    <Text style={styles.confirmSpecialTitle}>SPECIAL REQUIREMENTS</Text>
+                  </View>
+                  <Text style={styles.confirmSpecialText}>
+                    {specialReqsText || 'Standard freight handling — No special instructions'}
                   </Text>
                 </View>
-              ) : null}
-            </View>
+              </View>
 
-            <View style={styles.confirmNoticeBox}>
-              <ShieldCheck size={14} color="#10B981" />
-              <Text style={styles.confirmNoticeText}>
-                Your quotation rate will be submitted directly to client and compliance desk.
-              </Text>
-            </View>
+              {/* 3. Commercial Quotation Commitment */}
+              <View style={styles.confirmBidBlock}>
+                <View style={styles.confirmRow}>
+                  <Text style={styles.confirmRowLabel}>Quoted Freight Rate</Text>
+                  <Text style={styles.confirmRateVal}>{formatINR(currentRateNum)}</Text>
+                </View>
+                {rateInWords ? (
+                  <Text style={styles.confirmRateWords}>{rateInWords}</Text>
+                ) : null}
+                <View style={styles.confirmRow}>
+                  <Text style={styles.confirmRowLabel}>Estimated Transit</Text>
+                  <Text style={styles.confirmRowVal}>{transitDays} Business Days</Text>
+                </View>
+                {remarks.trim() ? (
+                  <View style={[styles.confirmRow, { alignItems: 'flex-start' }]}>
+                    <Text style={styles.confirmRowLabel}>Remarks</Text>
+                    <Text style={[styles.confirmRowVal, { flex: 1, textAlign: 'right', marginLeft: 12 }]}>
+                      {remarks.trim()}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View style={styles.confirmNoticeBox}>
+                <ShieldCheck size={14} color="#10B981" />
+                <Text style={styles.confirmNoticeText}>
+                  Your quotation rate will be submitted directly to client and compliance desk.
+                </Text>
+              </View>
+
+              {submitError ? (
+                <View style={styles.submitErrorBox}>
+                  <Text style={styles.submitErrorTitle}>Submission Failed</Text>
+                  <Text style={styles.submitErrorText}>{submitError}</Text>
+                </View>
+              ) : null}
+            </ScrollView>
 
             {/* Action Buttons */}
             <View style={styles.confirmActionsRow}>
               <TouchableOpacity
                 style={styles.cancelModalBtn}
-                onPress={() => setConfirmModalOpen(false)}
+                onPress={() => {
+                  setSubmitError(null);
+                  setConfirmModalOpen(false);
+                }}
                 disabled={loading}
               >
                 <Text style={styles.cancelModalText}>Cancel</Text>
@@ -455,14 +639,16 @@ export const VendorSubmitQuotationScreen: React.FC<VendorSubmitQuotationScreenPr
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <>
-                    <Text style={styles.submitModalText}>Confirm & Submit</Text>
+                    <Text style={styles.submitModalText}>
+                      {submitError ? 'Retry Submission' : 'Confirm & Submit'}
+                    </Text>
                     <ArrowRight size={16} color="#FFFFFF" strokeWidth={2.5} />
                   </>
                 )}
               </TouchableOpacity>
             </View>
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
     </SafeAreaView>
   );
@@ -764,34 +950,40 @@ const styles = StyleSheet.create({
   confirmModalCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
-    padding: 22,
+    padding: 20,
     width: '100%',
-    maxWidth: 420,
+    maxWidth: 440,
+    maxHeight: '88%',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.2,
     shadowRadius: 20,
     elevation: 10,
   },
+  confirmScrollArea: {
+    width: '100%',
+    maxHeight: Dimensions.get('window').height * 0.56,
+    marginBottom: 12,
+  },
   confirmModalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 16,
-    paddingBottom: 14,
+    marginBottom: 14,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
   },
   confirmIconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: '#FFF7ED',
     alignItems: 'center',
     justifyContent: 'center',
   },
   confirmModalTitle: {
-    fontSize: 17,
+    fontSize: 16.5,
     fontWeight: '800',
     color: '#0F172A',
   },
@@ -803,16 +995,127 @@ const styles = StyleSheet.create({
   confirmDetailsBlock: {
     backgroundColor: '#F8FAFC',
     borderRadius: 14,
-    padding: 14,
-    marginBottom: 14,
+    padding: 13,
+    marginBottom: 12,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+  },
+  confirmRefHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingBottom: 10,
+    marginBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  confirmRefCode: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0F172A',
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+  },
+  confirmRouteSection: {
+    marginBottom: 10,
+  },
+  confirmRouteRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+  },
+  confirmDotCol: {
+    width: 16,
+    alignItems: 'center',
+    paddingTop: 3,
+  },
+  confirmPickupDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#F05A22',
+  },
+  confirmRouteLine: {
+    width: 2,
+    minHeight: 18,
+    flex: 1,
+    backgroundColor: '#CBD5E1',
+    marginVertical: 2,
+  },
+  confirmRoutePickupLbl: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#EA580C',
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  confirmRouteDropLbl: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#0284C7',
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  confirmRouteAddress: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#0F172A',
+    lineHeight: 17,
+  },
+  confirmSpecsSection: {
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    gap: 6,
+  },
+  confirmSpecRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  confirmSpecVal: {
+    flex: 1,
+    textAlign: 'right',
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
+    lineHeight: 17,
+  },
+  confirmSpecialBox: {
+    marginTop: 10,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 8,
+    padding: 9,
+  },
+  confirmSpecialTitle: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#B45309',
+    letterSpacing: 0.4,
+  },
+  confirmSpecialText: {
+    fontSize: 11.5,
+    color: '#92400E',
+    fontWeight: '600',
+    lineHeight: 16,
+  },
+  confirmBidBlock: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 13,
+    marginBottom: 12,
+    borderWidth: 1.5,
+    borderColor: '#FED7AA',
   },
   confirmRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 6,
+    paddingVertical: 4,
   },
   confirmRowLabel: {
     fontSize: 12,
@@ -825,7 +1128,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   confirmRateVal: {
-    fontSize: 17,
+    fontSize: 18,
     color: '#F05A22',
     fontWeight: '800',
   },
@@ -833,7 +1136,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#64748B',
     fontStyle: 'italic',
-    marginBottom: 6,
+    marginBottom: 4,
     textAlign: 'right',
   },
   confirmNoticeBox: {
@@ -843,13 +1146,32 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(16, 185, 129, 0.08)',
     borderRadius: 10,
     padding: 10,
-    marginBottom: 18,
+    marginBottom: 10,
   },
   confirmNoticeText: {
     flex: 1,
     fontSize: 11,
     color: '#047857',
     lineHeight: 15,
+  },
+  submitErrorBox: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+  },
+  submitErrorTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#B91C1C',
+    marginBottom: 3,
+  },
+  submitErrorText: {
+    fontSize: 12,
+    color: '#DC2626',
+    lineHeight: 17,
   },
   confirmActionsRow: {
     flexDirection: 'row',

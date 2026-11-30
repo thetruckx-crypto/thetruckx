@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, StyleSheet, Alert, Text, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, Alert, Text, TouchableOpacity, AppState, AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { Clock, X } from 'lucide-react-native';
@@ -368,6 +368,8 @@ export default function App() {
   const [registeredVendorId, setRegisteredVendorId] = useState<string>('');
   const [vendorApplicationNumber, setVendorApplicationNumber] = useState<string>('');
   const [selectedVendorRequirement, setSelectedVendorRequirement] = useState<any | null>(null);
+  const [vendorReqReturnScreen, setVendorReqReturnScreen] = useState<ScreenId>('VENDOR_DASHBOARD');
+  const [vendorQuoteReturnScreen, setVendorQuoteReturnScreen] = useState<ScreenId>('VENDOR_REQUIREMENTS');
   const [activeQuotationResult, setActiveQuotationResult] = useState<{
     quotationId: string;
     quotedRate: number;
@@ -509,16 +511,39 @@ export default function App() {
     }
   }, []);
 
-  // Foreground FCM Push Notification listener
+  // Foreground FCM Push Notification, Token Refresh & Notification Tap Listeners
   useEffect(() => {
-    const unsubscribe = mobileNotificationService.setupForegroundHandler((remoteMessage) => {
-      const notifTitle = remoteMessage?.notification?.title || remoteMessage?.data?.title || 'THE TRUCKX Dispatch Alert';
-      const notifBody = remoteMessage?.notification?.body || remoteMessage?.data?.body || 'New operational update received.';
-      // Post real Android system push notification directly to OS tray
-      showSystemPushNotification(notifTitle, notifBody, remoteMessage?.data);
+    const unsubscribeForeground = mobileNotificationService.setupForegroundHandler((remoteMessage) => {
+      // System push notification is already displayed inside setupForegroundHandler;
+      // refresh notification list cache when user is authenticated
+      if (session?.userId) {
+        mobileNotificationService.fetchAndCacheNotifications(session.userId, session.role).catch(() => {});
+      }
     });
-    return () => unsubscribe();
-  }, [selectedRole]);
+
+    const unsubscribeRefresh = mobileNotificationService.setupTokenRefreshListener(
+      session?.userId,
+      session?.role || selectedRole || undefined
+    );
+
+    // Opportunistically sync any cached token once session or network is available
+    mobileNotificationService.syncPendingToken(
+      session?.userId,
+      session?.role || selectedRole || undefined
+    ).catch(() => {});
+
+    const unsubscribeOpened = mobileNotificationService.setupNotificationOpenedHandler((data) => {
+      if (session) {
+        setCurrentScreen('NOTIFICATIONS');
+      }
+    });
+
+    return () => {
+      unsubscribeForeground();
+      unsubscribeRefresh();
+      unsubscribeOpened();
+    };
+  }, [session?.userId, session?.role, selectedRole]);
 
   useEffect(() => {
     (async () => {
@@ -633,39 +658,42 @@ export default function App() {
     }
   }, [currentScreen, selectedRole, mobileNumber, session]);
 
-  // Global Realtime Approval Listener: Instantly transitions client app to dashboard when approved in Admin Panel
+  // Global Realtime Approval Listener: Instantly transitions client/vendor app to dashboard when approved in Admin Panel
   useEffect(() => {
     if (selectedRole !== 'CLIENT') return;
     const clientPhone = (mobileNumber || session?.mobile || '').replace(/[^0-9]/g, '').slice(-10);
     const clientId = registeredClientId || session?.userId || session?.clientId;
 
+    const handleClientApprovalCheck = async () => {
+      if (currentScreen !== 'CLIENT_REG_CONFIRM' && currentScreen !== 'REGISTRATION_STATUS') return;
+      const lookup = clientPhone || clientId;
+      if (!lookup) return;
+      const statusRes = await clientService.getClientAccountStatus(lookup, true);
+      if (statusRes.status === 'APPROVED') {
+        if (clientPhone) verifiedClientPhoneRef.current = clientPhone;
+        const nextSession: AuthSessionData | null = session
+          ? {
+              ...session,
+              userId: statusRes.clientCode || statusRes.companyId || session.userId,
+              clientId: statusRes.companyId || session.clientId,
+              clientCode: statusRes.clientCode || session.clientCode,
+              companyName: statusRes.companyName || session.companyName,
+              accountStatus: 'APPROVED',
+            }
+          : null;
+        if (nextSession) {
+          setSession(nextSession);
+          await authService.saveSession(nextSession);
+        }
+        setCurrentScreen('CLIENT_DASHBOARD');
+      }
+    };
+
     const channelName = `global-client-approval-${clientPhone || clientId || 'sync'}`;
     const channel = supabase
       .channel(channelName)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'client_companies' }, async () => {
-        if (currentScreen === 'CLIENT_REG_CONFIRM' || currentScreen === 'REGISTRATION_STATUS') {
-          if (clientPhone) {
-            const statusRes = await clientService.getClientAccountStatus(clientPhone, true);
-            if (statusRes.status === 'APPROVED') {
-              verifiedClientPhoneRef.current = clientPhone;
-              setSession((prev) => prev ? { ...prev, accountStatus: 'APPROVED' } : prev);
-              setCurrentScreen('CLIENT_DASHBOARD');
-            }
-          }
-        }
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'client_users' }, async () => {
-        if (currentScreen === 'CLIENT_REG_CONFIRM' || currentScreen === 'REGISTRATION_STATUS') {
-          if (clientPhone) {
-            const statusRes = await clientService.getClientAccountStatus(clientPhone, true);
-            if (statusRes.status === 'APPROVED') {
-              verifiedClientPhoneRef.current = clientPhone;
-              setSession((prev) => prev ? { ...prev, accountStatus: 'APPROVED' } : prev);
-              setCurrentScreen('CLIENT_DASHBOARD');
-            }
-          }
-        }
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'client_companies' }, handleClientApprovalCheck)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'client_users' }, handleClientApprovalCheck)
       .subscribe();
 
     const bcChannel = supabase
@@ -674,23 +702,89 @@ export default function App() {
         const pMobile = payload?.payload?.mobile;
         const pCompId = payload?.payload?.companyId;
         if (!pMobile || !clientPhone || pMobile === clientPhone || pCompId === clientId) {
-          if (clientPhone) {
-            const statusRes = await clientService.getClientAccountStatus(clientPhone, true);
-            if (statusRes.status === 'APPROVED') {
-              verifiedClientPhoneRef.current = clientPhone;
-              setSession((prev) => prev ? { ...prev, accountStatus: 'APPROVED' } : prev);
-              setCurrentScreen('CLIENT_DASHBOARD');
-            }
-          }
+          await handleClientApprovalCheck();
         }
       })
       .subscribe();
 
+    const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        handleClientApprovalCheck();
+      }
+    });
+
     return () => {
       supabase.removeChannel(channel);
       supabase.removeChannel(bcChannel);
+      appStateSub.remove();
     };
   }, [selectedRole, mobileNumber, session, registeredClientId, currentScreen]);
+
+  // Global Realtime Approval Listener for Vendor: Instantly transitions vendor app to dashboard when approved
+  useEffect(() => {
+    if (selectedRole !== 'VENDOR') return;
+    const vendorPhone = (mobileNumber || session?.mobile || '').replace(/[^0-9]/g, '').slice(-10);
+    const vId = effectiveVendorId;
+    if (!vId && !vendorPhone) return;
+
+    const handleVendorApprovalCheck = async () => {
+      if (currentScreen !== 'VENDOR_VERIFICATION_STATUS' && currentScreen !== 'VENDOR_SUBMISSION_CONFIRM') return;
+      const statusRes = await vendorService.getVendorVerificationStatus(vId, vendorPhone);
+      if (statusRes.status === 'APPROVED') {
+        const targetComp = statusRes.vendorName || session?.companyName || 'Transport Enterprise';
+        const targetVendorId = statusRes.vendorId || vId;
+        const updatedSession: AuthSessionData = {
+          ...(session || {
+            mobile: vendorPhone,
+            role: 'VENDOR',
+            token: 'auth-session-approved-' + Date.now(),
+            createdAt: new Date().toISOString(),
+          }),
+          userId: targetVendorId,
+          vendorId: targetVendorId,
+          mobile: vendorPhone || session?.mobile || '',
+          role: 'VENDOR',
+          fullName: targetComp,
+          companyName: targetComp,
+          accountStatus: 'APPROVED',
+        };
+        if (targetVendorId) setRegisteredVendorId(targetVendorId);
+        setSession(updatedSession);
+        await authService.saveSession(updatedSession);
+        setCurrentScreen('VENDOR_DASHBOARD');
+      }
+    };
+
+    const cleanKey = (vId || vendorPhone || 'sync').replace(/[^a-zA-Z0-9]/g, '').slice(-16);
+    const channel = supabase
+      .channel(`global-vendor-approval-${cleanKey}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_companies' }, handleVendorApprovalCheck)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_users' }, handleVendorApprovalCheck)
+      .subscribe();
+
+    const bcChannel = supabase
+      .channel('vendor-approvals-realtime')
+      .on('broadcast', { event: 'VENDOR_STATUS_UPDATED' }, async (payload: any) => {
+        const pVendorId = payload?.payload?.vendorId;
+        const pMobiles: string[] = payload?.payload?.mobiles || [];
+        if (!pVendorId || !vId || pVendorId === vId || (vendorPhone && pMobiles.includes(vendorPhone))) {
+          await handleVendorApprovalCheck();
+        }
+      })
+      .subscribe();
+
+    const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        handleVendorApprovalCheck();
+      }
+    });
+
+    return () => {
+      supabase.removeChannel(channel);
+      supabase.removeChannel(bcChannel);
+      appStateSub.remove();
+    };
+  }, [selectedRole, mobileNumber, session, effectiveVendorId, currentScreen]);
 
   // Guard Vendor Dashboard: Unapproved vendors must NOT access dashboard
   useEffect(() => {
@@ -1339,7 +1433,7 @@ export default function App() {
       {currentScreen === 'REGISTRATION_STATUS' && (
         <RegistrationStatusScreen
           userRole={selectedRole}
-          userId={session?.userId || registeredClientId || mobileNumber}
+          userId={mobileNumber || session?.mobile || session?.userId || registeredClientId}
           onApprovedContinue={async (approvedData?: any) => {
             const checkPhone = (mobileNumber || session?.mobile || approvedData?.mobile || '').replace(/[^0-9]/g, '').slice(-10);
             let targetComp = approvedData?.companyName || businessDetails?.companyName || profileData?.companyName || 'Enterprise Partner';
@@ -2513,17 +2607,20 @@ export default function App() {
             await authService.saveSession(newSession);
             setCurrentScreen('VENDOR_DASHBOARD');
           }}
-          onApprovedContinue={async () => {
+          onApprovedContinue={async (approvedData?: any) => {
             const vId = effectiveVendorId;
             const phone = mobileNumber || session?.mobile;
-            if (!vId && !phone) {
+            if (!vId && !phone && !approvedData?.vendorId) {
               Alert.alert(
                 'Verification Pending',
                 'Your application is currently under compliance review. Access to the operational dashboard will be unlocked once approved by TRUCKS Admin.'
               );
               return;
             }
-            const statusRes = await vendorService.getVendorVerificationStatus(vId, phone);
+            const statusRes =
+              approvedData?.status === 'APPROVED'
+                ? approvedData
+                : await vendorService.getVendorVerificationStatus(vId, phone);
             if (statusRes.status !== 'APPROVED') {
               Alert.alert(
                 'Verification Pending',
@@ -2535,6 +2632,7 @@ export default function App() {
             const targetVendorId = statusRes.vendorId || vId;
             const newSession: AuthSessionData = {
               userId: targetVendorId,
+              vendorId: targetVendorId,
               mobile: mobileNumber || session?.mobile || '',
               role: 'VENDOR',
               fullName: targetComp,
@@ -2543,6 +2641,7 @@ export default function App() {
               token: 'auth-session-approved-' + Date.now(),
               createdAt: new Date().toISOString(),
             };
+            if (targetVendorId) setRegisteredVendorId(targetVendorId);
             setSession(newSession);
             await authService.saveSession(newSession);
             setCurrentScreen('VENDOR_DASHBOARD');
@@ -2575,10 +2674,12 @@ export default function App() {
           onLogout={handleLogout}
           onBrowseRequirements={() => setCurrentScreen('VENDOR_REQUIREMENTS')}
           onViewRequirementDetails={(reqId) => {
+            setVendorReqReturnScreen('VENDOR_DASHBOARD');
             setActiveRequirementId(reqId);
             setCurrentScreen('VENDOR_REQUIREMENT_DETAILS');
           }}
           onSubmitQuote={(req) => {
+            setVendorQuoteReturnScreen('VENDOR_DASHBOARD');
             setActiveRequirementId(req.id);
             setSelectedVendorRequirement(req);
             setCurrentScreen('VENDOR_SUBMIT_QUOTATION');
@@ -2611,8 +2712,15 @@ export default function App() {
           onBack={() => setCurrentScreen('VENDOR_DASHBOARD')}
           onContinueRegistration={() => setCurrentScreen('VENDOR_VERIFICATION_STATUS')}
           onSelectRequirement={(reqId) => {
+            setVendorReqReturnScreen('VENDOR_REQUIREMENTS');
             setActiveRequirementId(reqId);
             setCurrentScreen('VENDOR_REQUIREMENT_DETAILS');
+          }}
+          onSubmitQuote={(req) => {
+            setVendorQuoteReturnScreen('VENDOR_REQUIREMENTS');
+            setActiveRequirementId(req.id);
+            setSelectedVendorRequirement(req);
+            setCurrentScreen('VENDOR_SUBMIT_QUOTATION');
           }}
           onSelectNavTab={(tab) => {
             if (tab === 'HOME') setCurrentScreen('VENDOR_DASHBOARD');
@@ -2629,8 +2737,10 @@ export default function App() {
         <VendorRequirementDetailsScreen
           requirementId={activeRequirementId}
           vendorId={effectiveVendorId}
-          onBack={() => setCurrentScreen('VENDOR_REQUIREMENTS')}
+          initialRequirement={selectedVendorRequirement}
+          onBack={() => setCurrentScreen(vendorReqReturnScreen || 'VENDOR_REQUIREMENTS')}
           onSubmitQuotation={(req) => {
+            setVendorQuoteReturnScreen('VENDOR_REQUIREMENT_DETAILS');
             setSelectedVendorRequirement(req);
             setCurrentScreen('VENDOR_SUBMIT_QUOTATION');
           }}
@@ -2642,7 +2752,7 @@ export default function App() {
         <VendorSubmitQuotationScreen
           vendorId={effectiveVendorId}
           requirement={selectedVendorRequirement || { id: activeRequirementId }}
-          onBack={() => setCurrentScreen('VENDOR_REQUIREMENT_DETAILS')}
+          onBack={() => setCurrentScreen(vendorQuoteReturnScreen || 'VENDOR_REQUIREMENTS')}
           onSubmitSuccess={(data) => {
             setActiveQuotationResult(data);
             setCurrentScreen('VENDOR_QUOTATION_CONFIRM');

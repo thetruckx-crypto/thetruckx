@@ -443,6 +443,55 @@ export const clientService = {
         };
       }
 
+      // Check if mobile or email already exists in Client (company or user) or other roles
+      const cleanEmail = (params.email || '').trim().toLowerCase();
+      const [compByPhone, compByEmail, venByEmail, drvByEmail] = await Promise.all([
+        supabase
+          .from('client_companies')
+          .select('id, company_name, status')
+          .or(`company_phone.eq.${cleanContactPhone},company_phone.eq.+91${cleanContactPhone}`)
+          .limit(1)
+          .maybeSingle(),
+        cleanEmail
+          ? supabase.from('client_companies').select('id').ilike('company_email', cleanEmail).limit(1).maybeSingle()
+          : Promise.resolve({ data: null }),
+        cleanEmail
+          ? supabase.from('vendor_users').select('id').ilike('email', cleanEmail).limit(1).maybeSingle()
+          : Promise.resolve({ data: null }),
+        cleanEmail
+          ? supabase.from('drivers').select('id').ilike('email', cleanEmail).limit(1).maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+
+      if (compByPhone.data && compByPhone.data.status !== 'INACTIVE') {
+        return {
+          success: false,
+          error: `This mobile number (+91 ${cleanContactPhone}) is already registered as a Client. Please log in or use a different mobile number.`,
+        };
+      }
+      if (venByEmail.data) {
+        return {
+          success: false,
+          roleConflict: true,
+          previousRole: 'VENDOR',
+          error: `This email address (${cleanEmail}) is already registered as a Vendor. Please use a different email.`,
+        };
+      }
+      if (drvByEmail.data) {
+        return {
+          success: false,
+          roleConflict: true,
+          previousRole: 'DRIVER',
+          error: `This email address (${cleanEmail}) is already registered as a Driver. Please use a different email.`,
+        };
+      }
+      if (compByEmail.data) {
+        return {
+          success: false,
+          error: `This email address (${cleanEmail}) is already registered as a Client. Please log in or use a different email.`,
+        };
+      }
+
       // Check if user already exists
       const { data: existingUser } = await supabase
         .from('client_users')
@@ -570,6 +619,8 @@ export const clientService = {
 
         targetCompanyId = compRec.id;
       }
+
+      await ensureMobileSession().catch(() => {});
 
       // Upsert client_users: try rich columns first, fall back to base columns
       let targetUserId = existingUser?.id || generateUuid();
@@ -831,7 +882,7 @@ export const clientService = {
     const raw = (identifier || '').trim();
     const cleanPhone = raw.replace(/[^0-9]/g, '').slice(-10);
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw);
-    const isClientCode = raw.toUpperCase().startsWith('CLI-');
+    const isClientCode = raw.toUpperCase().startsWith('CLI-') || raw.toUpperCase().startsWith('TRUCKX-CL-');
     const isPhone = cleanPhone.length === 10 && !isClientCode && !isUuid;
     const lookupKey = isPhone ? cleanPhone : raw;
 
@@ -934,12 +985,25 @@ export const clientService = {
           .maybeSingle();
         user = userRec;
         comp = userRec?.client_companies;
+
+        // Direct company_phone fallback when client_users is unlinked
+        if (!comp) {
+          const { data: compByPhone } = await supabase
+            .from('client_companies')
+            .select('*')
+            .or(`company_phone.eq.${cleanPhone},company_phone.eq.+91${cleanPhone}`)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (compByPhone) {
+            comp = compByPhone;
+          }
+        }
       } else {
-        const { data: compRec } = await supabase
-          .from('client_companies')
-          .select('*')
-          .or(`id.eq.${lookupKey},client_code.eq.${lookupKey}`)
-          .maybeSingle();
+        const compQuery = supabase.from('client_companies').select('*');
+        const { data: compRec } = isUuid
+          ? await compQuery.eq('id', lookupKey).maybeSingle()
+          : await compQuery.eq('client_code', lookupKey).maybeSingle();
         comp = compRec;
         if (comp) {
           const { data: userRec } = await supabase
@@ -2521,7 +2585,7 @@ export const clientService = {
         .from('bookings')
         .select('*, requirements(*)')
         .or(`client_id.eq.${targetCompanyId},client_id.eq.${clientId}`)
-        .order('created_at', { ascending: false });
+        .order('confirmed_at', { ascending: false });
 
       if (bData && bData.length > 0) {
         bookingsData = bData;
@@ -2530,7 +2594,7 @@ export const clientService = {
           .from('bookings')
           .select('*, requirements(*)')
           .in('requirement_id', reqIds)
-          .order('created_at', { ascending: false });
+          .order('confirmed_at', { ascending: false });
         bookingsData = bByReq || [];
       }
 

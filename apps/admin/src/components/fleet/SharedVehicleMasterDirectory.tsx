@@ -1227,8 +1227,8 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
       const newOverallStatus = allApproved
         ? 'APPROVED'
         : hasRejection
-        ? 'REJECTED'
-        : 'PENDING_DOCS';
+          ? 'REJECTED'
+          : 'PENDING_DOCS';
 
       const updates: any = {
         rc_verification_status: docStatuses.rc,
@@ -1368,7 +1368,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
     }
   };
 
-  // Helper to render comprehensive document breakdown & micro-chips (RC, INS, FIT, PER) for VERIFICATION column
+  // Helper to render Verification status pill + document progress bar (matching Vehicle Directory reference)
   const renderDocumentSummary = (vehicle: Vehicle) => {
     const rc = vehicle.rc_verification_status || 'PENDING';
     const ins = vehicle.insurance_verification_status || 'PENDING';
@@ -1386,102 +1386,99 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
     const verifiedCount = docList.filter((d) => d.status === 'APPROVED').length;
     const rejectedCount = docList.filter((d) => d.status === 'REJECTED').length;
     const expiredCount = docList.filter((d) => d.expiry && d.expiry < now).length;
+    const progressPct = Math.round((verifiedCount / 4) * 100);
 
-    const isAllOk = verifiedCount === 4;
-    const hasIssues = rejectedCount > 0 || expiredCount > 0;
-    const summaryColor = isAllOk ? '#12A66A' : hasIssues ? '#E53935' : '#D97706';
+    const isRejected = vehicle.verification_status === 'REJECTED' || vehicle.verification_status === 'BLOCKED' || rejectedCount > 0;
+    const isVerified = vehicle.verification_status === 'APPROVED' || verifiedCount === 4;
+    const isPartial = !isVerified && !isRejected && verifiedCount > 0;
+
+    const badgeBg = isVerified ? '#ECFDF5' : isRejected ? '#FEF2F2' : '#FEF3C7';
+    const badgeColor = isVerified ? '#15803D' : isRejected ? '#DC2626' : '#B45309';
+    const badgeLabel = isVerified
+      ? 'Verified'
+      : isRejected
+        ? 'Rejected'
+        : isPartial
+          ? 'Partially Verified'
+          : 'Pending Verification';
+    const barColor = isVerified ? '#16A34A' : isRejected ? '#DC2626' : '#F05A22';
 
     return (
       <div
-        className="cursor-pointer"
         onClick={(e) => {
           e.stopPropagation();
           handleOpenVerifyDocs(vehicle);
         }}
+        style={{ cursor: 'pointer', minWidth: 145, display: 'flex', flexDirection: 'column', gap: 5 }}
         title="Click to view & verify documents"
       >
-        <div style={{ fontSize: 11.5, fontWeight: 700, color: summaryColor, lineHeight: 1.2 }}>
-          {verifiedCount}/4 Verified
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            alignSelf: 'flex-start',
+            padding: '3px 9px',
+            borderRadius: 999,
+            background: badgeBg,
+            color: badgeColor,
+            fontSize: 11.5,
+            fontWeight: 700,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {isVerified ? <CheckCircle size={11} /> : isRejected ? <XCircle size={11} /> : <Clock size={11} />}
+          <span>{badgeLabel}</span>
+        </span>
+        <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>
+          {verifiedCount} of 4 documents{expiredCount > 0 ? ` · ${expiredCount} exp` : ''}
         </div>
-
-        <div className="vdir-doc-chips">
-          {docList.map((doc) => {
-            const isExpired = doc.expiry && doc.expiry < now;
-            let chipClass = 'vdir-chip-pending';
-            if (isExpired || doc.status === 'REJECTED') {
-              chipClass = 'vdir-chip-rejected';
-            } else if (doc.status === 'APPROVED') {
-              chipClass = 'vdir-chip-approved';
-            }
-            return (
-              <span
-                key={doc.label}
-                className={`vdir-chip ${chipClass}`}
-                title={`${doc.name}: ${isExpired ? 'EXPIRED' : doc.status}`}
-              >
-                {doc.label}
-              </span>
-            );
-          })}
+        <div style={{ width: '100%', height: 5, borderRadius: 999, background: '#E2E8F0', overflow: 'hidden' }}>
+          <div
+            style={{
+              width: `${Math.max(progressPct, isPartial ? 25 : 0)}%`,
+              height: '100%',
+              borderRadius: 999,
+              background: barColor,
+              transition: 'width 200ms ease',
+            }}
+          />
         </div>
       </div>
     );
   };
 
-  // Helper to render overall status pill badge for DOCUMENTS column
+  // Helper to render Approved / Pending document counts (matching Vehicle Directory reference)
   const renderVerificationBadge = (vehicle: Vehicle) => {
-    const isCorrection = vehicle.rejection_reason?.startsWith('CORRECTION_REQUIRED');
+    const statuses = [
+      vehicle.rc_verification_status || 'PENDING',
+      vehicle.insurance_verification_status || 'PENDING',
+      vehicle.fitness_verification_status || 'PENDING',
+      vehicle.permit_verification_status || 'PENDING',
+    ];
+    const approvedCount = statuses.filter((s) => s === 'APPROVED').length;
+    const rejectedCount = statuses.filter((s) => s === 'REJECTED').length;
+    const pendingCount = Math.max(0, 4 - approvedCount - rejectedCount);
 
-    if (isCorrection) {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-[#FFF4D6] text-[#D97706] border border-[#FDE68A]" title="Corrections requested from vendor">
-          <AlertTriangle size={11} />
-          <span>Correction</span>
-        </span>
-      );
-    }
-
-    const now = new Date().toISOString().split('T')[0];
-    const hasExpiredDoc = Boolean(
-      (vehicle.insurance_expiry_date && vehicle.insurance_expiry_date < now) ||
-      (vehicle.fitness_expiry_date && vehicle.fitness_expiry_date < now) ||
-      (vehicle.permit_expiry_date && vehicle.permit_expiry_date < now)
+    return (
+      <div
+        onClick={(e) => {
+          e.stopPropagation();
+          handleOpenVerifyDocs(vehicle);
+        }}
+        style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
+        title="Click to inspect vehicle documents"
+      >
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#15803D' }}>
+          <FileText size={12} />
+          <span>{approvedCount} Approved</span>
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: rejectedCount > 0 ? '#DC2626' : '#D97706' }}>
+          <Clock size={12} />
+          <span>{rejectedCount > 0 ? `${rejectedCount} Rejected` : `${pendingCount} Pending`}</span>
+        </div>
+      </div>
     );
-
-    if (hasExpiredDoc) {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-[#FFF0F0] text-[#E53935] border border-[#FECACA]" title="One or more vehicle compliance documents have expired">
-          <AlertCircle size={11} />
-          <span>Expired</span>
-        </span>
-      );
-    }
-
-    switch (vehicle.verification_status) {
-      case 'APPROVED':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-[#E7FAF0] text-[#12A66A] border border-[#A7F3D0]" title="All vehicle verification checks passed">
-            <Check size={11} strokeWidth={2.5} />
-            <span>Verified</span>
-          </span>
-        );
-      case 'REJECTED':
-      case 'BLOCKED':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-[#FFF0F0] text-[#E53935] border border-[#FECACA]" title={vehicle.rejection_reason || 'Vehicle rejected'}>
-            <XCircle size={11} />
-            <span>Rejected</span>
-          </span>
-        );
-      case 'PENDING_DOCS':
-      default:
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-[#FFF4D6] text-[#D97706] border border-[#FDE68A]" title="Verification pending administrative review">
-            <Clock size={11} strokeWidth={2.5} />
-            <span>Pending</span>
-          </span>
-        );
-    }
   };
 
   // Helper to render ownership badge
@@ -1520,10 +1517,30 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
             <span className="breadcrumb-sep">›</span>
             <span className="breadcrumb-current">Vehicle Directory</span>
           </div>
-          <h1 className="page-title">Vehicle Directory</h1>
-          <p className="page-subtitle">
-            Manage registered vehicles, vehicle documents, ownership, and verification status.
-          </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 12,
+                background: '#FFF1E8',
+                border: '1px solid #FED7AA',
+                color: '#F05A22',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Truck size={21} />
+            </div>
+            <div>
+              <h1 className="page-title" style={{ margin: 0 }}>Vehicle Directory</h1>
+              <p className="page-subtitle" style={{ marginTop: 2 }}>
+                Manage registered vehicles, vehicle documents, ownership, and verification status.
+              </p>
+            </div>
+          </div>
         </div>
 
         <div className="client-mgmt-header-actions">
@@ -2098,27 +2115,27 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                       #
                     </th>
 
-                    {/* 3. Vehicle Number */}
+                    {/* 3. Vehicle */}
                     <th
                       className="select-none cursor-pointer"
-                      style={{ width: 175, minWidth: 175 }}
+                      style={{ width: 205, minWidth: 205 }}
                       onClick={() => handleSort('registration_number')}
                       title="Sort by vehicle number"
                     >
-                      <div className="flex items-center gap-1.5">
-                        <span>Vehicle Number</span>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span>Vehicle</span>
                         {sortBy === 'registration_number' ? (
-                          sortOrder === 'asc' ? <ChevronUp size={13} className="text-[#F05A22]" /> : <ChevronDown size={13} className="text-[#F05A22]" />
+                          sortOrder === 'asc' ? <ChevronUp size={13} color="#F05A22" /> : <ChevronDown size={13} color="#F05A22" />
                         ) : (
-                          <ArrowUpDown size={12} className="opacity-40" />
+                          <ArrowUpDown size={12} style={{ opacity: 0.4 }} />
                         )}
                       </div>
                     </th>
 
-                    {/* 4. Vendor ID & Name */}
+                    {/* 4. Vendor (Company & ID) */}
                     {visibleColumns.vendor && (
-                      <th style={{ width: 220, minWidth: 220 }}>
-                        <span>Vendor ID & Name</span>
+                      <th style={{ width: 230, minWidth: 230 }}>
+                        <span>Vendor (Company &amp; ID)</span>
                       </th>
                     )}
 
@@ -2126,16 +2143,16 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                     {visibleColumns.category && (
                       <th
                         className="select-none cursor-pointer"
-                        style={{ width: 140, minWidth: 140 }}
+                        style={{ width: 120, minWidth: 120 }}
                         onClick={() => handleSort('vehicle_type')}
                         title="Sort by category"
                       >
-                        <div className="flex items-center gap-1.5">
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                           <span>Category</span>
                           {sortBy === 'vehicle_type' ? (
-                            sortOrder === 'asc' ? <ChevronUp size={13} className="text-[#F05A22]" /> : <ChevronDown size={13} className="text-[#F05A22]" />
+                            sortOrder === 'asc' ? <ChevronUp size={13} color="#F05A22" /> : <ChevronDown size={13} color="#F05A22" />
                           ) : (
-                            <ArrowUpDown size={12} className="opacity-40" />
+                            <ArrowUpDown size={12} style={{ opacity: 0.4 }} />
                           )}
                         </div>
                       </th>
@@ -2143,32 +2160,21 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
 
                     {/* 6. Body Type */}
                     {visibleColumns.bodyType && (
-                      <th style={{ width: 120, minWidth: 120 }}>Body Type</th>
+                      <th style={{ width: 115, minWidth: 115 }}>Body Type</th>
                     )}
 
-                    {/* 7. Rated Capacity */}
-                    {visibleColumns.ratedCapacity && (
+                    {/* 7. Capacity Rated / Min (MT) */}
+                    {(visibleColumns.ratedCapacity || visibleColumns.minCapacity) && (
                       <th
                         className="select-none cursor-pointer"
-                        style={{ width: 130, minWidth: 130, textAlign: 'right', paddingRight: '24px' }}
+                        style={{ width: 135, minWidth: 135 }}
                         onClick={() => handleSort('rated_capacity_mt')}
                         title="Sort by rated capacity"
                       >
-                        <div className="flex items-center justify-end gap-1.5">
-                          <span>Rated Cap (MT)</span>
-                          {sortBy === 'rated_capacity_mt' ? (
-                            sortOrder === 'asc' ? <ChevronUp size={13} className="text-[#F05A22]" /> : <ChevronDown size={13} className="text-[#F05A22]" />
-                          ) : (
-                            <ArrowUpDown size={12} className="opacity-40" />
-                          )}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                          <span>Capacity</span>
+                          <span style={{ fontSize: 10.5, fontWeight: 500, color: '#64748B' }}>Rated / Min (MT)</span>
                         </div>
-                      </th>
-                    )}
-
-                    {/* 8. Minimum Capacity */}
-                    {visibleColumns.minCapacity && (
-                      <th style={{ width: 120, minWidth: 120, textAlign: 'right', paddingRight: '24px' }}>
-                        Min Cap (MT)
                       </th>
                     )}
 
@@ -2248,26 +2254,57 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                           {rowNum}
                         </td>
 
-                        {/* 3. Vehicle Number (Badge + Copy inline on same line) */}
+                        {/* 3. Vehicle (Thumbnail + Number + Copy + Vehicle ID) */}
                         <td onClick={(e) => e.stopPropagation()}>
-                          <div className="vehicle-number-cell">
-                            <span
-                              className="vehicle-number-badge cursor-pointer"
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <div
                               onClick={() => setFullViewVehicle(vehicle)}
-                              title="Click to view vehicle details"
+                              style={{
+                                width: 42,
+                                height: 34,
+                                borderRadius: 8,
+                                background: '#F8FAFC',
+                                border: '1px solid #E2E8F0',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                color: '#2563EB',
+                                flexShrink: 0,
+                                cursor: 'pointer',
+                              }}
                             >
-                              <span className="vehicle-country-code">IND</span>
-                              <span className="vehicle-registration-number">{vehicle.registration_number}</span>
-                            </span>
-                            <button
-                              type="button"
-                              className="vehicle-copy-button"
-                              aria-label={`Copy vehicle number ${vehicle.registration_number}`}
-                              title="Copy vehicle number"
-                              onClick={(e) => handleCopyVehicleNumber(vehicle.registration_number, e)}
-                            >
-                              <Copy size={13} />
-                            </button>
+                              <Truck size={18} />
+                            </div>
+                            <div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span
+                                  onClick={() => setFullViewVehicle(vehicle)}
+                                  style={{
+                                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                    fontWeight: 800,
+                                    fontSize: 13,
+                                    color: '#0F172A',
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                  title="Click to view vehicle details"
+                                >
+                                  {vehicle.registration_number}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="vehicle-copy-button"
+                                  aria-label={`Copy vehicle number ${vehicle.registration_number}`}
+                                  title="Copy vehicle number"
+                                  onClick={(e) => handleCopyVehicleNumber(vehicle.registration_number, e)}
+                                >
+                                  <Copy size={12} />
+                                </button>
+                              </div>
+                              <div style={{ fontSize: 11, color: '#64748B', fontFamily: 'monospace', marginTop: 2, whiteSpace: 'nowrap' }}>
+                                Vehicle ID: {formatDisplayId('VH', vehicle.id)}
+                              </div>
+                            </div>
                           </div>
                         </td>
 
@@ -2416,33 +2453,44 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                         {/* 5. Category */}
                         {visibleColumns.category && (
                           <td>
-                            <div className="flex items-center gap-1.5">
-                              <Truck size={14} className="text-slate-400 shrink-0" />
-                              <span className="font-medium text-slate-800 text-[13px] whitespace-nowrap" title={vehicle.vehicle_type}>
-                                {formatVehicleCategory(vehicle.vehicle_type)}
-                              </span>
-                            </div>
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                padding: '4px 10px',
+                                borderRadius: 999,
+                                background: '#FFF7ED',
+                                border: '1px solid #FED7AA',
+                                color: '#C2410C',
+                                fontSize: 12,
+                                fontWeight: 700,
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={vehicle.vehicle_type}
+                            >
+                              <Truck size={12} />
+                              <span>{formatVehicleCategory(vehicle.vehicle_type)}</span>
+                            </span>
                           </td>
                         )}
 
                         {/* 6. Body Type */}
                         {visibleColumns.bodyType && (
-                          <td className="text-slate-700 text-[13px] whitespace-nowrap">
+                          <td style={{ color: '#334155', fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap' }}>
                             {vehicle.body_type || 'Open Body'}
                           </td>
                         )}
 
-                        {/* 7. Rated Capacity */}
-                        {visibleColumns.ratedCapacity && (
-                          <td className="font-mono text-slate-700 text-[13px] text-right pr-6 whitespace-nowrap">
-                            {vehicle.rated_capacity_mt != null ? `${Number(vehicle.rated_capacity_mt).toFixed(1)} MT` : '—'}
-                          </td>
-                        )}
-
-                        {/* 8. Minimum Capacity */}
-                        {visibleColumns.minCapacity && (
-                          <td className="font-mono text-slate-600 text-[13px] text-right pr-6 whitespace-nowrap">
-                            {vehicle.minimum_capacity_mt != null ? `${Number(vehicle.minimum_capacity_mt).toFixed(1)} MT` : '—'}
+                        {/* 7. Capacity Rated / Min (MT) */}
+                        {(visibleColumns.ratedCapacity || visibleColumns.minCapacity) && (
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 13, color: '#0F172A' }}>
+                              {vehicle.rated_capacity_mt != null ? `${Number(vehicle.rated_capacity_mt).toFixed(1)} MT` : '—'}
+                            </div>
+                            <div style={{ fontFamily: 'monospace', fontSize: 11, color: '#64748B', marginTop: 2 }}>
+                              Min: {vehicle.minimum_capacity_mt != null ? `${Number(vehicle.minimum_capacity_mt).toFixed(1)} MT` : '—'}
+                            </div>
                           </td>
                         )}
 
@@ -2463,10 +2511,13 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
 
                         {/* 12. Updated At */}
                         {visibleColumns.updatedAt && (
-                          <td className="text-slate-600 text-[12px] whitespace-nowrap">
-                            <span title={`Full timestamp: ${vehicle.updated_at || vehicle.created_at}`}>
-                              {formatSingleLineDateTime(vehicle.updated_at || vehicle.created_at)}
-                            </span>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <div style={{ fontSize: 12.5, fontWeight: 600, color: '#0F172A' }}>
+                              {new Date(vehicle.updated_at || vehicle.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                            </div>
+                            <div style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+                              {new Date(vehicle.updated_at || vehicle.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })}
+                            </div>
                           </td>
                         )}
 
@@ -2551,11 +2602,10 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                   <button
                     key={pageNum}
                     onClick={() => setPage(pageNum)}
-                    className={`w-8 h-8 rounded-lg text-xs font-bold transition-colors ${
-                      page === pageNum
-                        ? 'bg-[#F05A22] text-white'
-                        : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
+                    className={`w-8 h-8 rounded-lg text-xs font-bold transition-colors ${page === pageNum
+                      ? 'bg-[#F05A22] text-white'
+                      : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
                   >
                     {pageNum}
                   </button>
@@ -2881,13 +2931,12 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                                     <div className="font-bold text-slate-900 text-sm flex items-center gap-2">
                                       <span>{currentDriver.full_name}</span>
                                       <span
-                                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                          currentDriver.verification_status === 'APPROVED' || currentDriver.status === 'APPROVED'
-                                            ? 'bg-emerald-100 text-emerald-800'
-                                            : currentDriver.verification_status === 'REJECTED' || currentDriver.status === 'REJECTED'
+                                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${currentDriver.verification_status === 'APPROVED' || currentDriver.status === 'APPROVED'
+                                          ? 'bg-emerald-100 text-emerald-800'
+                                          : currentDriver.verification_status === 'REJECTED' || currentDriver.status === 'REJECTED'
                                             ? 'bg-rose-100 text-rose-800'
                                             : 'bg-amber-100 text-amber-800'
-                                        }`}
+                                          }`}
                                       >
                                         {currentDriver.verification_status || currentDriver.status || 'VERIFIED'}
                                       </span>
@@ -2936,11 +2985,10 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                                 <div>
                                   <span className="text-slate-500">Driver Operational Status:</span>{' '}
                                   <span
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                      currentDriver.is_active !== false
-                                        ? 'bg-emerald-100 text-emerald-800'
-                                        : 'bg-slate-200 text-slate-700'
-                                    }`}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${currentDriver.is_active !== false
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-slate-200 text-slate-700'
+                                      }`}
                                   >
                                     {currentDriver.is_active !== false ? 'ACTIVE' : 'INACTIVE'}
                                   </span>
@@ -2968,9 +3016,8 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                                 <div>
                                   <span className="text-slate-500">DL Expiry:</span>{' '}
                                   <span
-                                    className={`font-semibold ${
-                                      isDlExpired ? 'text-rose-600 font-bold' : 'text-slate-800'
-                                    }`}
+                                    className={`font-semibold ${isDlExpired ? 'text-rose-600 font-bold' : 'text-slate-800'
+                                      }`}
                                   >
                                     {currentDriver.licence_expiry_date || '—'}{' '}
                                     {isDlExpired && '(Expired)'}
@@ -3066,8 +3113,8 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                                   isDocApproved
                                     ? 'vfv-badge-verified'
                                     : isDocRejected
-                                    ? 'vfv-badge-rejected'
-                                    : 'vfv-badge-pending'
+                                      ? 'vfv-badge-rejected'
+                                      : 'vfv-badge-pending'
                                 }
                               >
                                 {isDocApproved ? 'Verified' : isDocRejected ? 'Rejected' : 'Pending'}
@@ -4191,13 +4238,12 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                   <div>
                     <div className="text-slate-500 text-[11px]">Verification Status</div>
                     <span
-                      className={`inline-block mt-0.5 px-2 py-0.5 rounded font-bold ${
-                        d.status === 'APPROVED'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : d.status === 'REJECTED'
+                      className={`inline-block mt-0.5 px-2 py-0.5 rounded font-bold ${d.status === 'APPROVED'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : d.status === 'REJECTED'
                           ? 'bg-rose-100 text-rose-800'
                           : 'bg-amber-100 text-amber-800'
-                      }`}
+                        }`}
                     >
                       {d.status || 'VERIFIED'}
                     </span>
@@ -4223,9 +4269,8 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                   <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
                     <div className="text-slate-500 mb-0.5">Licence Expiry</div>
                     <div
-                      className={`font-semibold ${
-                        isDlExpired ? 'text-rose-600 font-bold' : 'text-slate-800'
-                      }`}
+                      className={`font-semibold ${isDlExpired ? 'text-rose-600 font-bold' : 'text-slate-800'
+                        }`}
                     >
                       {d.licence_expiry_date || '—'} {isDlExpired && '(Expired)'}
                     </div>
@@ -4268,11 +4313,10 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                             </div>
                           </div>
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              doc.status === 'APPROVED'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${doc.status === 'APPROVED'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                              }`}
                           >
                             {doc.status || 'VERIFIED'}
                           </span>
@@ -4387,13 +4431,12 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                                 setSelectedDriverId(d.id);
                               }
                             }}
-                            className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                              isSelected
-                                ? 'border-[#F05A22] bg-orange-50/50'
-                                : isExpired || isBusyOnOther
+                            className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${isSelected
+                              ? 'border-[#F05A22] bg-orange-50/50'
+                              : isExpired || isBusyOnOther
                                 ? 'border-slate-200 bg-slate-100 opacity-60 cursor-not-allowed'
                                 : 'border-slate-200 bg-white hover:border-slate-300'
-                            }`}
+                              }`}
                           >
                             <div>
                               <div className="font-bold text-slate-900 text-[13px] flex items-center gap-2">

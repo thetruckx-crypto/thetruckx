@@ -31,6 +31,7 @@ import { formatDisplayId } from '../../../utils/idGenerator';
 interface VendorRequirementDetailsScreenProps {
   requirementId: string;
   vendorId?: string;
+  initialRequirement?: any;
   onBack: () => void;
   onSubmitQuotation: (req: any) => void;
 }
@@ -47,11 +48,12 @@ const DECLINE_REASONS = [
 export const VendorRequirementDetailsScreen: React.FC<VendorRequirementDetailsScreenProps> = ({
   requirementId,
   vendorId,
+  initialRequirement,
   onBack,
   onSubmitQuotation,
 }) => {
-  const [requirement, setRequirement] = useState<any | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [requirement, setRequirement] = useState<any | null>(initialRequirement || null);
+  const [loading, setLoading] = useState(!initialRequirement);
   const [declineModalOpen, setDeclineModalOpen] = useState(false);
   const [selectedReason, setSelectedReason] = useState(DECLINE_REASONS[0]);
   const [customReasonNote, setCustomReasonNote] = useState('');
@@ -60,13 +62,19 @@ export const VendorRequirementDetailsScreen: React.FC<VendorRequirementDetailsSc
   const loadDetails = useCallback(async () => {
     try {
       const data = await vendorService.getRequirementDetails(requirementId, vendorId);
-      setRequirement(data);
+      if (data) {
+        setRequirement(data);
+      } else if (initialRequirement) {
+        setRequirement(initialRequirement);
+      }
     } catch {
-      // Keep state
+      if (initialRequirement) {
+        setRequirement(initialRequirement);
+      }
     } finally {
       setLoading(false);
     }
-  }, [requirementId, vendorId]);
+  }, [requirementId, vendorId, initialRequirement]);
 
   useEffect(() => {
     loadDetails();
@@ -203,15 +211,21 @@ export const VendorRequirementDetailsScreen: React.FC<VendorRequirementDetailsSc
           <View style={styles.card}>
             <View style={styles.cardHeader}>
               <MapPin size={16} color="#F05A22" />
-              <Text style={styles.cardHeaderText}>ORIGIN & DESTINATION ROUTE</Text>
+              <Text style={styles.cardHeaderText}>COMPLETE PICKUP & DELIVERY ADDRESSES</Text>
             </View>
 
             <View style={styles.routeCol}>
               <View style={styles.routeStop}>
                 <View style={styles.dotGold} />
                 <View style={styles.stopInfo}>
-                  <Text style={styles.stopLabel}>PICKUP LOCATION</Text>
-                  <Text style={styles.stopAddress}>{requirement.pickupAddress}</Text>
+                  <Text style={styles.stopLabel}>PICKUP ADDRESS</Text>
+                  <Text style={styles.stopAddress}>
+                    {[
+                      requirement.pickupAddress,
+                      requirement.pickupCity && !String(requirement.pickupAddress || '').toLowerCase().includes(String(requirement.pickupCity).toLowerCase()) ? requirement.pickupCity : null,
+                      requirement.pickupState && !String(requirement.pickupAddress || '').toLowerCase().includes(String(requirement.pickupState).toLowerCase()) ? requirement.pickupState : null,
+                    ].filter(Boolean).join(', ') || 'Pickup Address Not Specified'}
+                  </Text>
                   {requirement.pickupPincode && (
                     <Text style={styles.pinText}>PIN: {requirement.pickupPincode}</Text>
                   )}
@@ -223,8 +237,14 @@ export const VendorRequirementDetailsScreen: React.FC<VendorRequirementDetailsSc
               <View style={styles.routeStop}>
                 <View style={styles.dotGreen} />
                 <View style={styles.stopInfo}>
-                  <Text style={styles.stopLabel}>DELIVERY DESTINATION</Text>
-                  <Text style={styles.stopAddress}>{requirement.destinationAddress}</Text>
+                  <Text style={styles.stopLabel}>DELIVERY ADDRESS</Text>
+                  <Text style={styles.stopAddress}>
+                    {[
+                      requirement.destinationAddress,
+                      requirement.destinationCity && !String(requirement.destinationAddress || '').toLowerCase().includes(String(requirement.destinationCity).toLowerCase()) ? requirement.destinationCity : null,
+                      requirement.destinationState && !String(requirement.destinationAddress || '').toLowerCase().includes(String(requirement.destinationState).toLowerCase()) ? requirement.destinationState : null,
+                    ].filter(Boolean).join(', ') || 'Delivery Address Not Specified'}
+                  </Text>
                   {requirement.destinationPincode && (
                     <Text style={styles.pinText}>PIN: {requirement.destinationPincode}</Text>
                   )}
@@ -237,27 +257,57 @@ export const VendorRequirementDetailsScreen: React.FC<VendorRequirementDetailsSc
           <View style={styles.card}>
             <View style={styles.cardHeader}>
               <Package size={16} color="#F05A22" />
-              <Text style={styles.cardHeaderText}>CONSIGNMENT & VEHICLE REQUIRED</Text>
+              <Text style={styles.cardHeaderText}>VEHICLES, LOAD & CARGO SPECIFICATIONS</Text>
             </View>
 
             <View style={styles.specsGrid}>
               <View style={styles.specItem}>
-                <Text style={styles.specLabel}>Commodity Material:</Text>
-                <Text style={styles.specValue}>{requirement.materialType || 'Industrial Cargo'}</Text>
-              </View>
-
-              <View style={styles.specItem}>
-                <Text style={styles.specLabel}>Required Capacity:</Text>
+                <Text style={styles.specLabel}>Number of Vehicles:</Text>
                 <Text style={styles.specValue}>
-                  {requirement.requiredCapacityMt < 0.5 && requirement.requiredCapacityMt > 0
-                    ? `${requirement.requiredCapacityMt} MT (${Math.round(requirement.requiredCapacityMt * 1000)} kg)`
-                    : `${requirement.requiredCapacityMt} MT`}
+                  {requirement.vehiclesCount || 1} {Number(requirement.vehiclesCount || 1) === 1 ? 'Vehicle' : 'Vehicles'}
                 </Text>
               </View>
 
               <View style={styles.specItem}>
-                <Text style={styles.specLabel}>Vehicle Type:</Text>
-                <Text style={styles.specValue}>{requirement.vehicleType || '32 FT Multi-Axle'}</Text>
+                <Text style={styles.specLabel}>Vehicle Type(s):</Text>
+                <Text style={styles.specValue}>{requirement.vehicleType || 'Commercial Carrier'}</Text>
+              </View>
+
+              <View style={styles.specItem}>
+                <Text style={styles.specLabel}>Total Load Weight:</Text>
+                <Text style={styles.specValue}>
+                  {requirement.requiredCapacityMt < 0.5 && requirement.requiredCapacityMt > 0
+                    ? `${requirement.requiredCapacityMt} MT (${Math.round(requirement.requiredCapacityMt * 1000)} kg)`
+                    : `${requirement.requiredCapacityMt || 0} MT`}
+                </Text>
+              </View>
+
+              <View style={styles.specItem}>
+                <Text style={styles.specLabel}>Weight Per Vehicle:</Text>
+                <Text style={styles.specValue}>
+                  {(() => {
+                    const total = Number(requirement.requiredCapacityMt) || 0;
+                    const count = Number(requirement.vehiclesCount) || 1;
+                    if (total <= 0) return '—';
+                    const perVeh = +(total / count).toFixed(2);
+                    return `${perVeh} MT / vehicle`;
+                  })()}
+                </Text>
+              </View>
+
+              <View style={styles.specItem}>
+                <Text style={styles.specLabel}>Commodity / Cargo:</Text>
+                <Text style={styles.specValue}>{requirement.materialType || 'Industrial Cargo'}</Text>
+              </View>
+
+              <View style={styles.specItem}>
+                <Text style={styles.specLabel}>Packaging & Units:</Text>
+                <Text style={styles.specValue}>
+                  {[
+                    requirement.packagingType,
+                    requirement.numberOfUnits ? `${requirement.numberOfUnits} Units` : null,
+                  ].filter(Boolean).join(' • ') || 'Standard Packaging'}
+                </Text>
               </View>
 
               <View style={styles.specItem}>
@@ -267,34 +317,85 @@ export const VendorRequirementDetailsScreen: React.FC<VendorRequirementDetailsSc
                     ? new Date(requirement.loadingDatetime).toLocaleString('en-GB', {
                         day: '2-digit',
                         month: 'short',
+                        year: 'numeric',
                         hour: '2-digit',
                         minute: '2-digit',
                       })
-                    : 'Immediate / Next Day'}
+                    : 'Immediate / As Scheduled'}
                 </Text>
               </View>
+
+              {requirement.deadlineAt && (
+                <View style={styles.specItem}>
+                  <Text style={styles.specLabel}>Bid Deadline:</Text>
+                  <Text style={[styles.specValue, { color: '#DC2626' }]}>
+                    {new Date(requirement.deadlineAt).toLocaleString('en-GB', {
+                      day: '2-digit',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </Text>
+                </View>
+              )}
             </View>
 
-            {requirement.specialInstructions && (
+            {/* Vehicle Breakdown if multiple vehicle groups specified */}
+            {Array.isArray(requirement.vehicleGroups) && requirement.vehicleGroups.length > 0 && (
+              <View style={[styles.specialNoteBox, { backgroundColor: '#F8FAFC', borderColor: '#E2E8F0', marginTop: 10, flexDirection: 'column', alignItems: 'flex-start' }]}>
+                <Text style={[styles.specLabel, { marginBottom: 4, color: '#0F172A' }]}>Vehicle Fleet Breakdown:</Text>
+                {requirement.vehicleGroups.map((vg: any, i: number) => (
+                  <Text key={i} style={[styles.specialNoteText, { color: '#334155' }]}>
+                    • {vg.quantity || vg.count || 1} × {vg.vehicleType || vg.type || 'Vehicle'}
+                    {vg.capacityMt ? ` (${vg.capacityMt} MT each)` : ''}
+                  </Text>
+                ))}
+              </View>
+            )}
+
+            {/* Special Requirements, Handling, Hazardous & Insurance */}
+            {(requirement.specialInstructions ||
+              (Array.isArray(requirement.handlingRequirements) && requirement.handlingRequirements.length > 0) ||
+              requirement.isHazardous ||
+              requirement.transitInsuranceNeeded) && (
               <View style={styles.specialNoteBox}>
-                <AlertCircle size={14} color="#F05A22" />
-                <Text style={styles.specialNoteText}>
-                  Special Notes: {requirement.specialInstructions}
-                </Text>
+                <AlertCircle size={15} color="#F05A22" style={{ marginTop: 2 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.specialNoteText, { fontWeight: '800', marginBottom: 4 }]}>
+                    Special Requirements & Handling:
+                  </Text>
+                  {Array.isArray(requirement.handlingRequirements) && requirement.handlingRequirements.length > 0 && (
+                    <Text style={styles.specialNoteText}>
+                      • Handling: {requirement.handlingRequirements.join(', ')}
+                    </Text>
+                  )}
+                  {requirement.isHazardous && (
+                    <Text style={[styles.specialNoteText, { color: '#DC2626', fontWeight: '700' }]}>
+                      • Hazardous Cargo (Hazchem Compliance Required)
+                    </Text>
+                  )}
+                  {requirement.transitInsuranceNeeded && (
+                    <Text style={styles.specialNoteText}>
+                      • Transit Insurance Required
+                    </Text>
+                  )}
+                  {requirement.specialInstructions ? (
+                    <Text style={styles.specialNoteText}>
+                      • Notes: {requirement.specialInstructions}
+                    </Text>
+                  ) : null}
+                </View>
               </View>
             )}
           </View>
 
-          {/* Client Details */}
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Building2 size={16} color="#F05A22" />
-              <Text style={styles.cardHeaderText}>CONSIGNOR ENTERPRISE</Text>
-            </View>
-
-            <View style={styles.shipperRow}>
-              <Text style={styles.shipperName}>{requirement.clientName}</Text>
-              <Text style={styles.shipperCity}>{requirement.clientCity || 'National Logistics Hub'}</Text>
+          {/* Blind Bidding Notice (Confidentiality Enforcement: Client identity is protected) */}
+          <View style={[styles.card, { backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <ShieldCheck size={16} color="#0F172A" />
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#0F172A', flex: 1 }}>
+                Verified Blind-Bidding RFQ — Client identity is kept confidential until booking award.
+              </Text>
             </View>
           </View>
 

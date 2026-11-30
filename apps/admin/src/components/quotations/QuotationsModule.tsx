@@ -52,6 +52,9 @@ export interface Requirement {
   updated_at: string;
   required_capacity_mt?: number;
   special_instructions?: string;
+  pickup_address?: string;
+  destination_address?: string;
+  commodity_type?: string;
   client_company?: {
     company_name: string;
     client_code?: string;
@@ -322,7 +325,20 @@ export const QuotationsModule: React.FC<QuotationsModuleProps> = ({ onNavigateTo
         setClientQuotesMap(cqMap);
       }
 
-      setRequirements(reqData || []);
+      // Normalize requirements ensuring pickup_address and destination_address are mapped to origin and destination
+      const normalizedReqs: Requirement[] = (reqData || []).map((r: any) => ({
+        ...r,
+        requirement_reference: r.requirement_code || r.id,
+        requirement_code: r.requirement_code || r.id,
+        origin: r.pickup_address || r.origin || 'Guwahati Hub',
+        destination: r.destination_address || r.destination || 'Siliguri Depot',
+        pickup_address: r.pickup_address || r.origin || 'Guwahati Hub',
+        destination_address: r.destination_address || r.destination || 'Siliguri Depot',
+        required_date: r.loading_datetime || r.required_date || r.created_at,
+        cargo_description: r.material_description || r.material_type || r.commodity_type || 'Industrial Cargo',
+      }));
+
+      setRequirements(normalizedReqs);
       setClients(clientMap);
       setVendors(vendorsWithTypes);
       setVendorRequests(normalizedVendorRequests);
@@ -337,6 +353,30 @@ export const QuotationsModule: React.FC<QuotationsModuleProps> = ({ onNavigateTo
 
   useEffect(() => {
     fetchData();
+
+    // Supabase Realtime synchronization across all RFQ & quotation tables
+    const channel = supabase
+      .channel('admin_sourcing_rfq_realtime_sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requirements' }, () => {
+        fetchData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_requests' }, () => {
+        fetchData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_quotations' }, () => {
+        fetchData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'client_quotes' }, () => {
+        fetchData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_companies' }, () => {
+        fetchData();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [fetchData]);
 
   // Click outside to close floating action menu
@@ -1465,16 +1505,17 @@ export const QuotationsModule: React.FC<QuotationsModuleProps> = ({ onNavigateTo
                       </td>
 
                       {/* Client (Avatar + Name on Line 1, Code on Line 2) */}
-                      <td style={{ padding: '14px', verticalAlign: 'middle' }}>
+                      <td style={{ padding: '14px', verticalAlign: 'middle', minWidth: '190px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <div
                             style={{
-                              width: '32px',
-                              height: '32px',
+                              width: '34px',
+                              height: '34px',
                               borderRadius: '8px',
-                              backgroundColor: '#E2E8F0',
-                              color: '#334155',
-                              fontSize: '11.5px',
+                              backgroundColor: '#FFF7ED',
+                              color: '#EA580C',
+                              border: '1px solid #FFEDD5',
+                              fontSize: '12px',
                               fontWeight: 800,
                               display: 'flex',
                               alignItems: 'center',
@@ -1485,47 +1526,63 @@ export const QuotationsModule: React.FC<QuotationsModuleProps> = ({ onNavigateTo
                             {clientInitials}
                           </div>
                           <div>
-                            <div style={{ fontWeight: 700, color: '#0F172A', fontSize: '13px' }}>
+                            <div
+                              onClick={() => navigate('/admin/clients')}
+                              style={{ fontWeight: 700, color: '#0F172A', fontSize: '13px', cursor: 'pointer', lineHeight: 1.3 }}
+                              title="Click to view client details"
+                            >
                               {batch.client.company_name}
                             </div>
-                            <div style={{ fontSize: '11px', color: '#64748B' }}>
+                            <div style={{ fontSize: '11px', color: '#64748B', fontFamily: 'monospace', marginTop: '2px' }}>
                               {batch.client.client_code || `CLI-${req.client_id.slice(0, 4).toUpperCase()}`}
                             </div>
                           </div>
                         </div>
                       </td>
 
-                      {/* Route (Pickup orange pin, Delivery blue pin) */}
-                      <td style={{ padding: '14px', verticalAlign: 'middle' }}>
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: '#0F172A' }}>
-                            <MapPin size={13} color="#F05A22" />
-                            <span>{req.origin || 'Pickup Location'}</span>
+                      {/* Route (Complete Pickup & Delivery Addresses without truncation) */}
+                      <td style={{ padding: '14px', verticalAlign: 'middle', minWidth: '250px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '12.5px' }}>
+                            <MapPin size={14} color="#F05A22" style={{ flexShrink: 0, marginTop: '2px' }} />
+                            <div>
+                              <span style={{ fontSize: '10px', fontWeight: 800, color: '#EA580C', textTransform: 'uppercase', letterSpacing: '0.5px' }}>PICKUP: </span>
+                              <span style={{ fontWeight: 600, color: '#0F172A', lineHeight: 1.35 }}>{req.pickup_address || req.origin || 'Pickup Location'}</span>
+                            </div>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: '#475569', marginTop: '3px' }}>
-                            <MapPin size={13} color="#2563EB" />
-                            <span>{req.destination || 'Delivery Location'}</span>
+                          <div style={{ paddingLeft: '6px', color: '#CBD5E1', fontSize: '11px', lineHeight: 1, margin: '1px 0' }}>↓</div>
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '12.5px' }}>
+                            <MapPin size={14} color="#2563EB" style={{ flexShrink: 0, marginTop: '2px' }} />
+                            <div>
+                              <span style={{ fontSize: '10px', fontWeight: 800, color: '#2563EB', textTransform: 'uppercase', letterSpacing: '0.5px' }}>DELIVERY: </span>
+                              <span style={{ fontWeight: 600, color: '#0F172A', lineHeight: 1.35 }}>{req.destination_address || req.destination || 'Delivery Location'}</span>
+                            </div>
                           </div>
                         </div>
                       </td>
 
                       {/* Vehicle Needed (Category + Capacity) */}
-                      <td style={{ padding: '14px', verticalAlign: 'middle' }}>
+                      <td style={{ padding: '14px', verticalAlign: 'middle', minWidth: '160px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <Truck size={16} color="#475569" style={{ flexShrink: 0 }} />
                           <div>
-                            <div style={{ fontWeight: 600, color: '#0F172A', fontSize: '13px' }}>
+                            <div style={{ fontWeight: 700, color: '#0F172A', fontSize: '13px' }}>
                               {req.vehicle_type?.replace(/_/g, ' ') || 'Commercial Carrier'}
                             </div>
-                            <div style={{ fontSize: '11px', color: '#64748B' }}>
-                              {req.required_capacity_mt ? `${req.required_capacity_mt} MT` : '15 MT'}
+                            <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '1px' }}>
+                              {req.required_capacity_mt ? `${req.required_capacity_mt} MT Capacity` : '15 MT Capacity'}
                             </div>
+                            {req.commodity_type && (
+                              <div style={{ fontSize: '10.5px', color: '#2563EB', fontWeight: 600, marginTop: '2px' }}>
+                                {req.commodity_type}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
 
                       {/* Vendors Invited */}
-                      <td style={{ padding: '14px', verticalAlign: 'middle' }}>
+                      <td style={{ padding: '14px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#0F172A', fontWeight: 600, fontSize: '12.5px' }}>
                           <Users size={14} color="#64748B" />
                           <span>{batch.vendorRequestCount} {batch.vendorRequestCount === 1 ? 'vendor' : 'vendors'}</span>
@@ -1533,32 +1590,40 @@ export const QuotationsModule: React.FC<QuotationsModuleProps> = ({ onNavigateTo
                       </td>
 
                       {/* Responses (Pill X / Y) */}
-                      <td style={{ padding: '14px', verticalAlign: 'middle' }}>
-                        <span
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            padding: '3px 10px',
-                            borderRadius: '999px',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            backgroundColor: batch.quotationsReceivedCount === batch.vendorRequestCount && batch.vendorRequestCount > 0 ? '#DCFCE7' : batch.quotationsReceivedCount > 0 ? '#FEF3C7' : '#F1F5F9',
-                            color: batch.quotationsReceivedCount === batch.vendorRequestCount && batch.vendorRequestCount > 0 ? '#15803D' : batch.quotationsReceivedCount > 0 ? '#B45309' : '#64748B',
-                          }}
-                        >
-                          {batch.quotationsReceivedCount} / {batch.vendorRequestCount}
-                        </span>
+                      <td style={{ padding: '14px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              padding: '3px 10px',
+                              borderRadius: '999px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              backgroundColor: batch.quotationsReceivedCount === batch.vendorRequestCount && batch.vendorRequestCount > 0 ? '#DCFCE7' : batch.quotationsReceivedCount > 0 ? '#FEF3C7' : '#F1F5F9',
+                              color: batch.quotationsReceivedCount === batch.vendorRequestCount && batch.vendorRequestCount > 0 ? '#15803D' : batch.quotationsReceivedCount > 0 ? '#B45309' : '#64748B',
+                              width: 'fit-content',
+                            }}
+                          >
+                            {batch.quotationsReceivedCount} / {batch.vendorRequestCount}
+                          </span>
+                          {batch.quotationsReceivedCount > 0 && (
+                            <span style={{ fontSize: '10.5px', color: '#16A34A', fontWeight: 700 }}>
+                              ● Quotes Ready
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Deadline */}
-                      <td style={{ padding: '14px', verticalAlign: 'middle' }}>
+                      <td style={{ padding: '14px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         {batch.rfqDeadline ? (
                           <div>
                             <div style={{ fontSize: '12.5px', fontWeight: 600, color: batch.sourcingStatus === 'OVERDUE' ? '#DC2626' : '#0F172A' }}>
                               {formatDateOnly(batch.rfqDeadline)}
                             </div>
-                            <div style={{ fontSize: '11px', color: batch.sourcingStatus === 'OVERDUE' ? '#DC2626' : '#64748B' }}>
+                            <div style={{ fontSize: '11px', color: batch.sourcingStatus === 'OVERDUE' ? '#DC2626' : '#64748B', marginTop: '1px' }}>
                               {formatTimeOnly(batch.rfqDeadline)}
                             </div>
                           </div>
@@ -1568,13 +1633,13 @@ export const QuotationsModule: React.FC<QuotationsModuleProps> = ({ onNavigateTo
                       </td>
 
                       {/* Status Badge */}
-                      <td style={{ padding: '14px', verticalAlign: 'middle' }}>
+                      <td style={{ padding: '14px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <span
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '5px',
-                            padding: '3px 10px',
+                            padding: '4px 10px',
                             borderRadius: '999px',
                             fontSize: '11.5px',
                             fontWeight: 700,
@@ -1584,45 +1649,107 @@ export const QuotationsModule: React.FC<QuotationsModuleProps> = ({ onNavigateTo
                             whiteSpace: 'nowrap',
                           }}
                         >
-                          <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: badge.color }} />
+                          <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: badge.color }} />
                           {badge.label}
                         </span>
                       </td>
 
                       {/* Actions Button */}
-                      <td style={{ padding: '14px', textAlign: 'center', verticalAlign: 'middle' }}>
-                        <button
-                          type="button"
-                          className="rfq-action-trigger-btn"
-                          style={{
-                            background: 'none',
-                            border: '1px solid #CBD5E1',
-                            borderRadius: '6px',
-                            width: '30px',
-                            height: '30px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            cursor: 'pointer',
-                            color: '#475569',
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            const spaceBelow = window.innerHeight - rect.bottom;
-                            const isOpeningUpwards = spaceBelow < 280;
+                      <td style={{ padding: '14px', textAlign: 'center', verticalAlign: 'middle', minWidth: '150px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+                          {batch.quotationsReceivedCount > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenComparison(batch)}
+                              style={{
+                                padding: '5px 10px',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                borderRadius: '6px',
+                                border: 'none',
+                                backgroundColor: '#F05A22',
+                                color: '#FFFFFF',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                                boxShadow: '0 1px 3px rgba(240, 90, 34, 0.25)',
+                              }}
+                            >
+                              Review Bids
+                            </button>
+                          ) : batch.sourcingStatus === 'NOT_SENT' ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCreateRFQModal(req)}
+                              style={{
+                                padding: '5px 10px',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                borderRadius: '6px',
+                                border: 'none',
+                                backgroundColor: '#F05A22',
+                                color: '#FFFFFF',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                                boxShadow: '0 1px 3px rgba(240, 90, 34, 0.25)',
+                              }}
+                            >
+                              Send RFQ
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setManageVendorsBatch(batch)}
+                              style={{
+                                padding: '5px 10px',
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                borderRadius: '6px',
+                                border: '1px solid #CBD5E1',
+                                backgroundColor: '#FFFFFF',
+                                color: '#334155',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              Invite More
+                            </button>
+                          )}
 
-                            setMenuAnchor({
-                              id: req.id,
-                              top: isOpeningUpwards ? undefined : rect.bottom + 4,
-                              bottom: isOpeningUpwards ? window.innerHeight - rect.top + 4 : undefined,
-                              right: window.innerWidth - rect.right,
-                              batch,
-                            });
-                          }}
-                        >
-                          <MoreVertical size={16} />
-                        </button>
+                          <button
+                            type="button"
+                            className="rfq-action-trigger-btn"
+                            style={{
+                              background: '#FFFFFF',
+                              border: '1px solid #CBD5E1',
+                              borderRadius: '6px',
+                              width: '28px',
+                              height: '28px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              color: '#475569',
+                              flexShrink: 0,
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const spaceBelow = window.innerHeight - rect.bottom;
+                              const isOpeningUpwards = spaceBelow < 280;
+
+                              setMenuAnchor({
+                                id: req.id,
+                                top: isOpeningUpwards ? undefined : rect.bottom + 4,
+                                bottom: isOpeningUpwards ? window.innerHeight - rect.top + 4 : undefined,
+                                right: window.innerWidth - rect.right,
+                                batch,
+                              });
+                            }}
+                            title="More Actions"
+                          >
+                            <MoreVertical size={14} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

@@ -484,6 +484,7 @@ export const VendorProfile: React.FC<VendorProfileProps> = ({
         .from('vendor_companies')
         .update({
           status: 'APPROVED',
+          compliance_status: 'APPROVED',
           approved_by: 'TRUCKS Compliance Desk',
           approved_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
@@ -523,6 +524,17 @@ export const VendorProfile: React.FC<VendorProfileProps> = ({
       } catch (beErr) {
         console.warn('Backend vendor approval sync notice:', beErr);
       }
+
+      // 3. Realtime broadcast to vendor mobile app
+      try {
+        const bc = supabase.channel('vendor-approvals-realtime');
+        await bc.send({
+          type: 'broadcast',
+          event: 'VENDOR_STATUS_UPDATED',
+          payload: { vendorId: vendor.id, vendorCode: vendor.vendor_code, status: 'APPROVED' },
+        });
+        await supabase.removeChannel(bc);
+      } catch {}
 
       showToast(`✅ Vendor "${vendor.vendor_name}" has been approved!`);
       await loadVendorData();

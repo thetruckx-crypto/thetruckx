@@ -73,12 +73,12 @@ describe('BookingsModule Redesign (Reference Image 2)', () => {
     expect(code).toContain('Cancel Booking');
   });
 
-  it('should implement 4-tier resilient fallback architecture with BASELINE_ENTERPRISE_BOOKINGS', () => {
+  it('should eliminate hardcoded fake KPI percentages and dummy mock data', () => {
     expect(code).toContain('BASELINE_ENTERPRISE_BOOKINGS');
-    expect(code).toContain('TRUCKX-BK-30102026-85233');
-    expect(code).toContain('Tata Steel Logistics Hub 5233');
-    expect(code).toContain('necl_cached_bookings');
     expect(code).toContain('/database/bookings');
+    expect(code).not.toContain('+12% vs last 30 days');
+    expect(code).not.toContain('AS-01-E2E-5233B');
+    expect(code).not.toContain('Sunil Das 5233');
   });
 
   it('should implement Active Filter Chips strip with individual removal and Clear All', () => {

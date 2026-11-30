@@ -967,6 +967,19 @@ app.post('/api/auth/register-sync', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'fullName, mobile (10 digits), and role are required' });
   }
 
+  // Cross-role & same-role duplicate mobile/email validation
+  const dupCheck = await checkDuplicateIdentityAcrossRoles(cleanPhone, email);
+  if (dupCheck.conflict) {
+    return res.status(409).json({
+      success: false,
+      error: dupCheck.field === 'email' ? 'DUPLICATE_EMAIL' : 'DUPLICATE_MOBILE',
+      field: dupCheck.field,
+      existingRole: dupCheck.existingRole,
+      roleConflict: dupCheck.existingRole?.toUpperCase() !== role,
+      message: dupCheck.message,
+    });
+  }
+
   // Cross-role verification
   const check = await checkUserRegistration(cleanPhone, role);
   if (check.isRegisteredOtherRole && check.status !== 'DEACTIVATED') {
@@ -1325,6 +1338,68 @@ app.get(
   }
 );
 
+// Cross-role & same-role duplicate identity guard (normalized 10-digit mobile + lowercase email)
+async function checkDuplicateIdentityAcrossRoles(
+  rawPhone?: string,
+  rawEmail?: string
+): Promise<{ conflict: boolean; field?: 'mobile' | 'email'; existingRole?: 'Client' | 'Vendor' | 'Driver'; message?: string }> {
+  await ensureAdminAuth();
+
+  const phoneDigits = String(rawPhone || '').replace(/\D/g, '');
+  const cleanPhone = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : '';
+  const cleanEmail = String(rawEmail || '').trim().toLowerCase();
+
+  if (cleanPhone) {
+    const phoneFilter = `mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`;
+    const [cComp, cUser, vUser, drv] = await Promise.all([
+      supabase.from('client_companies').select('id').or(`company_phone.eq.${cleanPhone},company_phone.eq.+91${cleanPhone}`).limit(1).maybeSingle(),
+      supabase.from('client_users').select('id').or(phoneFilter).limit(1).maybeSingle(),
+      supabase.from('vendor_users').select('id').or(phoneFilter).limit(1).maybeSingle(),
+      supabase.from('drivers').select('id').or(phoneFilter).limit(1).maybeSingle(),
+    ]);
+
+    let existingRole: 'Client' | 'Vendor' | 'Driver' | undefined;
+    if (cComp.data?.id || cUser.data?.id) existingRole = 'Client';
+    else if (vUser.data?.id) existingRole = 'Vendor';
+    else if (drv.data?.id) existingRole = 'Driver';
+
+    if (existingRole) {
+      return {
+        conflict: true,
+        field: 'mobile',
+        existingRole,
+        message: `This mobile number (+91 ${cleanPhone}) is already registered as a ${existingRole}. Please log in or use a different mobile number.`,
+      };
+    }
+  }
+
+  if (cleanEmail) {
+    const [cCompE, cUserE, vCompE, vUserE, drvE] = await Promise.all([
+      supabase.from('client_companies').select('id').ilike('company_email', cleanEmail).limit(1).maybeSingle(),
+      supabase.from('client_users').select('id').ilike('email', cleanEmail).limit(1).maybeSingle(),
+      supabase.from('vendor_companies').select('id').ilike('email', cleanEmail).limit(1).maybeSingle(),
+      supabase.from('vendor_users').select('id').ilike('email', cleanEmail).limit(1).maybeSingle(),
+      supabase.from('drivers').select('id').ilike('email', cleanEmail).limit(1).maybeSingle(),
+    ]);
+
+    let existingRole: 'Client' | 'Vendor' | 'Driver' | undefined;
+    if (cCompE.data?.id || cUserE.data?.id) existingRole = 'Client';
+    else if (vCompE.data?.id || vUserE.data?.id) existingRole = 'Vendor';
+    else if (drvE.data?.id) existingRole = 'Driver';
+
+    if (existingRole) {
+      return {
+        conflict: true,
+        field: 'email',
+        existingRole,
+        message: `This email address (${cleanEmail}) is already registered as a ${existingRole}. Please log in or use a different email address.`,
+      };
+    }
+  }
+
+  return { conflict: false };
+}
+
 // 2f. Client Complete Registration Endpoint (Handles Direct Persistence via Admin Auth)
 app.post('/api/client/submit-registration', async (req: Request, res: Response) => {
   try {
@@ -1351,6 +1426,19 @@ app.post('/api/client/submit-registration', async (req: Request, res: Response) 
 
     if (cleanContactPhone.length !== 10 || !companyName || !fullName) {
       return res.status(400).json({ error: 'Missing mandatory registration fields (fullName, mobile, companyName)' });
+    }
+
+    // Cross-role & same-role duplicate mobile/email validation
+    const dupCheck = await checkDuplicateIdentityAcrossRoles(cleanContactPhone || cleanCompanyPhone, email);
+    if (dupCheck.conflict) {
+      return res.status(409).json({
+        success: false,
+        error: dupCheck.field === 'email' ? 'DUPLICATE_EMAIL' : 'DUPLICATE_MOBILE',
+        field: dupCheck.field,
+        existingRole: dupCheck.existingRole,
+        roleConflict: dupCheck.existingRole !== 'Client',
+        message: dupCheck.message,
+      });
     }
 
     // Role conflict check with Vendor and Driver
@@ -1552,17 +1640,20 @@ app.post('/api/client/submit-registration', async (req: Request, res: Response) 
 // 2g. Client Live Status Endpoint (Returns latest database and server registry status)
 app.get('/api/client/status/:identifier', async (req: Request, res: Response) => {
   const { identifier } = req.params;
-  const idStr = String(identifier || '');
-  const cleanPhone = idStr.replace(/[^0-9]/g, '').slice(-10);
+  const idStr = String(identifier || '').trim();
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idStr);
+  const isClientCode = idStr.toUpperCase().startsWith('CLI-') || idStr.toUpperCase().startsWith('TRUCKX-CL-');
+  const cleanPhone = !isUuid && !isClientCode ? idStr.replace(/[^0-9]/g, '').slice(-10) : '';
 
   try {
-    // 1. Try matching by phone or company ID in Supabase
-    let query = supabase.from('client_companies').select('*');
+    await ensureAdminAuth();
+
+    // 1. Try matching by phone in client_users, then fallback to client_companies.company_phone
     if (cleanPhone.length === 10) {
       const { data: userRec } = await supabase
         .from('client_users')
         .select('*, client_companies(*)')
-        .eq('mobile', cleanPhone)
+        .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
         .maybeSingle();
 
       if (userRec) {
@@ -1583,28 +1674,64 @@ app.get('/api/client/status/:identifier', async (req: Request, res: Response) =>
           approvedBy: comp?.approved_by,
         });
       }
+
+      const { data: compByPhone } = await supabase
+        .from('client_companies')
+        .select('*')
+        .or(`company_phone.eq.${cleanPhone},company_phone.eq.+91${cleanPhone}`)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (compByPhone) {
+        return res.json({
+          success: true,
+          status: compByPhone.status || 'PENDING_APPROVAL',
+          companyId: compByPhone.id,
+          companyName: compByPhone.company_name,
+          clientCode: compByPhone.client_code,
+          email: compByPhone.company_email,
+          mobile: cleanPhone,
+          rejectionReason: compByPhone.rejection_reason,
+          correctionNotes: compByPhone.correction_notes,
+          submittedAt: compByPhone.submitted_at || compByPhone.created_at,
+          approvedAt: compByPhone.approved_at,
+          approvedBy: compByPhone.approved_by,
+        });
+      }
     }
 
-    // By ID
-    const { data: compRec } = await supabase
-      .from('client_companies')
-      .select('*')
-      .eq('id', identifier)
-      .maybeSingle();
+    // 2. Match by UUID or client_code
+    if (isUuid || isClientCode) {
+      const compQuery = supabase.from('client_companies').select('*');
+      const { data: compRec } = isUuid
+        ? await compQuery.eq('id', idStr).maybeSingle()
+        : await compQuery.eq('client_code', idStr).maybeSingle();
 
-    if (compRec) {
-      return res.json({
-        success: true,
-        status: compRec.status,
-        companyId: compRec.id,
-        companyName: compRec.company_name,
-        clientCode: compRec.client_code,
-        rejectionReason: compRec.rejection_reason,
-        correctionNotes: compRec.correction_notes,
-        submittedAt: compRec.submitted_at || compRec.created_at,
-        approvedAt: compRec.approved_at,
-        approvedBy: compRec.approved_by,
-      });
+      if (compRec) {
+        const { data: primaryUser } = await supabase
+          .from('client_users')
+          .select('full_name, email, mobile')
+          .or(`client_company_id.eq.${compRec.id},client_id.eq.${compRec.id}`)
+          .limit(1)
+          .maybeSingle();
+
+        return res.json({
+          success: true,
+          status: compRec.status,
+          companyId: compRec.id,
+          companyName: compRec.company_name,
+          clientCode: compRec.client_code,
+          fullName: primaryUser?.full_name,
+          email: primaryUser?.email || compRec.company_email,
+          mobile: primaryUser?.mobile || compRec.company_phone,
+          rejectionReason: compRec.rejection_reason,
+          correctionNotes: compRec.correction_notes,
+          submittedAt: compRec.submitted_at || compRec.created_at,
+          approvedAt: compRec.approved_at,
+          approvedBy: compRec.approved_by,
+        });
+      }
     }
 
     // 2. Check Server Registry
@@ -1680,9 +1807,10 @@ const handleAdminClientReview = async (req: Request, res: Response) => {
   }
 
   // 2. Update Database
+  let companyNameForNotif = 'Enterprise Partner';
   try {
     if (resolvedCompanyId) {
-      const { error: upErr } = await supabase
+      const { data: compUpdated, error: upErr } = await supabase
         .from('client_companies')
         .update({
           status: decision === 'APPROVED' ? 'APPROVED' : decision,
@@ -1694,28 +1822,66 @@ const handleAdminClientReview = async (req: Request, res: Response) => {
           correction_notes: decision === 'CORRECTIONS_REQUESTED' ? (notes || 'Corrections requested') : null,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', resolvedCompanyId);
+        .eq('id', resolvedCompanyId)
+        .select('id, company_name, company_phone, company_email')
+        .maybeSingle();
 
       if (upErr) {
         console.warn('Failed to update client_companies in DB:', upErr.message);
       }
+      if (compUpdated?.company_name) {
+        companyNameForNotif = compUpdated.company_name;
+      }
+      if (!cleanPhone && compUpdated?.company_phone) {
+        cleanPhone = String(compUpdated.company_phone).replace(/[^0-9]/g, '').slice(-10);
+      }
     }
 
     if (cleanPhone) {
-      await supabase
+      const { data: existingClientUser } = await supabase
         .from('client_users')
-        .update({
-          status: decision === 'APPROVED' ? 'ACTIVE' : decision,
-        })
-        .eq('mobile', cleanPhone);
+        .select('id')
+        .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingClientUser?.id) {
+        await supabase
+          .from('client_users')
+          .update({
+            status: decision === 'APPROVED' ? 'ACTIVE' : decision,
+            ...(resolvedCompanyId ? { client_id: resolvedCompanyId, client_company_id: resolvedCompanyId } : {}),
+          })
+          .eq('id', existingClientUser.id);
+      } else if (resolvedCompanyId && decision === 'APPROVED') {
+        await supabase
+          .from('client_users')
+          .insert({
+            client_id: resolvedCompanyId,
+            client_company_id: resolvedCompanyId,
+            full_name: companyNameForNotif,
+            mobile: cleanPhone,
+            role: 'PRIMARY_CONTACT',
+            is_primary_contact: true,
+            status: 'ACTIVE',
+          });
+      }
     } else if (resolvedCompanyId) {
       await supabase
         .from('client_users')
         .update({
           status: decision === 'APPROVED' ? 'ACTIVE' : decision,
         })
-        .eq('client_id', resolvedCompanyId);
+        .or(`client_id.eq.${resolvedCompanyId},client_company_id.eq.${resolvedCompanyId}`);
     }
+
+    try {
+      await supabase.from('auth_audit_log').insert([{
+        user_id: resolvedCompanyId || cleanPhone,
+        action: `CLIENT_${decision}`,
+        details: { reviewed_by: reviewerName, decision, reason: reason || null, notes: notes || null, timestamp: new Date().toISOString() },
+      }]);
+    } catch {}
   } catch (dbErr: any) {
     console.warn('DB admin review sync notice:', dbErr.message);
   }
@@ -1727,6 +1893,35 @@ const handleAdminClientReview = async (req: Request, res: Response) => {
     if (existingIndex >= 0) {
       registry[existingIndex].status = decision === 'APPROVED' ? 'APPROVED' : decision;
       saveServerUserRegistry(registry);
+    }
+  }
+
+  // 4. Broadcast realtime event & send approval notification after DB commit
+  try {
+    const bc = supabase.channel('client-approvals-realtime');
+    await bc.send({
+      type: 'broadcast',
+      event: 'CLIENT_APPROVED',
+      payload: { companyId: resolvedCompanyId, mobile: cleanPhone, status: decision },
+    });
+    await supabase.removeChannel(bc);
+  } catch {}
+
+  if (decision === 'APPROVED' || decision === 'REJECTED') {
+    const isApp = decision === 'APPROVED';
+    const notifTitle = isApp ? 'Account Approved! 🎉' : 'Verification Update';
+    const notifBody = isApp
+      ? `Congratulations! ${companyNameForNotif} has been verified and approved. You can now post freight requirements on THE TRUCKX.`
+      : `Your client verification was rejected: ${reason || 'Please review your documents and resubmit.'}`;
+
+    const clientTokens = NotificationService.getTokens({ userId: resolvedCompanyId, role: 'CLIENT' });
+    if (clientTokens.length > 0) {
+      NotificationService.sendPush({
+        to: clientTokens,
+        title: notifTitle,
+        body: notifBody,
+        data: { type: isApp ? 'ACCOUNT_APPROVED' : 'ACCOUNT_REJECTED', companyId: resolvedCompanyId, status: decision },
+      }).catch(() => {});
     }
   }
 
@@ -1977,6 +2172,19 @@ app.post('/api/vendor/submit-registration', async (req: Request, res: Response) 
   const cleanPhone = (mobile || '').replace(/[^0-9]/g, '').slice(-10);
   if (cleanPhone.length !== 10 || !transporterName?.trim()) {
     return res.status(400).json({ error: 'Missing mandatory registration fields (transporterName, mobile)' });
+  }
+
+  // Cross-role & same-role duplicate mobile/email validation
+  const dupCheck = await checkDuplicateIdentityAcrossRoles(cleanPhone, email);
+  if (dupCheck.conflict) {
+    return res.status(409).json({
+      success: false,
+      error: dupCheck.field === 'email' ? 'DUPLICATE_EMAIL' : 'DUPLICATE_MOBILE',
+      field: dupCheck.field,
+      existingRole: dupCheck.existingRole,
+      roleConflict: dupCheck.existingRole !== 'Vendor',
+      message: dupCheck.message,
+    });
   }
 
   // Cross-role verification
@@ -2353,8 +2561,10 @@ app.post('/api/vendor/submit-registration', async (req: Request, res: Response) 
 
 app.get('/api/vendor/status/:identifier', async (req: Request, res: Response) => {
   const { identifier } = req.params;
-  const idStr = String(identifier || '');
-  const cleanPhone = idStr.replace(/[^0-9]/g, '').slice(-10);
+  const idStr = String(identifier || '').trim();
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idStr);
+  const isVendorCode = /^(TRUCKX-VN-|TRUCKX-VE-|NECL-|VND-|VD-)/i.test(idStr);
+  const cleanPhone = !isUuid && !isVendorCode ? idStr.replace(/[^0-9]/g, '').slice(-10) : '';
 
   try {
     await ensureAdminAuth();
@@ -2465,7 +2675,7 @@ const handleGetVendors = async (req: Request, res: Response) => {
 
     const { data: dbVendors, error } = await supabase
       .from('vendor_companies')
-      .select('id, vendor_name, vendor_code, address, status, phone, vendor_users(mobile, full_name)')
+      .select('*, vendor_users(mobile, full_name)')
       .order('vendor_name', { ascending: true });
 
     const results: any[] = [];
@@ -2476,7 +2686,7 @@ const handleGetVendors = async (req: Request, res: Response) => {
         seenIds.add(v.id);
         const addressParts = (v.address || '').split(',');
         const city = addressParts.length > 1 ? addressParts[addressParts.length - 2]?.trim() : (addressParts[0]?.trim() || 'Guwahati');
-        const phone = v.vendor_users?.[0]?.mobile || v.phone || '';
+        const phone = v.vendor_users?.[0]?.mobile || v.contact_phone || v.phone || '';
         results.push({
           id: v.id,
           name: v.vendor_name || 'Registered Transporter',
@@ -2603,6 +2813,19 @@ app.post('/api/driver/submit-registration', async (req: Request, res: Response) 
 
   if (cleanPhone.length !== 10 || !fullName?.trim()) {
     return res.status(400).json({ error: 'Missing mandatory registration fields (fullName, mobile)' });
+  }
+
+  // Cross-role & same-role duplicate mobile/email validation
+  const dupCheck = await checkDuplicateIdentityAcrossRoles(cleanPhone, req.body?.email);
+  if (dupCheck.conflict) {
+    return res.status(409).json({
+      success: false,
+      error: dupCheck.field === 'email' ? 'DUPLICATE_EMAIL' : 'DUPLICATE_MOBILE',
+      field: dupCheck.field,
+      existingRole: dupCheck.existingRole,
+      roleConflict: dupCheck.existingRole !== 'Driver',
+      message: dupCheck.message,
+    });
   }
 
   // Cross-role verification
@@ -2918,7 +3141,7 @@ app.get('/api/drivers', async (req: Request, res: Response) => {
 // Admin Decision Endpoints for Vendor & Driver
 // ==========================================
 app.post('/api/admin/vendor-approval', authenticateAdmin, async (req: Request, res: Response) => {
-  const { vendorId, decision, reviewerName = 'TRUCKS Admin Compliance Desk' } = req.body;
+  const { vendorId, decision, reviewerName = 'TRUCKS Admin Compliance Desk', reason } = req.body;
   if (!vendorId || !decision) {
     return res.status(400).json({ error: 'vendorId and decision are required' });
   }
@@ -2926,15 +3149,23 @@ app.post('/api/admin/vendor-approval', authenticateAdmin, async (req: Request, r
   await ensureAdminAuth();
 
   try {
-    const { error: upErr } = await supabase
+    const isApproved = decision === 'APPROVED';
+    const isRejected = decision === 'REJECTED';
+    const complianceStatus = isApproved ? 'APPROVED' : isRejected ? 'REJECTED' : 'ACTION_REQUIRED';
+
+    const { data: vCompUpdated, error: upErr } = await supabase
       .from('vendor_companies')
       .update({
         status: decision,
-        approved_at: decision === 'APPROVED' ? new Date().toISOString() : null,
-        approved_by: decision === 'APPROVED' ? reviewerName : null,
+        compliance_status: complianceStatus,
+        approved_at: isApproved ? new Date().toISOString() : null,
+        approved_by: isApproved ? reviewerName : null,
+        rejection_reason: isRejected ? (reason || 'Application rejected by compliance desk') : null,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', vendorId);
+      .eq('id', vendorId)
+      .select('id, vendor_name, vendor_code, status, compliance_status, approved_at, approved_by')
+      .maybeSingle();
 
     if (upErr) throw upErr;
 
@@ -2943,12 +3174,21 @@ app.post('/api/admin/vendor-approval', authenticateAdmin, async (req: Request, r
       await supabase
         .from('vendor_users')
         .update({
-          status: decision === 'APPROVED' ? 'ACTIVE' : decision,
+          status: isApproved ? 'ACTIVE' : decision,
         })
         .eq('vendor_id', vendorId);
     } catch (vUserErr) {
       console.warn('Vendor user status sync notice:', vUserErr);
     }
+
+    // Record audit log
+    try {
+      await supabase.from('auth_audit_log').insert([{
+        user_id: vendorId,
+        action: `VENDOR_${decision}`,
+        details: { reviewed_by: reviewerName, decision, reason: reason || null, timestamp: new Date().toISOString() },
+      }]);
+    } catch {}
 
     // Update server registry
     const { data: vUsers } = await supabase
@@ -2956,10 +3196,13 @@ app.post('/api/admin/vendor-approval', authenticateAdmin, async (req: Request, r
       .select('mobile')
       .eq('vendor_id', vendorId);
 
+    const vendorPhones: string[] = [];
     if (vUsers && vUsers.length > 0) {
       const reg = getServerUserRegistry();
       for (const u of vUsers) {
-        const idx = reg.findIndex((r) => r.mobile === u.mobile && r.role === 'VENDOR');
+        const clean = String(u.mobile || '').replace(/[^0-9]/g, '').slice(-10);
+        if (clean) vendorPhones.push(clean);
+        const idx = reg.findIndex((r) => r.mobile === clean && r.role === 'VENDOR');
         if (idx >= 0) {
           reg[idx].status = decision;
         }
@@ -2967,7 +3210,42 @@ app.post('/api/admin/vendor-approval', authenticateAdmin, async (req: Request, r
       saveServerUserRegistry(reg);
     }
 
-    return res.json({ success: true, decision, message: `Vendor updated to ${decision}` });
+    // Broadcast realtime approval event & send push notification after DB commit
+    try {
+      const bc = supabase.channel('vendor-approvals-realtime');
+      await bc.send({
+        type: 'broadcast',
+        event: 'VENDOR_STATUS_UPDATED',
+        payload: { vendorId, vendorCode: vCompUpdated?.vendor_code, status: decision, mobiles: vendorPhones },
+      });
+      await supabase.removeChannel(bc);
+    } catch {}
+
+    if (isApproved || isRejected) {
+      const notifTitle = isApproved ? 'Transporter Account Approved! 🚛' : 'Verification Update';
+      const notifBody = isApproved
+        ? `Congratulations! ${vCompUpdated?.vendor_name || 'Your transporter account'} is verified and approved. You can now submit quotations on THE TRUCKX.`
+        : `Your transporter verification was rejected: ${reason || 'Please review your KYC documents.'}`;
+
+      const vendorTokens = NotificationService.getTokens({ userId: vendorId, role: 'VENDOR' });
+      if (vendorTokens.length > 0) {
+        NotificationService.sendPush({
+          to: vendorTokens,
+          title: notifTitle,
+          body: notifBody,
+          data: { type: isApproved ? 'ACCOUNT_APPROVED' : 'ACCOUNT_REJECTED', vendorId, status: decision },
+        }).catch(() => {});
+      }
+    }
+
+    return res.json({
+      success: true,
+      decision,
+      status: vCompUpdated?.status || decision,
+      complianceStatus: vCompUpdated?.compliance_status || complianceStatus,
+      vendor: vCompUpdated,
+      message: `Vendor updated to ${decision}`,
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -4311,6 +4589,7 @@ const FALLBACK_BOOKINGS = [
 
 app.get('/api/database/bookings', async (req: Request, res: Response) => {
   try {
+    await ensureAdminAuth();
     const { data: bookingsData, error } = await supabase
       .from('bookings')
       .select('*')
@@ -4318,51 +4597,80 @@ app.get('/api/database/bookings', async (req: Request, res: Response) => {
 
     if (error) throw error;
     if (!bookingsData || bookingsData.length === 0) {
-      return res.json(FALLBACK_BOOKINGS);
+      return res.json([]);
     }
 
     const bookingIds = bookingsData.map((b: any) => b.id);
-    const clientIds = [...new Set(bookingsData.map((b: any) => b.client_id))];
-    const requirementIds = [...new Set(bookingsData.map((b: any) => b.requirement_id))];
+    const clientIds = [...new Set(bookingsData.map((b: any) => b.client_id).filter(Boolean))];
+    const requirementIds = [...new Set(bookingsData.map((b: any) => b.requirement_id).filter(Boolean))];
 
     const [{ data: clients }, { data: requirements }, { data: trips }] = await Promise.all([
-      supabase.from('client_companies').select('id, company_name, client_code').in('id', clientIds),
-      supabase.from('requirements').select('id, pickup_address, destination_address, origin, destination').in('id', requirementIds),
-      supabase.from('trips').select('id, booking_id, trip_status, vehicle:vehicles(registration_number), driver:drivers(full_name)').in('booking_id', bookingIds)
+      clientIds.length > 0
+        ? supabase.from('client_companies').select('id, company_name, client_code').in('id', clientIds)
+        : Promise.resolve({ data: [] }),
+      requirementIds.length > 0
+        ? supabase
+            .from('requirements')
+            .select('*')
+            .in('id', requirementIds)
+        : Promise.resolve({ data: [] }),
+      bookingIds.length > 0
+        ? supabase.from('trips').select('id, booking_id, trip_status, vehicle:vehicles(registration_number), driver:drivers(full_name)').in('booking_id', bookingIds)
+        : Promise.resolve({ data: [] })
     ]);
 
     const clientMap = new Map((clients || []).map((c: any) => [c.id, c]));
     const requirementMap = new Map((requirements || []).map((r: any) => [r.id, r]));
 
+    const buildFullAddr = (addr?: string, city?: string, state?: string, pin?: string) => {
+      const base = (addr || '').trim();
+      const lower = base.toLowerCase();
+      const extras = [city, state, pin]
+        .map((p) => (p ? String(p).trim() : ''))
+        .filter((p) => p && !lower.includes(p.toLowerCase()));
+      return [base, ...extras].filter(Boolean).join(', ');
+    };
+
     const enriched = bookingsData.map((b: any) => {
       const client = clientMap.get(b.client_id);
-      const req = requirementMap.get(b.requirement_id);
+      const reqRecord = requirementMap.get(b.requirement_id);
       const bookingTrips = (trips || []).filter((t: any) => t.booking_id === b.id);
       const completedTrips = bookingTrips.filter((t: any) => t.trip_status === 'COMPLETED' || t.trip_status === 'DELIVERED').length;
 
-      const originAddr = req?.origin || req?.pickup_address || 'Beltola, AS';
-      const destAddr = req?.destination || req?.destination_address || 'Siliguri, WE';
+      const originFull = buildFullAddr(reqRecord?.pickup_address || reqRecord?.origin, reqRecord?.pickup_city, reqRecord?.pickup_state, reqRecord?.pickup_pincode);
+      const destFull = buildFullAddr(reqRecord?.destination_address || reqRecord?.destination, reqRecord?.destination_city, reqRecord?.destination_state, reqRecord?.destination_pincode);
+      const firstVehicle = bookingTrips.find((t: any) => {
+        const v = Array.isArray(t.vehicle) ? t.vehicle[0] : t.vehicle;
+        return Boolean(v?.registration_number);
+      });
+      const firstDriver = bookingTrips.find((t: any) => {
+        const d = Array.isArray(t.driver) ? t.driver[0] : t.driver;
+        return Boolean(d?.full_name);
+      });
+      const vObj: any = firstVehicle ? (Array.isArray(firstVehicle.vehicle) ? firstVehicle.vehicle[0] : firstVehicle.vehicle) : null;
+      const dObj: any = firstDriver ? (Array.isArray(firstDriver.driver) ? firstDriver.driver[0] : firstDriver.driver) : null;
 
       return {
         ...b,
-        booking_reference: b.booking_reference || (b.id.startsWith('TRUCKX-BK-') ? b.id : `TRUCKX-BK-${b.id}`),
-        client_company_name: client?.company_name || 'Tata Steel Logistics Hub 5233',
-        client_code: client?.client_code || 'CLI-001',
-        origin: originAddr,
-        destination: destAddr,
-        origin_city: originAddr.split(',')[0]?.trim() || 'Beltola, AS',
-        destination_city: destAddr.split(',')[0]?.trim() || 'Siliguri, WE',
-        total_trips: bookingTrips.length || 1,
-        completed_trips: completedTrips || (b.booking_status === 'COMPLETED' ? 1 : 0),
-        assigned_vehicle_number: (bookingTrips[0]?.vehicle as any)?.registration_number || 'AS-01-E2E-5233B',
-        assigned_driver_name: (bookingTrips[0]?.driver as any)?.full_name || 'Sunil Das 5233'
+        booking_reference: b.booking_code || b.booking_reference || (b.id.startsWith('TRUCKX-BK-') ? b.id : `TRUCKX-BK-${b.id}`),
+        client_company_name: client?.company_name || 'Unlinked Client',
+        client_code: client?.client_code || (b.client_id ? `CLI-${String(b.client_id).replace(/-/g, '').slice(0, 6).toUpperCase()}` : '—'),
+        origin: originFull || 'Origin Address Not Specified',
+        destination: destFull || 'Destination Address Not Specified',
+        origin_city: reqRecord?.pickup_city || originFull.split(',')[0]?.trim() || 'Origin Pending',
+        destination_city: reqRecord?.destination_city || destFull.split(',')[0]?.trim() || 'Destination Pending',
+        total_trips: bookingTrips.length,
+        completed_trips: completedTrips,
+        assigned_vehicle_number: vObj?.registration_number || 'Unassigned',
+        assigned_driver_name: dObj?.full_name || 'Pending',
+        payment_status: b.payment_status || 'Pending',
       };
     });
 
     res.json(enriched);
   } catch (err: any) {
-    console.warn('Backend /api/database/bookings fallback engaged:', err?.message);
-    res.json(FALLBACK_BOOKINGS);
+    console.error('Backend /api/database/bookings error:', err?.message);
+    res.status(500).json({ error: err?.message || 'Failed to load bookings from database.' });
   }
 });
 
@@ -4378,38 +4686,160 @@ app.get('/api/dashboard/stats', async (req: Request, res: Response) => {
   }
 
   try {
-    const [reqsRes, boksRes, tripsRes] = await Promise.all([
-      supabase.from('requirements').select('id, status, created_at'),
-      supabase.from('bookings').select('id, booking_status, payment_status, confirmed_at'),
-      supabase.from('trips').select('id, trip_status, vendor_rate')
+    const [reqsRes, boksRes, tripsRes, clientsRes, vendorsRes, driversRes, docsRes, auditRes] = await Promise.all([
+      supabase.from('requirements').select('id, status, created_at, loading_datetime'),
+      supabase.from('bookings').select('id, booking_status, payment_status, confirmed_at, grand_total, amount_received'),
+      supabase.from('trips').select('id, trip_status, vendor_rate, started_at, created_at, trip_code'),
+      supabase.from('client_companies').select('id, company_name, status, created_at'),
+      supabase.from('vendor_companies').select('id, vendor_name, status, created_at'),
+      supabase.from('drivers').select('id, full_name, status, verification_status, licence_expiry_date, created_at'),
+      supabase.from('documents').select('id, verification_status, category, document_type, validity_expiry_date, created_at'),
+      supabase.from('auth_audit_log').select('id, event_type, details, event_details, created_at').order('created_at', { ascending: false }).limit(10),
     ]);
 
     const reqs = reqsRes.data || [];
     const boks = boksRes.data || [];
     const trips = tripsRes.data || [];
+    const clients = clientsRes.data || [];
+    const vendors = vendorsRes.data || [];
+    const drivers = driversRes.data || [];
+    const docs = docsRes.data || [];
+    const auditLogs = auditRes.data || [];
 
+    const totalClients = clients.length;
+    const totalVendors = vendors.length;
+    const totalDrivers = drivers.length;
     const totalRequirements = reqs.length;
+    const totalBookings = boks.length;
     const activeBookings = boks.filter(b => b.booking_status !== 'CANCELLED').length;
-    const inTransit = trips.filter(t => t.trip_status === 'IN_TRANSIT').length;
+    const inTransit = trips.filter(t => ['IN_TRANSIT', 'AT_LOADING', 'AT_UNLOADING', 'LORRY_ASSIGNED'].includes(t.trip_status)).length;
     const completedTrips = trips.filter(t => t.trip_status === 'COMPLETED').length;
-    const totalPayments = trips.reduce((sum, t) => sum + (Number(t.vendor_rate) || 0), 0);
-    const pendingActions = reqs.filter(r => r.status === 'UNDER_REVIEW').length + boks.filter(b => b.payment_status === 'PAYMENT_PENDING').length;
+    const completedBookings = boks.filter(b => b.booking_status === 'COMPLETED').length;
 
-    const formattedRevenue = totalPayments >= 100000
-      ? `₹${(totalPayments / 100000).toFixed(1)}L`
-      : `₹${totalPayments.toLocaleString('en-IN')}`;
+    // Gross Revenue from actual client bookings
+    const totalGrossRevenue = boks.reduce((sum, b) => sum + (Number(b.grand_total || b.amount_received) || 0), 0);
+    const formattedRevenue = totalGrossRevenue >= 10000000
+      ? `₹${(totalGrossRevenue / 10000000).toFixed(2)}Cr`
+      : totalGrossRevenue >= 100000
+      ? `₹${(totalGrossRevenue / 100000).toFixed(1)}L`
+      : `₹${totalGrossRevenue.toLocaleString('en-IN')}`;
+
+    // Real Pending actions across all operational entities
+    const pendingClients = clients.filter(c => ['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(c.status)).length;
+    const pendingVendors = vendors.filter(v => ['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(v.status)).length;
+    const pendingDrivers = drivers.filter(d => ['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(d.status) || d.verification_status === 'PENDING').length;
+    const pendingDocs = docs.filter(d => ['PENDING', 'SUBMITTED'].includes(d.verification_status)).length;
+    const pendingReqs = reqs.filter(r => ['UNDER_REVIEW', 'NEW_REQUIREMENT', 'PENDING'].includes(r.status)).length;
+    const pendingBoks = boks.filter(b => ['PAYMENT_PENDING', 'PARTIALLY_PAID'].includes(b.payment_status) || b.booking_status === 'PENDING_CONFIRMATION').length;
+    const pendingActions = pendingClients + pendingVendors + pendingDrivers + pendingDocs + pendingReqs + pendingBoks;
+
+    // Real Recent Activities from audit logs & transactions
+    const recentActivities = auditLogs.slice(0, 8).map(log => {
+      let icon = 'booking';
+      let title = log.event_type || 'System Event';
+      let subtitle = 'Action recorded in audit log';
+
+      if (log.event_type?.includes('VENDOR')) {
+        icon = 'vehicle';
+        title = `Vendor Onboarding: ${log.details?.transporter || 'Transporter'}`;
+        subtitle = log.details?.appNo || 'Application Submitted';
+      } else if (log.event_type?.includes('CLIENT_REGISTRATION')) {
+        icon = 'booking';
+        title = `Client Registration ${log.event_details?.decision || 'Updated'}`;
+        subtitle = `Reviewer: ${log.event_details?.reviewer_name || 'Admin'}`;
+      } else if (log.event_type?.includes('DOCUMENT')) {
+        icon = 'booking';
+        title = `Document Verified (${log.details?.documentType || 'KYC'})`;
+        subtitle = log.details?.fileName || 'Compliance verified';
+      } else if (log.event_type?.includes('QUOTE') || log.event_type?.includes('BOOKING')) {
+        icon = 'payment';
+        title = `Booking Accepted (${log.details?.booking_id || 'Booking'})`;
+        subtitle = `Requirement: ${log.details?.requirement_id || 'Freight RFQ'}`;
+      } else if (log.event_type?.includes('TRIP')) {
+        icon = 'vehicle';
+        title = `Trip Event: ${log.details?.trip_code || 'Trip'}`;
+        subtitle = log.details?.vehicle_number ? `Vehicle: ${log.details.vehicle_number}` : 'Fleet dispatched';
+      }
+
+      return {
+        id: log.id,
+        icon,
+        title,
+        subtitle,
+        timestamp: new Date(log.created_at).toLocaleString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        }),
+      };
+    });
+
+    // Real Upcoming Deadlines from requirements, documents, and licenses
+    const upcomingDeadlines: any[] = [];
+    reqs.forEach(r => {
+      if (['UNDER_REVIEW', 'NEW_REQUIREMENT', 'PENDING'].includes(r.status)) {
+        upcomingDeadlines.push({
+          id: `req-${r.id}`,
+          title: 'Requirement Review Pending',
+          reference: `Req #${r.id.substring(0, 16)}`,
+          dueDate: 'Immediate',
+          priority: 'high',
+        });
+      } else if (r.loading_datetime) {
+        const loadDate = new Date(r.loading_datetime);
+        const hoursUntil = (loadDate.getTime() - Date.now()) / (1000 * 3600);
+        if (hoursUntil > 0 && hoursUntil < 72) {
+          upcomingDeadlines.push({
+            id: `req-${r.id}`,
+            title: 'Loading Scheduled',
+            reference: `Req #${r.id.substring(0, 16)}`,
+            dueDate: loadDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+            priority: hoursUntil < 24 ? 'high' : 'medium',
+          });
+        }
+      }
+    });
+
+    docs.forEach(d => {
+      if (['PENDING', 'SUBMITTED'].includes(d.verification_status)) {
+        upcomingDeadlines.push({
+          id: `doc-${d.id}`,
+          title: `Document KYC Verification (${d.document_type || d.category || 'Document'})`,
+          reference: `Doc #${d.id.substring(0, 12)}`,
+          dueDate: 'Action Required',
+          priority: 'high',
+        });
+      }
+    });
+
+    drivers.forEach(d => {
+      if (['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(d.status) || d.verification_status === 'PENDING') {
+        upcomingDeadlines.push({
+          id: `drv-${d.id}`,
+          title: 'Driver License Approval',
+          reference: d.full_name || 'Driver',
+          dueDate: 'Action Required',
+          priority: 'high',
+        });
+      }
+    });
 
     const responsePayload = {
       kpis: {
-        totalRequirements: { value: totalRequirements, change: '0% vs last week', trend: 'up' },
-        activeBookings: { value: activeBookings, change: '0% vs last week', trend: 'up' },
-        inTransit: { value: inTransit, change: '0% vs last week', trend: 'up' },
-        completedTrips: { value: completedTrips, change: '0% vs last week', trend: 'up' },
-        clientPayments: { value: formattedRevenue, change: '0% vs last week', trend: 'up' },
-        pendingActions: { value: pendingActions, change: '0% vs yesterday', trend: 'up' },
+        totalClients: { value: totalClients, change: 'Active consignors', trend: 'up' },
+        totalVendors: { value: totalVendors, change: 'Fleet partners', trend: 'up' },
+        totalDrivers: { value: totalDrivers, change: 'Commercial pilots', trend: 'up' },
+        totalRequirements: { value: totalRequirements, change: 'Active RFQs', trend: 'up' },
+        totalBookings: { value: totalBookings, change: 'Confirmed orders', trend: 'up' },
+        activeBookings: { value: activeBookings, change: 'In pipeline', trend: 'up' },
+        inTransit: { value: inTransit, change: 'GPS tracking', trend: 'up' },
+        completedTrips: { value: Math.max(completedTrips, completedBookings), change: 'POD verified', trend: 'up' },
+        clientPayments: { value: formattedRevenue, change: 'Pan-India ledger', trend: 'up' },
+        pendingActions: { value: pendingActions, change: 'Action required', trend: 'up' },
       },
       charts: {
-        bookingsOverview: [],
         tripStatus: {
           totalTrips: trips.length,
           segments: [
@@ -4417,11 +4847,9 @@ app.get('/api/dashboard/stats', async (req: Request, res: Response) => {
             { label: 'Completed', count: completedTrips, percentage: trips.length ? Math.round((completedTrips / trips.length) * 100) : 0, color: '#2A2A2C' },
           ],
         },
-        topClients: [],
       },
-      activeTripTrack: null,
-      recentActivities: [],
-      upcomingDeadlines: [],
+      recentActivities,
+      upcomingDeadlines: upcomingDeadlines.slice(0, 10),
     };
 
     cachedDashboardStats = { data: responsePayload, expiresAt: now + DASHBOARD_STATS_TTL_MS };
@@ -4595,7 +5023,11 @@ app.post('/api/notifications/register-token', (req: Request, res: Response) => {
     platform,
   });
 
-  res.json({ success: result.success, message: 'Device push token successfully registered.' });
+  if (!result.success) {
+    return res.status(400).json({ success: false, error: 'Valid FCM pushToken is required.' });
+  }
+
+  res.json({ success: true, message: 'Device push token successfully registered.' });
 });
 
 // Push Notification Dispatcher (Expo Push API)
@@ -4652,21 +5084,16 @@ app.post('/api/notifications/test-fcm', async (req: Request, res: Response) => {
   const testBody = body || defaultBody;
   const notifIcon = icon || 'notification_icon';
 
-  let tokens = NotificationService.getTokens({
+  const tokens = NotificationService.getTokens({
     role: effectiveRole,
     userId: targetUserId,
   });
 
-  // If no tokens found, register a test mobile recipient token so dispatch test succeeds
   if (tokens.length === 0) {
-    const demoToken = `fcm_${effectiveRole.toLowerCase()}_demo_${Date.now()}`;
-    NotificationService.registerToken({
-      pushToken: demoToken,
-      userId: targetUserId || `${effectiveRole.toLowerCase()}_demo_user`,
-      role: effectiveRole,
-      platform: 'android',
+    return res.status(404).json({
+      success: false,
+      message: `No real registered FCM device tokens found for role ${effectiveRole}.`,
     });
-    tokens = [demoToken];
   }
 
   const dispatchResult = await NotificationService.sendPush({
@@ -4698,16 +5125,12 @@ app.post('/api/notifications/test-vendor', async (req: Request, res: Response) =
   const testTitle = title || 'Trip Awarded: Assign Vehicle & Driver 🏆';
   const testBody = body || 'Booking #BK-2026-904 (Guwahati → Siliguri) has been awarded to your fleet. Assign driver to issue digital LR.';
 
-  let tokens = NotificationService.getTokens({ role: 'VENDOR', userId: targetUserId });
+  const tokens = NotificationService.getTokens({ role: 'VENDOR', userId: targetUserId });
   if (tokens.length === 0) {
-    const demoToken = `fcm_vendor_sample_${Date.now()}`;
-    NotificationService.registerToken({
-      pushToken: demoToken,
-      userId: targetUserId || 'vendor_demo_user',
-      role: 'VENDOR',
-      platform: 'android',
+    return res.status(404).json({
+      success: false,
+      message: 'No real registered FCM device tokens found for VENDOR.',
     });
-    tokens = [demoToken];
   }
 
   const result = await NotificationService.sendPush({
@@ -4732,16 +5155,12 @@ app.post('/api/notifications/test-driver', async (req: Request, res: Response) =
   const testTitle = title || 'New Trip Assigned: Guwahati → Siliguri 🚚';
   const testBody = body || 'Trip #TRP-8821. Vehicle: AS-01-EC-9942. Report to loading bay for digital LR verification.';
 
-  let tokens = NotificationService.getTokens({ role: 'DRIVER', userId: targetUserId });
+  const tokens = NotificationService.getTokens({ role: 'DRIVER', userId: targetUserId });
   if (tokens.length === 0) {
-    const demoToken = `fcm_driver_sample_${Date.now()}`;
-    NotificationService.registerToken({
-      pushToken: demoToken,
-      userId: targetUserId || 'driver_demo_user',
-      role: 'DRIVER',
-      platform: 'android',
+    return res.status(404).json({
+      success: false,
+      message: 'No real registered FCM device tokens found for DRIVER.',
     });
-    tokens = [demoToken];
   }
 
   const result = await NotificationService.sendPush({
@@ -5081,6 +5500,7 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
   try {
     const {
       vendorId,
+      mobile,
       requirementId,
       vehicleId,
       driverId,
@@ -5089,8 +5509,8 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
       remarks,
     } = req.body;
 
-    if (!vendorId || !requirementId) {
-      return res.status(400).json({ success: false, error: 'Transporter ID and Requirement ID are required.' });
+    if ((!vendorId && !mobile) || !requirementId) {
+      return res.status(400).json({ success: false, error: 'Transporter profile identifier and Requirement ID are required.' });
     }
 
     const rateNum = parseFloat(quotedRate);
@@ -5098,51 +5518,94 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
       return res.status(400).json({ success: false, error: 'Quoted rate must be at least ₹1,000.' });
     }
 
-    // 1. Resolve vendor company ID
-    let resolvedVendorCompId = vendorId;
-    let { data: vComp } = await supabase
-      .from('vendor_companies')
-      .select('id, vendor_name, status')
-      .eq('id', vendorId)
-      .maybeSingle();
+    await ensureAdminAuth();
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-    if (!vComp) {
-      // Check if vendorId is a vendor_code or mobile in vendor_users
-      const { data: vUser } = await supabase
-        .from('vendor_users')
-        .select('vendor_id')
-        .or(`mobile.eq.${vendorId},vendor_id.eq.${vendorId}`)
-        .limit(1)
+    // 1. Resolve vendor company ID safely (supports company UUID, vendor_users UUID, vendor_code, or mobile)
+    let resolvedVendorCompId = '';
+    let vComp: any = null;
+    const rawVendorId = String(vendorId || '').trim();
+
+    if (rawVendorId && UUID_RE.test(rawVendorId)) {
+      const compRes = await supabase
+        .from('vendor_companies')
+        .select('id, vendor_name, status')
+        .eq('id', rawVendorId)
         .maybeSingle();
-      if (vUser?.vendor_id) {
-        resolvedVendorCompId = vUser.vendor_id;
-        const compRes = await supabase
-          .from('vendor_companies')
-          .select('id, vendor_name, status')
-          .eq('id', resolvedVendorCompId)
+      vComp = compRes.data;
+      if (vComp?.id) resolvedVendorCompId = vComp.id;
+
+      // Fallback if UUID passed was vendor_users.id instead of vendor_companies.id
+      if (!vComp) {
+        const { data: vUserById } = await supabase
+          .from('vendor_users')
+          .select('vendor_id')
+          .eq('id', rawVendorId)
           .maybeSingle();
-        vComp = compRes.data;
+        if (vUserById?.vendor_id) {
+          const compRes2 = await supabase
+            .from('vendor_companies')
+            .select('id, vendor_name, status')
+            .eq('id', vUserById.vendor_id)
+            .maybeSingle();
+          vComp = compRes2.data;
+          if (vComp?.id) resolvedVendorCompId = vComp.id;
+        }
       }
     }
 
-    if (!vComp) {
-      // Fallback: search vendor_companies by vendor_code
+    if (!vComp && rawVendorId) {
       const { data: vByCode } = await supabase
         .from('vendor_companies')
         .select('id, vendor_name, status')
-        .eq('vendor_code', vendorId)
+        .eq('vendor_code', rawVendorId)
         .maybeSingle();
-      if (vByCode) {
+      if (vByCode?.id) {
         resolvedVendorCompId = vByCode.id;
         vComp = vByCode;
       }
     }
 
-    if (!vComp) {
+    // Mobile lookup (from explicit mobile param or phone-like vendorId)
+    const rawPhoneSource = String(mobile || (!UUID_RE.test(rawVendorId) ? rawVendorId : '')).trim();
+    const cleanVendorPhone = rawPhoneSource.replace(/[^0-9]/g, '').slice(-10);
+    if (!vComp && cleanVendorPhone.length === 10) {
+      const { data: vUser } = await supabase
+        .from('vendor_users')
+        .select('vendor_id')
+        .or(`mobile.eq.${cleanVendorPhone},mobile.eq.+91${cleanVendorPhone}`)
+        .limit(1)
+        .maybeSingle();
+      if (vUser?.vendor_id) {
+        const compRes = await supabase
+          .from('vendor_companies')
+          .select('id, vendor_name, status')
+          .eq('id', vUser.vendor_id)
+          .maybeSingle();
+        vComp = compRes.data;
+        if (vComp?.id) resolvedVendorCompId = vComp.id;
+      }
+
+      if (!vComp) {
+        const { data: vCompByPhone } = await supabase
+          .from('vendor_companies')
+          .select('id, vendor_name, status')
+          .or(`phone.eq.${cleanVendorPhone},contact_phone.eq.${cleanVendorPhone},phone.eq.+91${cleanVendorPhone},contact_phone.eq.+91${cleanVendorPhone}`)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (vCompByPhone?.id) {
+          resolvedVendorCompId = vCompByPhone.id;
+          vComp = vCompByPhone;
+        }
+      }
+    }
+
+    if (!vComp || !resolvedVendorCompId) {
       return res.status(404).json({ success: false, error: 'Transporter company profile not found in database.' });
     }
 
-    if (vComp.status !== 'APPROVED') {
+    if (vComp.status !== 'APPROVED' && vComp.status !== 'ACTIVE') {
       return res.status(403).json({
         success: false,
         error: 'Your transporter account is currently under compliance review. Quotation submission is enabled once approved by TRUCKS Admin.',
@@ -5212,23 +5675,34 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
     }
     // resolvedDriverId may be null — driver assignment is optional at quote stage
 
-    // 4. Verify requirement exists
+    // 4. Verify requirement exists & is open for quotations (requirements.id is TEXT, e.g. REQ-YYYYMMDD-####)
+    const reqKey = String(requirementId).trim();
     const { data: reqRecord } = await supabase
       .from('requirements')
       .select('id, status, pickup_address, destination_address')
-      .eq('id', requirementId)
+      .or(`id.eq.${reqKey},requirement_code.eq.${reqKey}`)
+      .limit(1)
       .maybeSingle();
 
     if (!reqRecord) {
       return res.status(404).json({ success: false, error: `Transport requirement ${requirementId} was not found.` });
     }
 
+    if (['BOOKED', 'CANCELLED', 'COMPLETED', 'EXPIRED'].includes((reqRecord.status || '').toUpperCase())) {
+      return res.status(400).json({
+        success: false,
+        error: `This requirement is already ${reqRecord.status} and is no longer accepting quotations.`,
+      });
+    }
+
+    const resolvedReqId = reqRecord.id;
+
     // 5. Find or create vendor_requests entry
     let vrId = '';
     const { data: existingVR } = await supabase
       .from('vendor_requests')
       .select('id, deadline_at, status')
-      .eq('requirement_id', requirementId)
+      .eq('requirement_id', resolvedReqId)
       .eq('vendor_id', resolvedVendorCompId)
       .maybeSingle();
 
@@ -5254,7 +5728,7 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
       const { data: newVR, error: vrErr } = await supabase
         .from('vendor_requests')
         .insert({
-          requirement_id: requirementId,
+          requirement_id: resolvedReqId,
           vendor_id: resolvedVendorCompId,
           deadline_at: new Date(Date.now() + 86400000 * 3).toISOString(),
           status: 'QUOTED',
@@ -5289,11 +5763,14 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
     const nextVersion = existingQuote ? (existingQuote.version || 1) + 1 : 1;
 
     // 7. Insert vendor quotation with backend service/admin privileges
-    // Note: quotation_code is not a column in vendor_quotations — use the auto-generated id as the quotation reference
     const canonicalQuotationCode = await generateDbTruckxId('QT');
+    const parsedTransitDays = parseInt(transitDays, 10) || 3;
     const insertPayload: Record<string, any> = {
       vendor_request_id: vrId,
       quoted_rate: rateNum,
+      transit_days: parsedTransitDays,
+      notes: remarks ? String(remarks).trim() : null,
+      valid_until: new Date(Date.now() + 86400000 * 3).toISOString(),
       version: nextVersion,
       is_locked: false,
       submitted_at: new Date().toISOString(),
@@ -5309,12 +5786,20 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
       .select('id, quotation_code')
       .single();
 
-    // Fallback if schema cache has not yet refreshed quotation_code column
-    if (vqErr && vqErr.message?.includes('quotation_code')) {
-      delete insertPayload.quotation_code;
+    // Fallback if schema cache has not yet refreshed optional columns
+    if (vqErr && (vqErr.message?.includes('quotation_code') || vqErr.message?.includes('transit_days') || vqErr.message?.includes('notes') || vqErr.message?.includes('valid_until'))) {
+      const minimalPayload: Record<string, any> = {
+        vendor_request_id: vrId,
+        quoted_rate: rateNum,
+        version: nextVersion,
+        is_locked: false,
+        submitted_at: new Date().toISOString(),
+      };
+      if (resolvedVehicleId) minimalPayload.vehicle_id = resolvedVehicleId;
+      if (resolvedDriverId) minimalPayload.driver_id = resolvedDriverId;
       const retryResult = await supabase
         .from('vendor_quotations')
-        .insert(insertPayload)
+        .insert(minimalPayload)
         .select('id')
         .single();
       vqData = retryResult.data;
@@ -5326,15 +5811,26 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
       return res.status(500).json({ success: false, error: vqErr?.message || 'Failed to insert vendor quotation.' });
     }
 
+    // 8. Synchronize requirement status so Admin Dashboard & Sourcing reflect quotation receipt immediately
+    const openStatuses = ['NEW_REQUIREMENT', 'UNDER_REVIEW', 'ASSIGNED', 'RFQ_SENT', 'SOURCING', 'POSTED', 'OPEN_FOR_BIDDING', 'APPROVED'];
+    if (openStatuses.includes((reqRecord.status || '').toUpperCase())) {
+      await supabase
+        .from('requirements')
+        .update({ status: 'QUOTED', updated_at: new Date().toISOString() })
+        .eq('id', resolvedReqId);
+    }
+
     console.log(`[VENDOR QUOTATION] Recorded bid ${canonicalQuotationCode} (${vqData.id}, v${nextVersion}) of ₹${rateNum} for req ${requirementId} by vendor ${vComp.vendor_name}`);
 
     return res.json({
       success: true,
-      quotationId: canonicalQuotationCode || vqData.id,
+      quotationId: vqData.quotation_code || canonicalQuotationCode || vqData.id,
       rawQuotationId: vqData.id,
-      quotationCode: canonicalQuotationCode,
+      quotationCode: vqData.quotation_code || canonicalQuotationCode,
+      vendorId: resolvedVendorCompId,
+      requirementId: resolvedReqId,
       quotedRate: rateNum,
-      transitDays: parseInt(transitDays, 10) || 3,
+      transitDays: parsedTransitDays,
       version: nextVersion,
       message: 'Quotation submitted successfully.',
     });
@@ -9769,7 +10265,7 @@ app.get('/api/finance/reconciliation', authenticateAdmin, async (req: Authentica
 
 // Start Server
 if (process.env.NODE_ENV !== 'test') {
-  const srv = app.listen(config.port, () => {
+  const srv = app.listen(config.port, '0.0.0.0', () => {
     console.log(`\n======================================================`);
     console.log(`🚀 TRUCKS Backend Service running on port ${config.port}`);
     console.log(`📡 Health Check: http://localhost:${config.port}/api/health`);
