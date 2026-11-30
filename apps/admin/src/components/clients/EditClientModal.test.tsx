@@ -13,7 +13,7 @@ describe("Edit Client Functionality - NECL Admin Panel", () => {
     "utf-8"
   );
   const cssCode = fs.readFileSync(
-    path.join(__dirname, "../../index.css"),
+    path.join(__dirname, "../../styles/index.css"),
     "utf-8"
   );
 

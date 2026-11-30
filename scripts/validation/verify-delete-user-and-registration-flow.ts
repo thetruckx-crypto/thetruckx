@@ -1,4 +1,4 @@
-import { supabase } from '../server/src/supabase';
+import { supabase } from '../../server/src/supabase';
 
 const BACKEND_URL = 'http://localhost:5000/api';
 

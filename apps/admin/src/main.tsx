@@ -1,8 +1,8 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
-import './theme.css';
-import './index.css';
+import './styles/theme.css';
+import './styles/index.css';
 
 interface ErrorBoundaryProps {
   children: ReactNode;

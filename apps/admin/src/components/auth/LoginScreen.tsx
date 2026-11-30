@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { supabase } from '../utils/supabase';
-import { BRANDING } from '../config/branding';
+import { supabase } from '../../utils/supabase';
+import { BRANDING } from '../../config/branding';
 import {
   MapPin,
   ShieldCheck,

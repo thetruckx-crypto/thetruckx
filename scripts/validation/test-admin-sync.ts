@@ -1,4 +1,4 @@
-import { supabase } from '../server/src/supabase';
+import { supabase } from '../../server/src/supabase';
 
 async function test() {
   console.log('Testing Supabase admin auth...');

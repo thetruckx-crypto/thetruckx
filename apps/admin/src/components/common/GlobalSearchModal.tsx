@@ -15,7 +15,7 @@ import {
   Navigation,
   DollarSign
 } from 'lucide-react';
-import { supabase } from '../utils/supabase';
+import { supabase } from '../../utils/supabase';
 
 export interface SearchEntity {
   id: string;

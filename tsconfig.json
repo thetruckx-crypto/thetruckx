@@ -6,8 +6,11 @@
     "lib": ["ES2022"],
     "types": ["node"],
     "baseUrl": ".",
+    "typeRoots": ["node_modules/@types", "server/node_modules/@types"],
     "paths": {
-      "@supabase/supabase-js": ["server/node_modules/@supabase/supabase-js"]
+      "@supabase/supabase-js": ["server/node_modules/@supabase/supabase-js"],
+      "jsonwebtoken": ["server/node_modules/@types/jsonwebtoken"],
+      "@react-native-async-storage/async-storage": ["apps/mobile/node_modules/@react-native-async-storage/async-storage"]
     },
     "strict": true,
     "esModuleInterop": true,

@@ -12,12 +12,12 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { ToastContainer } from './components/common/ToastContainer';
 import { setupForegroundNotificationListener } from './services/firebase';
-import { BrandLogo } from './components/BrandLogo';
-import { LoginScreen } from './components/LoginScreen';
-import { TwoFactorScreen } from './components/TwoFactorScreen';
-import { DashboardScreen } from './components/DashboardScreen';
-import { GlobalSearchModal } from './components/GlobalSearchModal';
-import { NotificationsDrawer } from './components/NotificationsDrawer';
+import { BrandLogo } from './components/common/BrandLogo';
+import { LoginScreen } from './components/auth/LoginScreen';
+import { TwoFactorScreen } from './components/auth/TwoFactorScreen';
+import { DashboardScreen } from './components/dashboard/DashboardScreen';
+import { GlobalSearchModal } from './components/common/GlobalSearchModal';
+import { NotificationsDrawer } from './components/common/NotificationsDrawer';
 import { getVehicles } from './services/vehicleService';
 
 // Lazy-loaded route modules for fast initial page load and optimized chunking

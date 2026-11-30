@@ -79,3 +79,7 @@ prisma/*.db
 coverage/
 .meta-panel-trigger
 meta.bat
+
+
+# Cleanup review (excluded from builds & repo)
+_cleanup_review/

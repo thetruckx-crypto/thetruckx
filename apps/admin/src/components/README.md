@@ -1,15 +1,20 @@
-# NECL Admin Panel Components Architecture
+# THE TRUCKX Admin Panel Components Architecture
 
-This directory houses all user interface modules, dialogs, directories, and data visualizers for the NECL Admin Panel.
+This directory houses all user interface modules, dialogs, directories, and data visualizers for THE TRUCKX Admin Panel.
 
 ---
 
 ## Directory Organization & Domain Responsibilities
 
-All components are strictly organized into 19 feature folders matching the core logistics business domains:
+All components are organized into 21 feature folders matching the core logistics business domains:
 
 ```text
 components/
+├── auth/              # Admin login, 2FA MFA verification & auth tests
+│   ├── LoginScreen.tsx
+│   ├── TwoFactorScreen.tsx
+│   └── LoginScreen.auth.test.tsx
+│
 ├── bookings/          # Shipment booking confirmations, allocation reviews & cancellations
 │   ├── BookingsModule.tsx
 │   └── BookingsModule.redesign.test.tsx
@@ -22,12 +27,20 @@ components/
 │   └── integration tests...
 │
 ├── common/            # Reusable UI primitives across admin modules
+│   ├── BrandLogo.tsx
+│   ├── DateRangePicker.tsx
 │   ├── DocumentPreviewModal.tsx
+│   ├── GlobalSearchModal.tsx
+│   ├── NotificationsDrawer.tsx
 │   ├── Skeleton.tsx
 │   └── ToastContainer.tsx
 │
 ├── communications/    # Internal operational messaging & urgent broadcast notices
 │   └── CommunicationsModule.tsx
+│
+├── dashboard/         # Executive KPI dashboard & live action queues
+│   ├── DashboardScreen.tsx
+│   └── DashboardScreen.test.tsx
 │
 ├── documents/         # Gate clearances, transit permits, e-way bills & compliance checks
 │   ├── DocumentClearanceModule.tsx

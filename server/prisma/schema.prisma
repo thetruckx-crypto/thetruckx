@@ -185,8 +185,8 @@ model VendorQuotation {
   submittedAt     DateTime      @default(now()) @map("submitted_at") @db.Timestamptz()
 
   vendorRequest   VendorRequest @relation(fields: [vendorRequestId], references: [id], onDelete: Cascade)
-  vehicle         Vehicle       @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
-  driver          Driver        @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  vehicle         Vehicle?      @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver          Driver?       @relation(fields: [driverId], references: [id], onDelete: Restrict)
 
   @@map("vendor_quotations")
 }

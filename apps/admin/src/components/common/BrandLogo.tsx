@@ -1,5 +1,5 @@
 import React from 'react';
-import { BRANDING } from '../config/branding';
+import { BRANDING } from '../../config/branding';
 
 interface BrandLogoProps {
   variant?: 'full' | 'mark';

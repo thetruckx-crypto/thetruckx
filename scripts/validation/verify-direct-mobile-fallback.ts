@@ -3,7 +3,7 @@
  * Simulates mobile app direct Supabase persistence when backend is offline or bypassed.
  */
 
-import { supabase } from '../server/src/supabase';
+import { supabase } from '../../server/src/supabase';
 
 async function testDirectMobileFallback() {
   console.log('\n--- Testing Mobile App Direct Supabase Fallback Operations ---');

@@ -14,7 +14,7 @@
  */
 
 import http from 'http';
-import jwt from '../../server/node_modules/jsonwebtoken';
+import jwt from 'jsonwebtoken';
 import app from '../../server/src/index';
 import { supabase } from '../../server/src/supabase';
 import { config } from '../../server/src/config';

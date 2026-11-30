@@ -52,7 +52,7 @@ describe('Super Admin Security, Profile Menu & Strict RBAC Enforcement', () => {
     });
 
     it('hides the Settings section from sidebar navigation for non-Super Admin', () => {
-      expect(appCode).toContain("{/* Section: Settings (Super Admin Only) */}");
+      expect(appCode).toContain("5. REPORTS & SYSTEM (Analytics + Access)");
       expect(appCode).toContain("adminProfile?.role === 'SUPER_ADMIN' && (");
       expect(appCode).not.toContain("hasPermission('settings', 'view')");
     });

@@ -14,12 +14,12 @@ describe('LoginScreen & TwoFactorScreen - Hardened Authentication & Role Separat
   );
 
   const appCode = fs.readFileSync(
-    path.join(__dirname, '..', 'App.tsx'),
+    path.join(__dirname, '../..', 'App.tsx'),
     'utf-8'
   );
 
   const authContextCode = fs.readFileSync(
-    path.join(__dirname, '..', 'context', 'AuthContext.tsx'),
+    path.join(__dirname, '../..', 'context', 'AuthContext.tsx'),
     'utf-8'
   );
 

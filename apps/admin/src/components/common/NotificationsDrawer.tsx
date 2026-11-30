@@ -22,10 +22,10 @@ import {
   ExternalLink,
   BellRing
 } from 'lucide-react';
-import { supabase, ensureAdminSession } from '../utils/supabase';
-import { requestWebPushPermission } from '../services/firebase';
-import { formatDisplayId } from '../utils/idGenerator';
-import { useToast } from '../context/ToastContext';
+import { supabase, ensureAdminSession } from '../../utils/supabase';
+import { requestWebPushPermission } from '../../services/firebase';
+import { formatDisplayId } from '../../utils/idGenerator';
+import { useToast } from '../../context/ToastContext';
 
 export interface NotificationItem {
   id: string;

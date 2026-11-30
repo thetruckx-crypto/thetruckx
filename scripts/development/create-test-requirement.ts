@@ -4,7 +4,7 @@
  * and Admin PricingModule.
  */
 
-import { supabase } from '../server/src/supabase';
+import { supabase } from '../../server/src/supabase';
 
 async function createTestRequirement() {
   console.log('========================================================================');

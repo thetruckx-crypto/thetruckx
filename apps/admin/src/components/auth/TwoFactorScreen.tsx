@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { BrandLogo } from './BrandLogo';
-import { BRANDING } from '../config/branding';
-import { supabase } from '../utils/supabase';
+import { BrandLogo } from '../common/BrandLogo';
+import { BRANDING } from '../../config/branding';
+import { supabase } from '../../utils/supabase';
 
 import {
   MapPin,

@@ -4,7 +4,7 @@ import path from 'path';
 
 describe('Admin Dashboard Dynamic Real-time Database Audit & Integration', () => {
   const dashboardPath = path.resolve(__dirname, 'DashboardScreen.tsx');
-  const serverIndexPath = path.resolve(__dirname, '../../../../server/src/index.ts');
+  const serverIndexPath = path.resolve(__dirname, '../../../../../server/src/index.ts');
 
   const dashboardCode = fs.readFileSync(dashboardPath, 'utf-8');
   const serverCode = fs.readFileSync(serverIndexPath, 'utf-8');

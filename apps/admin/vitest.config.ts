@@ -8,5 +8,6 @@ export default defineConfig({
     globals: true,
     testTimeout: 15000,
     setupFiles: ['./src/test-setup.ts'],
+    exclude: ['**/node_modules/**', '**/dist/**', '**/_cleanup_review/**'],
   },
 });

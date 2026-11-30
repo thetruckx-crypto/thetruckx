@@ -20,9 +20,9 @@ import {
   BarChart3,
   Receipt,
 } from 'lucide-react';
-import { supabase, ensureAdminSession } from '../utils/supabase';
-import { useAuth } from '../context/AuthContext';
-import { DateRangePicker } from './DateRangePicker';
+import { supabase, ensureAdminSession } from '../../utils/supabase';
+import { useAuth } from '../../context/AuthContext';
+import { DateRangePicker } from '../common/DateRangePicker';
 
 interface DashboardScreenProps {
   onOpenSearch: () => void;
