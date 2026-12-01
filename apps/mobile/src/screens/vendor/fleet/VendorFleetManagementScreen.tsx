@@ -228,9 +228,9 @@ export const VendorFleetManagementScreen: React.FC<VendorFleetManagementScreenPr
         );
         setShowAddModal(false);
         resetForm();
-        loadVehicles();
+        await loadVehicles();
       } else {
-        Alert.alert('Registration Error', 'Failed to register vehicle. Please try again.');
+        Alert.alert('Registration Error', res.error || 'Failed to register vehicle. Please try again.');
       }
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Could not register vehicle.');

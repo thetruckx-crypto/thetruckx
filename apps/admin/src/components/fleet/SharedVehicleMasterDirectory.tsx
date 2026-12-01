@@ -1543,17 +1543,28 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
           </div>
         </div>
 
-        <div className="client-mgmt-header-actions">
+        <div className="client-mgmt-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {onNavigateToAddVehicle && (
+            <button
+              className="btn-header-primary-orange"
+              onClick={onNavigateToAddVehicle}
+              id="btn-register-vehicle"
+              style={{ height: 40, padding: '0 20px', fontWeight: 700, boxShadow: '0 2px 8px rgba(240, 90, 34, 0.25)' }}
+            >
+              <Plus size={16} strokeWidth={2.5} />
+              <span>+ Add Vehicle</span>
+            </button>
+          )}
+
           <button
-            onClick={handleRefresh}
+            onClick={() => onNavigateToCompliance ? onNavigateToCompliance() : onNavigateToVerification('')}
             className="btn-header-secondary"
-            title="Refresh records from database"
-            aria-label="Refresh records"
-            disabled={refreshing || loading}
-            id="btn-refresh-vehicles"
+            title="Centralized Vehicle Compliance Workspace"
+            id="btn-compliance-workspace"
+            style={{ height: 40 }}
           >
-            <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
-            <span>Refresh</span>
+            <ShieldCheck size={15} />
+            <span>Compliance Workspace</span>
           </button>
 
           <button
@@ -1562,31 +1573,24 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
             title="Export filtered vehicle directory to CSV"
             aria-label="Export CSV"
             id="btn-export-vehicles"
+            style={{ height: 40 }}
           >
             <Download size={15} />
             <span>Export</span>
           </button>
 
           <button
-            onClick={() => onNavigateToCompliance ? onNavigateToCompliance() : onNavigateToVerification('')}
+            onClick={handleRefresh}
             className="btn-header-secondary"
-            title="Centralized Vehicle Compliance Workspace"
-            id="btn-compliance-workspace"
+            title="Refresh records from database"
+            aria-label="Refresh records"
+            disabled={refreshing || loading}
+            id="btn-refresh-vehicles"
+            style={{ height: 40 }}
           >
-            <ShieldCheck size={15} />
-            <span>Compliance Workspace</span>
+            <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
+            <span>Refresh</span>
           </button>
-
-          {onNavigateToAddVehicle && (
-            <button
-              className="btn-header-primary-orange"
-              onClick={onNavigateToAddVehicle}
-              id="btn-register-vehicle"
-            >
-              <Plus size={16} />
-              <span>+ Add Vehicle</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -1860,7 +1864,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
       )}
 
       {/* 4. Tabs & Action Sub-bar */}
-      <div className="table-sub-bar">
+      <div className="table-sub-bar" style={{ alignItems: 'center', gap: 12 }}>
         <div className="status-tabs-list" role="tablist">
           <button
             role="tab"
@@ -1871,6 +1875,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               setPage(1);
             }}
             className={`status-tab-btn ${activeTab === 'ALL' && statusFilter === 'ALL' ? 'active-tab' : ''}`}
+            style={activeTab === 'ALL' && statusFilter === 'ALL' ? { background: '#F05A22', color: '#FFFFFF', borderColor: '#F05A22' } : undefined}
           >
             All Vehicles ({stats.totalVehicles})
           </button>
@@ -1883,6 +1888,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               setPage(1);
             }}
             className={`status-tab-btn ${activeTab === 'PENDING' ? 'active-tab' : ''}`}
+            style={activeTab === 'PENDING' ? { background: '#D97706', color: '#FFFFFF', borderColor: '#D97706' } : undefined}
           >
             Pending Verification ({stats.pendingVerification})
           </button>
@@ -1895,6 +1901,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               setPage(1);
             }}
             className={`status-tab-btn ${activeTab === 'VERIFIED' ? 'active-tab' : ''}`}
+            style={activeTab === 'VERIFIED' ? { background: '#059669', color: '#FFFFFF', borderColor: '#059669' } : undefined}
           >
             Verified ({stats.verifiedVehicles})
           </button>
@@ -1907,6 +1914,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               setPage(1);
             }}
             className={`status-tab-btn ${activeTab === 'REJECTED' ? 'active-tab' : ''}`}
+            style={activeTab === 'REJECTED' ? { background: '#DC2626', color: '#FFFFFF', borderColor: '#DC2626' } : undefined}
           >
             Rejected ({stats.rejectedVehicles})
           </button>
@@ -1991,12 +1999,6 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               </div>
             )}
           </div>
-
-          {/* Export Button */}
-          <button onClick={handleExportCSV} className="btn-action-outline" title="Export current list to CSV">
-            <Download size={14} />
-            <span>Export</span>
-          </button>
         </div>
       </div>
 
@@ -2068,26 +2070,37 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
             </button>
           </div>
         ) : vehicles.length === 0 ? (
-          <div className="p-16 text-center">
-            <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4 text-slate-400">
+          <div style={{ padding: '64px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
+            <div style={{ width: 68, height: 68, borderRadius: 18, background: '#FFF7ED', border: '1px solid #FED7AA', color: '#F05A22', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
               <Truck size={32} />
             </div>
-            <h3 className="text-lg font-bold text-slate-800 mb-1">No vehicles found</h3>
-            <p className="text-slate-500 text-sm max-w-md mx-auto mb-5">
+            <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0F172A', marginBottom: 6 }}>
               {searchQuery || categoryFilter !== 'ALL' || statusFilter !== 'ALL' || bodyTypeFilter !== 'ALL' || ownershipFilter !== 'ALL'
-                ? 'No vehicle records matched your filter criteria. Try resetting filters.'
-                : 'Vehicles registered by vendors will automatically appear here for verification and fleet management.'}
+                ? 'No Vehicles Match Your Filters'
+                : 'No Vehicles Registered Yet'}
+            </h3>
+            <p style={{ fontSize: 13.5, color: '#64748B', maxWidth: 460, lineHeight: 1.55, marginBottom: 20 }}>
+              {searchQuery || categoryFilter !== 'ALL' || statusFilter !== 'ALL' || bodyTypeFilter !== 'ALL' || ownershipFilter !== 'ALL'
+                ? 'No vehicle records matched your search or filter criteria. Clear filters to view all vehicles.'
+                : 'Vehicles registered by vendors or added by operations appear here for document compliance and verification.'}
             </p>
-            {searchQuery || categoryFilter !== 'ALL' || statusFilter !== 'ALL' || bodyTypeFilter !== 'ALL' || ownershipFilter !== 'ALL' ? (
-              <button onClick={handleResetFilters} className="btn-filter-reset" style={{ margin: '0 auto' }}>
-                Clear Filters
-              </button>
-            ) : onNavigateToAddVehicle ? (
-              <button onClick={onNavigateToAddVehicle} className="btn-header-primary-orange" style={{ margin: '0 auto' }}>
-                <Plus size={16} />
-                <span>+ Register Vehicle</span>
-              </button>
-            ) : null}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+              {onNavigateToAddVehicle && (
+                <button
+                  onClick={onNavigateToAddVehicle}
+                  className="btn-header-primary-orange"
+                  style={{ height: 40, padding: '0 20px', fontWeight: 700, boxShadow: '0 2px 8px rgba(240, 90, 34, 0.25)' }}
+                >
+                  <Plus size={16} strokeWidth={2.5} />
+                  <span>+ Add Vehicle</span>
+                </button>
+              )}
+              {(searchQuery || categoryFilter !== 'ALL' || statusFilter !== 'ALL' || bodyTypeFilter !== 'ALL' || ownershipFilter !== 'ALL') && (
+                <button onClick={handleResetFilters} className="btn-filter-reset" style={{ height: 40 }}>
+                  Clear Filters
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <>

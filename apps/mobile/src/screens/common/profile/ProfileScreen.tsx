@@ -99,18 +99,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const clientId =
     session?.clientCode ||
-    session?.clientId ||
-    formatDisplayId('CL', session?.userId, session?.createdAt);
+    formatDisplayId('CL', session?.clientId || session?.userId, session?.createdAt);
 
   const vendorId =
     session?.vendorCode ||
-    session?.vendorId ||
-    formatDisplayId('VE', session?.userId, session?.createdAt);
+    formatDisplayId('VD', session?.vendorId || session?.userId, session?.createdAt);
 
   const driverId =
     session?.driverCode ||
-    session?.driverId ||
-    formatDisplayId('DR', session?.userId, session?.createdAt);
+    formatDisplayId('DR', session?.driverId || session?.userId, session?.createdAt);
 
   const roleLabelMap = {
     CLIENT: 'Client',

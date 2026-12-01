@@ -19,6 +19,7 @@ import { DashboardScreen } from './components/dashboard/DashboardScreen';
 import { GlobalSearchModal } from './components/common/GlobalSearchModal';
 import { NotificationsDrawer } from './components/common/NotificationsDrawer';
 import { getVehicles } from './services/vehicleService';
+import { getPreTripClearanceActionCount } from './utils/preTripClearance';
 
 // Lazy-loaded route modules for fast initial page load and optimized chunking
 const ClientDirectory = React.lazy(() => import('./components/clients/ClientDirectory').then(m => ({ default: m.ClientDirectory })));
@@ -556,7 +557,7 @@ function AdminShell() {
       const next = !prev;
       try {
         localStorage.setItem('thetruckx_admin_sidebar_collapsed', String(next));
-      } catch {}
+      } catch { }
       return next;
     });
   };
@@ -658,7 +659,7 @@ function AdminShell() {
         { count: reqCount },
         { count: quotCount },
         { count: bokCount },
-        { count: docCount },
+        docCount,
         { count: podCount },
         { count: payCount },
         { count: driverCount },
@@ -670,7 +671,7 @@ function AdminShell() {
         supabase.from('requirements').select('id', { count: 'exact', head: true }).in('status', ['UNDER_REVIEW', 'NEW_REQUIREMENT', 'PENDING']),
         supabase.from('vendor_requests').select('id', { count: 'exact', head: true }).eq('status', 'PENDING'),
         supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('booking_status', 'PENDING_CONFIRMATION'),
-        supabase.from('documents').select('id', { count: 'exact', head: true }).eq('verification_status', 'PENDING'),
+        getPreTripClearanceActionCount(),
         supabase.from('documents').select('id', { count: 'exact', head: true }).in('document_type', ['POD', 'POD_LR']).eq('verification_status', 'PENDING'),
         supabase.from('bookings').select('id', { count: 'exact', head: true }).in('payment_status', ['PAYMENT_PENDING', 'PARTIALLY_PAID']),
         supabase.from('drivers').select('id', { count: 'exact', head: true }).or('status.eq.PENDING,status.eq.PENDING_APPROVAL,verification_status.eq.PENDING'),
@@ -684,7 +685,7 @@ function AdminShell() {
         requirements: reqCount || 0,
         quotations: quotCount || 0,
         bookings: bokCount || 0,
-        documents: docCount || 0,
+        documents: typeof docCount === 'number' ? docCount : 0,
         pod: podCount || 0,
         payments: payCount || 0,
         drivers: driverCount || 0,
@@ -702,7 +703,7 @@ function AdminShell() {
       try {
         const stored = localStorage.getItem('necl_read_notifications_v1');
         if (stored) readIds = new Set(JSON.parse(stored));
-      } catch {}
+      } catch { }
 
       const totalPending =
         (counts.requirements || 0) +
@@ -743,6 +744,8 @@ function AdminShell() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_companies' }, () => refreshBadges())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'client_companies' }, () => refreshBadges())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => refreshBadges())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => refreshBadges())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicles' }, () => refreshBadges())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_requests' }, () => refreshBadges())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'exceptions' }, () => refreshBadges())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages' }, () => refreshBadges())
@@ -1031,24 +1034,24 @@ function AdminShell() {
             hasPermission('pricing', 'view') ||
             hasPermission('bookings', 'view') ||
             hasPermission('payments', 'view')) && (
-            <div className="nav-section-group">
-              {renderSectionHeader('client', 'DEMAND & BOOKINGS', '2')}
-              {(!collapsedSections.client || (desktopCollapsed && !isSmallScreen)) && (
-                <>
-                  {hasPermission('clients', 'view') &&
-                    renderNavItem('clients', '/admin/clients', 'Clients', Users, navBadges.clients)}
-                  {hasPermission('requirements', 'view') &&
-                    renderNavItem('requirements', '/admin/requirements', 'Requirements & RFQs', FileSpreadsheet, navBadges.requirements)}
-                  {(hasPermission('pricing', 'view') || hasPermission('quotations', 'view')) &&
-                    renderNavItem('client-quotations', '/admin/pricing', 'Quotations & Pricing', Receipt)}
-                  {hasPermission('bookings', 'view') &&
-                    renderNavItem('bookings', '/admin/bookings', 'Bookings & Trips', CalendarCheck, navBadges.bookings)}
-                  {hasPermission('payments', 'view') &&
-                    renderNavItem('client-payments', '/admin/payments?tab=client', 'Client Payments', IndianRupee, navBadges.payments)}
-                </>
-              )}
-            </div>
-          )}
+              <div className="nav-section-group">
+                {renderSectionHeader('client', 'DEMAND & BOOKINGS', '2')}
+                {(!collapsedSections.client || (desktopCollapsed && !isSmallScreen)) && (
+                  <>
+                    {hasPermission('clients', 'view') &&
+                      renderNavItem('clients', '/admin/clients', 'Clients', Users, navBadges.clients)}
+                    {hasPermission('requirements', 'view') &&
+                      renderNavItem('requirements', '/admin/requirements', 'Requirements & RFQs', FileSpreadsheet, navBadges.requirements)}
+                    {(hasPermission('pricing', 'view') || hasPermission('quotations', 'view')) &&
+                      renderNavItem('client-quotations', '/admin/pricing', 'Quotations & Pricing', Receipt)}
+                    {hasPermission('bookings', 'view') &&
+                      renderNavItem('bookings', '/admin/bookings', 'Bookings & Trips', CalendarCheck, navBadges.bookings)}
+                    {hasPermission('payments', 'view') &&
+                      renderNavItem('client-payments', '/admin/payments?tab=client', 'Client Payments', IndianRupee, navBadges.payments)}
+                  </>
+                )}
+              </div>
+            )}
 
           {/* ══════════════════════════════════════════════════════════════════════════
               3. SUPPLY & VERIFICATION (Vendors -> Docs -> Fleet -> Drivers -> Settlements)
@@ -1058,28 +1061,28 @@ function AdminShell() {
             hasPermission('fleet', 'view') ||
             hasPermission('drivers', 'view') ||
             hasPermission('payments', 'view')) && (
-            <div className="nav-section-group">
-              {renderSectionHeader('vendor', 'SUPPLY & VERIFICATION', '3')}
-              {(!collapsedSections.vendor || (desktopCollapsed && !isSmallScreen)) && (
-                <>
-                  {hasPermission('vendors', 'view') &&
-                    renderNavItem('vendors', '/admin/vendors', 'Vendors', Building2, navBadges.vendors)}
-                  {hasPermission('vendors', 'view') &&
-                    renderNavItem('vendor-docs', '/admin/vendors/document-approvals', 'Document Verification', ShieldCheck)}
-                  {hasPermission('vendors', 'view') &&
-                    renderNavItem('vendor-verification', '/admin/vendors/verification-requests', 'Vendor Onboarding', UserCheck, navBadges.vendors)}
-                  {hasPermission('quotations', 'view') &&
-                    renderNavItem('sourcing-rfq', '/admin/quotations?tab=rfq', 'Sourcing & Quotes', Layers, navBadges.quotations)}
-                  {hasPermission('fleet', 'view') &&
-                    renderNavItem('fleet', '/admin/fleet', 'Vehicles', Truck)}
-                  {hasPermission('drivers', 'view') &&
-                    renderNavItem('drivers', '/admin/drivers', 'Drivers', Users, navBadges.drivers)}
-                  {hasPermission('payments', 'view') &&
-                    renderNavItem('vendor-payments', '/admin/payments?tab=vendor', 'Vendor Settlements', IndianRupee)}
-                </>
-              )}
-            </div>
-          )}
+              <div className="nav-section-group">
+                {renderSectionHeader('vendor', 'SUPPLY & VERIFICATION', '3')}
+                {(!collapsedSections.vendor || (desktopCollapsed && !isSmallScreen)) && (
+                  <>
+                    {hasPermission('vendors', 'view') &&
+                      renderNavItem('vendors', '/admin/vendors', 'Vendors', Building2, navBadges.vendors)}
+                    {hasPermission('vendors', 'view') &&
+                      renderNavItem('vendor-docs', '/admin/vendors/document-approvals', 'Document Verification', ShieldCheck)}
+                    {hasPermission('vendors', 'view') &&
+                      renderNavItem('vendor-verification', '/admin/vendors/verification-requests', 'Vendor Onboarding', UserCheck, navBadges.vendors)}
+                    {hasPermission('quotations', 'view') &&
+                      renderNavItem('sourcing-rfq', '/admin/quotations?tab=rfq', 'Sourcing & Quotes', Layers, navBadges.quotations)}
+                    {hasPermission('fleet', 'view') &&
+                      renderNavItem('fleet', '/admin/fleet', 'Vehicles', Truck)}
+                    {hasPermission('drivers', 'view') &&
+                      renderNavItem('drivers', '/admin/drivers', 'Drivers', Users, navBadges.drivers)}
+                    {hasPermission('payments', 'view') &&
+                      renderNavItem('vendor-payments', '/admin/payments?tab=vendor', 'Vendor Settlements', IndianRupee)}
+                  </>
+                )}
+              </div>
+            )}
 
           {/* ══════════════════════════════════════════════════════════════════════════
               4. TRIP EXECUTION (Clearance -> Tracking -> Weighbridge -> POD -> Exceptions)
@@ -1089,24 +1092,24 @@ function AdminShell() {
             hasPermission('weighbridge', 'view') ||
             hasPermission('pod', 'view') ||
             hasPermission('communications', 'view')) && (
-            <div className="nav-section-group">
-              {renderSectionHeader('operations', 'TRIP EXECUTION', '4')}
-              {(!collapsedSections.operations || (desktopCollapsed && !isSmallScreen)) && (
-                <>
-                  {hasPermission('documents', 'view') &&
-                    renderNavItem('documents', '/admin/documents', 'Pre-Trip Clearance', ShieldCheck, navBadges.documents)}
-                  {hasPermission('tracking', 'view') &&
-                    renderNavItem('tracking', '/admin/tracking', 'Trip Tracking', Compass)}
-                  {hasPermission('weighbridge', 'view') &&
-                    renderNavItem('weighbridge', '/admin/weighbridge', 'Weighbridge & Bills', Scale)}
-                  {hasPermission('pod', 'view') &&
-                    renderNavItem('pod', '/admin/pod', 'POD & Closure', CheckSquare, navBadges.pod)}
-                  {hasPermission('communications', 'view') &&
-                    renderNavItem('communications', '/admin/communications', 'Communications', MessageSquare, unreadChatCount)}
-                </>
-              )}
-            </div>
-          )}
+              <div className="nav-section-group">
+                {renderSectionHeader('operations', 'TRIP EXECUTION', '4')}
+                {(!collapsedSections.operations || (desktopCollapsed && !isSmallScreen)) && (
+                  <>
+                    {hasPermission('documents', 'view') &&
+                      renderNavItem('documents', '/admin/documents', 'Pre-Trip Clearance', ShieldCheck, navBadges.documents)}
+                    {hasPermission('tracking', 'view') &&
+                      renderNavItem('tracking', '/admin/tracking', 'Trip Tracking', Compass)}
+                    {hasPermission('weighbridge', 'view') &&
+                      renderNavItem('weighbridge', '/admin/weighbridge', 'Weighbridge & Bills', Scale)}
+                    {hasPermission('pod', 'view') &&
+                      renderNavItem('pod', '/admin/pod', 'POD & Closure', CheckSquare, navBadges.pod)}
+                    {hasPermission('communications', 'view') &&
+                      renderNavItem('communications', '/admin/communications', 'Communications', MessageSquare, unreadChatCount)}
+                  </>
+                )}
+              </div>
+            )}
 
           {/* ══════════════════════════════════════════════════════════════════════════
               5. REPORTS & SYSTEM (Analytics + Access)
@@ -1189,8 +1192,8 @@ function AdminShell() {
               className="topbar-icon-btn"
               title="Toggle Fullscreen"
               onClick={() => {
-                if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
-                else document.exitFullscreen().catch(() => {});
+                if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => { });
+                else document.exitFullscreen().catch(() => { });
               }}
             >
               <Maximize2 size={18} />
@@ -1241,338 +1244,338 @@ function AdminShell() {
                 <Route index element={<Navigate to="/admin/dashboard" replace />} />
                 <Route path="" element={<Navigate to="/admin/dashboard" replace />} />
                 <Route path="dashboard" element={
-                <RequirePermission module="dashboard">
-                  <DashboardScreen
-                    onOpenSearch={() => setIsSearchOpen(true)}
-                    onOpenNotifications={() => setIsNotifOpen(true)}
-                    onQuickAction={(action) => {
-                      const map: Record<string, string> = {
-                        requirement: '/admin/requirements/new',
-                        booking: '/admin/bookings/new',
-                        client: '/admin/clients/new',
-                        vendor: '/admin/vendors/new',
-                        fleet: '/admin/fleet',
-                        driver: '/admin/drivers?action=create',
-                        pricing: '/admin/pricing?action=create',
-                        reports: '/admin/reports',
-                      };
-                      if (map[action]) navigate(map[action]);
-                    }}
-                    onNavigateSection={(section) => {
-                      if (section.startsWith('/')) {
-                        navigate(section);
-                      } else {
-                        navigate(`/admin/${section}`);
-                      }
-                    }}
-                  />
-                </RequirePermission>
-              } />
-
-              <Route path="clients" element={
-                <RequirePermission module="clients">
-                  <ClientDirectory
-                    onNavigateToCreate={(draftId) => navigate(draftId ? `/admin/clients/new?draftId=${draftId}` : '/admin/clients/new')}
-                    onNavigateToProfile={(id) => navigate(`/admin/clients/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="clients/new" element={
-                <RequirePermission module="clients" action="create">
-                  <CreateClient
-                    onBack={() => navigate('/admin/clients')}
-                    onCreated={(id) => navigate(`/admin/clients/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="clients/:id" element={
-                <RequirePermission module="clients">
-                  <ClientProfileRoute />
-                </RequirePermission>
-              } />
-
-              <Route path="vendors" element={
-                <RequirePermission module="vendors">
-                  <VendorDirectoryRoute />
-                </RequirePermission>
-              } />
-              <Route path="vendors/new" element={
-                <RequirePermission module="vendors" action="create">
-                  <InviteVendor
-                    onBack={() => navigate('/admin/vendors')}
-                    onInvited={(id) => navigate(`/admin/vendors/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="vendors/verification-requests" element={
-                <RequirePermission module="vendors">
-                  <VendorVerificationRequestsRoute />
-                </RequirePermission>
-              } />
-              <Route path="vendors/document-approvals" element={
-                <RequirePermission module="vendors">
-                  <VendorDocumentApprovalsRoute />
-                </RequirePermission>
-              } />
-              <Route path="vendors/:id" element={
-                <RequirePermission module="vendors">
-                  <VendorProfileRoute userRole={adminProfile?.role ?? 'ADMIN'} />
-                </RequirePermission>
-              } />
-              <Route path="vendors/:id/edit" element={
-                <RequirePermission module="vendors">
-                  <VendorProfileRoute userRole={adminProfile?.role ?? 'ADMIN'} initialEdit={true} />
-                </RequirePermission>
-              } />
-
-              {/* Fleet Routes */}
-              <Route path="fleet" element={
-                <RequirePermission module="fleet">
-                  <SharedVehicleMasterDirectory
-                    onNavigateToVerification={(id) => navigate(`/admin/fleet/verification/${id}`)}
-                    onNavigateToAddVehicle={() => navigate('/admin/fleet/new')}
-                    onNavigateToVendorProfile={(id) => navigate(`/admin/vendors/${id}`)}
-                    onNavigateToDriverProfile={(_id) => navigate('/admin/drivers')}
-                    onNavigateToCompliance={() => navigate('/admin/fleet/compliance')}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="fleet/new" element={
-                <RequirePermission module="fleet" action="create">
-                  <CreateSharedVehicle
-                    onBack={() => navigate('/admin/fleet')}
-                    onCreated={(id) => navigate(`/admin/fleet/verification/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="fleet/verification" element={
-                <RequirePermission module="fleet">
-                  <VehicleVerificationRoute />
-                </RequirePermission>
-              } />
-              <Route path="fleet/verification/:id" element={
-                <RequirePermission module="fleet">
-                  <VehicleVerificationRoute />
-                </RequirePermission>
-              } />
-              <Route path="fleet/compliance" element={
-                <RequirePermission module="fleet">
-                  <VehicleVerificationRoute />
-                </RequirePermission>
-              } />
-              <Route path="fleet/tie-up-approval" element={
-                <RequirePermission module="fleet">
-                  <VendorVehicleTieupApproval
-                    onNavigateToVehicleDirectory={() => navigate('/admin/fleet')}
-                    onNavigateToVehicleVerification={(id) => navigate(`/admin/fleet/verification/${id}`)}
-                    onNavigateToVendorProfile={(id) => navigate(`/admin/vendors/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-
-              {/* Driver Management Route */}
-              <Route path="drivers" element={
-                <RequirePermission module="drivers">
-                  <DriverVerificationQueue
-                    onAuditDriver={(_id) => {}}
-                    onNavigateToVendorProfile={(id) => navigate(`/admin/vendors/${id}`)}
-                    onNavigateToVehicleDirectory={() => navigate('/admin/fleet')}
-                  />
-                </RequirePermission>
-              } />
-
-              {/* Pricing & Quotes Module */}
-              <Route path="pricing" element={
-                <RequirePermission module="pricing">
-                  <PricingModule onNavigateToRequirement={(id) => navigate(`/admin/requirements/${id}`)} />
-                </RequirePermission>
-              } />
-
-              {/* Requirements Module */}
-              <Route path="requirements" element={
-                <RequirePermission module="requirements">
-                  <RequirementsModule 
-                    onNavigateToDetail={(id) => navigate(`/admin/requirements/${id}`)}
-                    onNavigateToCreate={() => navigate(`/admin/requirements/new`)}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="requirements/new" element={
-                <RequirePermission module="requirements" action="create">
-                  <CreateRequirement
-                    onBack={() => navigate('/admin/requirements')}
-                    onCreated={(id) => navigate(`/admin/requirements/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="requirements/:id" element={
-                <RequirePermission module="requirements">
-                  <RequirementsModule 
-                    onNavigateToDetail={(id) => navigate(`/admin/requirements/${id}`)}
-                    onNavigateToCreate={() => navigate(`/admin/requirements/new`)}
-                  />
-                </RequirePermission>
-              } />
-
-              {/* Quotations Module */}
-              <Route path="quotations" element={
-                <RequirePermission module="quotations">
-                  <QuotationsModule 
-                    onNavigateToComparison={(id) => navigate(`/admin/quotations/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="quotations/:id" element={
-                <RequirePermission module="quotations">
-                  <QuotationsModule 
-                    onNavigateToComparison={(id) => navigate(`/admin/quotations/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-
-              {/* Dedicated Vendor Quotations Module */}
-              <Route path="vendor-quotations" element={
-                <RequirePermission module="quotations">
-                  <VendorQuotationsModule />
-                </RequirePermission>
-              } />
-
-              {/* Sourcing & RFQ Alias */}
-              <Route path="sourcing-rfq" element={
-                <RequirePermission module="quotations">
-                  <QuotationsModule 
-                    onNavigateToComparison={(id) => navigate(`/admin/quotations/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-
-              {/* Bookings Module */}
-              <Route path="bookings" element={
-                <RequirePermission module="bookings">
-                  <BookingsModule 
-                    onNavigateToDetail={(id) => navigate(`/admin/bookings/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="bookings/new" element={
-                <RequirePermission module="bookings" action="create">
-                  <CreateBooking
-                    onBack={() => navigate('/admin/bookings')}
-                    onCreated={(id) => navigate(`/admin/bookings/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="bookings/:id" element={
-                <RequirePermission module="bookings">
-                  <BookingsModule 
-                    onNavigateToDetail={(id) => navigate(`/admin/bookings/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-
-              {/* Documents Clearance Module */}
-              <Route path="documents" element={
-                <RequirePermission module="documents">
-                  <DocumentClearanceModule 
-                    onNavigateToTrip={(id) => navigate(`/admin/documents/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-              <Route path="documents/:id" element={
-                <RequirePermission module="documents">
-                  <DocumentClearanceModule 
-                    onNavigateToTrip={(id) => navigate(`/admin/documents/${id}`)}
-                  />
-                </RequirePermission>
-              } />
-
-              {/* Tracking Module */}
-              <Route path="tracking" element={
-                <RequirePermission module="tracking">
-                  <TrackingModule onNavigateToTripDetail={(id) => navigate(`/admin/tracking/${id}`)} />
-                </RequirePermission>
-              } />
-              <Route path="tracking/:tripId" element={
-                <RequirePermission module="tracking">
-                  <TripDetailView />
-                </RequirePermission>
-              } />
-
-              {/* Weighbridge Module */}
-              <Route path="weighbridge" element={
-                <RequirePermission module="weighbridge">
-                  <WeighbridgeModule />
-                </RequirePermission>
-              } />
-
-              {/* POD Module */}
-              <Route path="pod" element={
-                <RequirePermission module="pod">
-                  <PODModule />
-                </RequirePermission>
-              } />
-
-              {/* Payments Module */}
-              <Route path="payments" element={
-                <RequirePermission module="payments">
-                  <PaymentsModule />
-                </RequirePermission>
-              } />
-              <Route path="payments/:bookingId/history" element={
-                <RequirePermission module="payments">
-                  <PaymentHistoryView />
-                </RequirePermission>
-              } />
-
-              {/* Exceptions Module */}
-              <Route path="exceptions" element={
-                <RequirePermission module="exceptions">
-                  <ExceptionsModule />
-                </RequirePermission>
-              } />
-              <Route path="exceptions/:exceptionId" element={
-                <RequirePermission module="exceptions">
-                  <ExceptionDetailView />
-                </RequirePermission>
-              } />
-
-              {/* Communications Module */}
-              <Route path="communications" element={
-                <RequirePermission module="communications">
-                  <CommunicationsModule />
-                </RequirePermission>
-              } />
-
-              {/* Reports Module */}
-              <Route path="reports" element={
-                <RequirePermission module="reports">
-                  <ReportsModule />
-                </RequirePermission>
-              } />
-
-              {/* Settings Module (Super Admin Only) */}
-              <Route path="settings" element={
-                <RequireSuperAdmin>
-                  <SettingsModule />
-                </RequireSuperAdmin>
-              } />
-
-              {/* Super Admin Routes */}
-              <Route path="superadmin/users" element={<RequireSuperAdmin><AdminUserManagement /></RequireSuperAdmin>} />
-              <Route path="superadmin/rbac" element={<RequireSuperAdmin><RBACManagement /></RequireSuperAdmin>} />
-              <Route path="superadmin/analytics" element={<RequireSuperAdmin><CommercialAnalytics /></RequireSuperAdmin>} />
-              <Route path="superadmin/audit-logs" element={<RequireSuperAdmin><AuditLogs /></RequireSuperAdmin>} />
-              <Route path="superadmin/system-parameters" element={<RequireSuperAdmin><SystemParameters /></RequireSuperAdmin>} />
-
-              {placeholderModules.map((mod) => (
-                <Route key={mod} path={mod} element={
-                  <PlaceholderPage module={mod} onSearch={() => setIsSearchOpen(true)} />
+                  <RequirePermission module="dashboard">
+                    <DashboardScreen
+                      onOpenSearch={() => setIsSearchOpen(true)}
+                      onOpenNotifications={() => setIsNotifOpen(true)}
+                      onQuickAction={(action) => {
+                        const map: Record<string, string> = {
+                          requirement: '/admin/requirements/new',
+                          booking: '/admin/bookings/new',
+                          client: '/admin/clients/new',
+                          vendor: '/admin/vendors/new',
+                          fleet: '/admin/fleet',
+                          driver: '/admin/drivers?action=create',
+                          pricing: '/admin/pricing?action=create',
+                          reports: '/admin/reports',
+                        };
+                        if (map[action]) navigate(map[action]);
+                      }}
+                      onNavigateSection={(section) => {
+                        if (section.startsWith('/')) {
+                          navigate(section);
+                        } else {
+                          navigate(`/admin/${section}`);
+                        }
+                      }}
+                    />
+                  </RequirePermission>
                 } />
-              ))}
 
-              <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
-            </Routes>
-          </Suspense>
+                <Route path="clients" element={
+                  <RequirePermission module="clients">
+                    <ClientDirectory
+                      onNavigateToCreate={(draftId) => navigate(draftId ? `/admin/clients/new?draftId=${draftId}` : '/admin/clients/new')}
+                      onNavigateToProfile={(id) => navigate(`/admin/clients/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="clients/new" element={
+                  <RequirePermission module="clients" action="create">
+                    <CreateClient
+                      onBack={() => navigate('/admin/clients')}
+                      onCreated={(id) => navigate(`/admin/clients/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="clients/:id" element={
+                  <RequirePermission module="clients">
+                    <ClientProfileRoute />
+                  </RequirePermission>
+                } />
+
+                <Route path="vendors" element={
+                  <RequirePermission module="vendors">
+                    <VendorDirectoryRoute />
+                  </RequirePermission>
+                } />
+                <Route path="vendors/new" element={
+                  <RequirePermission module="vendors" action="create">
+                    <InviteVendor
+                      onBack={() => navigate('/admin/vendors')}
+                      onInvited={(id) => navigate(`/admin/vendors/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="vendors/verification-requests" element={
+                  <RequirePermission module="vendors">
+                    <VendorVerificationRequestsRoute />
+                  </RequirePermission>
+                } />
+                <Route path="vendors/document-approvals" element={
+                  <RequirePermission module="vendors">
+                    <VendorDocumentApprovalsRoute />
+                  </RequirePermission>
+                } />
+                <Route path="vendors/:id" element={
+                  <RequirePermission module="vendors">
+                    <VendorProfileRoute userRole={adminProfile?.role ?? 'ADMIN'} />
+                  </RequirePermission>
+                } />
+                <Route path="vendors/:id/edit" element={
+                  <RequirePermission module="vendors">
+                    <VendorProfileRoute userRole={adminProfile?.role ?? 'ADMIN'} initialEdit={true} />
+                  </RequirePermission>
+                } />
+
+                {/* Fleet Routes */}
+                <Route path="fleet" element={
+                  <RequirePermission module="fleet">
+                    <SharedVehicleMasterDirectory
+                      onNavigateToVerification={(id) => navigate(`/admin/fleet/verification/${id}`)}
+                      onNavigateToAddVehicle={() => navigate('/admin/fleet/new')}
+                      onNavigateToVendorProfile={(id) => navigate(`/admin/vendors/${id}`)}
+                      onNavigateToDriverProfile={(_id) => navigate('/admin/drivers')}
+                      onNavigateToCompliance={() => navigate('/admin/fleet/compliance')}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="fleet/new" element={
+                  <RequirePermission module="fleet" action="create">
+                    <CreateSharedVehicle
+                      onBack={() => navigate('/admin/fleet')}
+                      onCreated={(id) => navigate(`/admin/fleet/verification/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="fleet/verification" element={
+                  <RequirePermission module="fleet">
+                    <VehicleVerificationRoute />
+                  </RequirePermission>
+                } />
+                <Route path="fleet/verification/:id" element={
+                  <RequirePermission module="fleet">
+                    <VehicleVerificationRoute />
+                  </RequirePermission>
+                } />
+                <Route path="fleet/compliance" element={
+                  <RequirePermission module="fleet">
+                    <VehicleVerificationRoute />
+                  </RequirePermission>
+                } />
+                <Route path="fleet/tie-up-approval" element={
+                  <RequirePermission module="fleet">
+                    <VendorVehicleTieupApproval
+                      onNavigateToVehicleDirectory={() => navigate('/admin/fleet')}
+                      onNavigateToVehicleVerification={(id) => navigate(`/admin/fleet/verification/${id}`)}
+                      onNavigateToVendorProfile={(id) => navigate(`/admin/vendors/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+
+                {/* Driver Management Route */}
+                <Route path="drivers" element={
+                  <RequirePermission module="drivers">
+                    <DriverVerificationQueue
+                      onAuditDriver={(_id) => { }}
+                      onNavigateToVendorProfile={(id) => navigate(`/admin/vendors/${id}`)}
+                      onNavigateToVehicleDirectory={() => navigate('/admin/fleet')}
+                    />
+                  </RequirePermission>
+                } />
+
+                {/* Pricing & Quotes Module */}
+                <Route path="pricing" element={
+                  <RequirePermission module="pricing">
+                    <PricingModule onNavigateToRequirement={(id) => navigate(`/admin/requirements/${id}`)} />
+                  </RequirePermission>
+                } />
+
+                {/* Requirements Module */}
+                <Route path="requirements" element={
+                  <RequirePermission module="requirements">
+                    <RequirementsModule
+                      onNavigateToDetail={(id) => navigate(`/admin/requirements/${id}`)}
+                      onNavigateToCreate={() => navigate(`/admin/requirements/new`)}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="requirements/new" element={
+                  <RequirePermission module="requirements" action="create">
+                    <CreateRequirement
+                      onBack={() => navigate('/admin/requirements')}
+                      onCreated={(id) => navigate(`/admin/requirements/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="requirements/:id" element={
+                  <RequirePermission module="requirements">
+                    <RequirementsModule
+                      onNavigateToDetail={(id) => navigate(`/admin/requirements/${id}`)}
+                      onNavigateToCreate={() => navigate(`/admin/requirements/new`)}
+                    />
+                  </RequirePermission>
+                } />
+
+                {/* Quotations Module */}
+                <Route path="quotations" element={
+                  <RequirePermission module="quotations">
+                    <QuotationsModule
+                      onNavigateToComparison={(id) => navigate(`/admin/quotations/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="quotations/:id" element={
+                  <RequirePermission module="quotations">
+                    <QuotationsModule
+                      onNavigateToComparison={(id) => navigate(`/admin/quotations/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+
+                {/* Dedicated Vendor Quotations Module */}
+                <Route path="vendor-quotations" element={
+                  <RequirePermission module="quotations">
+                    <VendorQuotationsModule />
+                  </RequirePermission>
+                } />
+
+                {/* Sourcing & RFQ Alias */}
+                <Route path="sourcing-rfq" element={
+                  <RequirePermission module="quotations">
+                    <QuotationsModule
+                      onNavigateToComparison={(id) => navigate(`/admin/quotations/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+
+                {/* Bookings Module */}
+                <Route path="bookings" element={
+                  <RequirePermission module="bookings">
+                    <BookingsModule
+                      onNavigateToDetail={(id) => navigate(`/admin/bookings/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="bookings/new" element={
+                  <RequirePermission module="bookings" action="create">
+                    <CreateBooking
+                      onBack={() => navigate('/admin/bookings')}
+                      onCreated={(id) => navigate(`/admin/bookings/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="bookings/:id" element={
+                  <RequirePermission module="bookings">
+                    <BookingsModule
+                      onNavigateToDetail={(id) => navigate(`/admin/bookings/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+
+                {/* Documents Clearance Module */}
+                <Route path="documents" element={
+                  <RequirePermission module="documents">
+                    <DocumentClearanceModule
+                      onNavigateToTrip={(id) => navigate(`/admin/documents/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+                <Route path="documents/:id" element={
+                  <RequirePermission module="documents">
+                    <DocumentClearanceModule
+                      onNavigateToTrip={(id) => navigate(`/admin/documents/${id}`)}
+                    />
+                  </RequirePermission>
+                } />
+
+                {/* Tracking Module */}
+                <Route path="tracking" element={
+                  <RequirePermission module="tracking">
+                    <TrackingModule onNavigateToTripDetail={(id) => navigate(`/admin/tracking/${id}`)} />
+                  </RequirePermission>
+                } />
+                <Route path="tracking/:tripId" element={
+                  <RequirePermission module="tracking">
+                    <TripDetailView />
+                  </RequirePermission>
+                } />
+
+                {/* Weighbridge Module */}
+                <Route path="weighbridge" element={
+                  <RequirePermission module="weighbridge">
+                    <WeighbridgeModule />
+                  </RequirePermission>
+                } />
+
+                {/* POD Module */}
+                <Route path="pod" element={
+                  <RequirePermission module="pod">
+                    <PODModule />
+                  </RequirePermission>
+                } />
+
+                {/* Payments Module */}
+                <Route path="payments" element={
+                  <RequirePermission module="payments">
+                    <PaymentsModule />
+                  </RequirePermission>
+                } />
+                <Route path="payments/:bookingId/history" element={
+                  <RequirePermission module="payments">
+                    <PaymentHistoryView />
+                  </RequirePermission>
+                } />
+
+                {/* Exceptions Module */}
+                <Route path="exceptions" element={
+                  <RequirePermission module="exceptions">
+                    <ExceptionsModule />
+                  </RequirePermission>
+                } />
+                <Route path="exceptions/:exceptionId" element={
+                  <RequirePermission module="exceptions">
+                    <ExceptionDetailView />
+                  </RequirePermission>
+                } />
+
+                {/* Communications Module */}
+                <Route path="communications" element={
+                  <RequirePermission module="communications">
+                    <CommunicationsModule />
+                  </RequirePermission>
+                } />
+
+                {/* Reports Module */}
+                <Route path="reports" element={
+                  <RequirePermission module="reports">
+                    <ReportsModule />
+                  </RequirePermission>
+                } />
+
+                {/* Settings Module (Super Admin Only) */}
+                <Route path="settings" element={
+                  <RequireSuperAdmin>
+                    <SettingsModule />
+                  </RequireSuperAdmin>
+                } />
+
+                {/* Super Admin Routes */}
+                <Route path="superadmin/users" element={<RequireSuperAdmin><AdminUserManagement /></RequireSuperAdmin>} />
+                <Route path="superadmin/rbac" element={<RequireSuperAdmin><RBACManagement /></RequireSuperAdmin>} />
+                <Route path="superadmin/analytics" element={<RequireSuperAdmin><CommercialAnalytics /></RequireSuperAdmin>} />
+                <Route path="superadmin/audit-logs" element={<RequireSuperAdmin><AuditLogs /></RequireSuperAdmin>} />
+                <Route path="superadmin/system-parameters" element={<RequireSuperAdmin><SystemParameters /></RequireSuperAdmin>} />
+
+                {placeholderModules.map((mod) => (
+                  <Route key={mod} path={mod} element={
+                    <PlaceholderPage module={mod} onSearch={() => setIsSearchOpen(true)} />
+                  } />
+                ))}
+
+                <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
+              </Routes>
+            </Suspense>
           </ModuleErrorBoundary>
         </div>
       </main>

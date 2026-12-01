@@ -184,9 +184,9 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
       ).length;
 
       const unreadCount = (notifs || []).filter((n: any) => !n.isRead).length;
-      setUnreadNotifCount(unreadCount > 0 ? unreadCount : 1);
+      setUnreadNotifCount(unreadCount);
 
-      const availableCount = reqs.length > 0 ? reqs.length : 2;
+      const availableCount = reqs.length;
 
       setMetrics({
         availableReqs: availableCount,
@@ -238,12 +238,12 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
         });
         setRecentReqs(mapped.slice(0, 6));
       } else {
-        setRecentReqs(FALLBACK_LIVE_RFQS);
+        setRecentReqs([]);
       }
     } catch (err: any) {
       console.warn('Dashboard load notice:', err);
       setErrorMessage(err?.message || 'Unable to sync live carrier data.');
-      setRecentReqs(FALLBACK_LIVE_RFQS);
+      setRecentReqs([]);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -449,106 +449,53 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
           </View>
         </View>
 
-        {/* ── 3. Quick Access: 7 Features Grid (Loads, Quotations, Bookings, Vehicles, Drivers, Hubs, Payments) ── */}
-        <View style={[styles.sectionHeaderRow, { marginTop: 22 }]}>
-          <Text style={styles.sectionTitle}>Quick Access</Text>
+        {/* ── 3. Fleet & Drivers Quick Row (Simplified) ── */}
+        <View style={[styles.sectionHeaderRow, { marginTop: 18 }]}>
+          <Text style={styles.sectionTitle}>Fleet &amp; Drivers</Text>
           <TouchableOpacity
             onPress={() => setShowOperationsHubModal(true)}
             activeOpacity={0.7}
             style={styles.viewAllBtn}
           >
-            <Text style={styles.viewAllText}>All Modules</Text>
+            <Text style={styles.viewAllText}>More Tools</Text>
             <ChevronRight size={15} color="#F05A22" strokeWidth={2.5} />
           </TouchableOpacity>
         </View>
 
-        <View style={styles.quickAccessGrid}>
-          {/* 1. Loads */}
+        <View style={styles.overviewRow}>
           <TouchableOpacity
-            style={styles.quickAccessItem}
-            onPress={onBrowseRequirements}
-            activeOpacity={0.75}
-          >
-            <View style={[styles.quickIconCircle, { backgroundColor: '#F0F9FF' }]}>
-              <Package size={23} color="#0284C7" strokeWidth={1.9} />
-            </View>
-            <Text style={styles.quickItemLabel}>Loads</Text>
-          </TouchableOpacity>
-
-          {/* 2. Quotations */}
-          <TouchableOpacity
-            style={styles.quickAccessItem}
-            onPress={onViewMyQuotations}
-            activeOpacity={0.75}
-          >
-            <View style={[styles.quickIconCircle, { backgroundColor: '#FAF5FF' }]}>
-              <FileText size={23} color="#9333EA" strokeWidth={1.9} />
-            </View>
-            <Text style={styles.quickItemLabel}>Quotations</Text>
-          </TouchableOpacity>
-
-          {/* 3. Bookings */}
-          <TouchableOpacity
-            style={styles.quickAccessItem}
-            onPress={onViewAwardedBookings}
-            activeOpacity={0.75}
-          >
-            <View style={[styles.quickIconCircle, { backgroundColor: '#F0FDF4' }]}>
-              <CheckCircle2 size={23} color="#16A34A" strokeWidth={1.9} />
-            </View>
-            <Text style={styles.quickItemLabel}>Bookings</Text>
-          </TouchableOpacity>
-
-          {/* 4. Vehicles */}
-          <TouchableOpacity
-            style={styles.quickAccessItem}
+            style={[styles.overviewCard, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]}
             onPress={onViewFleet}
-            activeOpacity={0.75}
+            activeOpacity={0.8}
           >
-            <View style={[styles.quickIconCircle, { backgroundColor: '#FFFBEB' }]}>
-              <Truck size={23} color="#D97706" strokeWidth={1.9} />
+            <View style={[styles.overviewIconWrap, { backgroundColor: '#FEF3C7' }]}>
+              <Truck size={20} color="#D97706" strokeWidth={2} />
             </View>
-            <Text style={styles.quickItemLabel}>Vehicles</Text>
+            <View style={styles.overviewTextCol}>
+              <Text style={styles.overviewCount}>{metrics.fleetCount}</Text>
+              <Text style={styles.overviewLabel} numberOfLines={1}>My Vehicles</Text>
+            </View>
+            <View style={[styles.chevronCircle, { backgroundColor: '#FEF3C7' }]}>
+              <ChevronRight size={13} color="#D97706" strokeWidth={2.5} />
+            </View>
           </TouchableOpacity>
 
-          {/* 5. Drivers */}
           <TouchableOpacity
-            style={styles.quickAccessItem}
+            style={[styles.overviewCard, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}
             onPress={onViewDrivers}
-            activeOpacity={0.75}
+            activeOpacity={0.8}
           >
-            <View style={[styles.quickIconCircle, { backgroundColor: '#EFF6FF' }]}>
-              <Users size={23} color="#2563EB" strokeWidth={1.9} />
+            <View style={[styles.overviewIconWrap, { backgroundColor: '#DBEAFE' }]}>
+              <Users size={20} color="#2563EB" strokeWidth={2} />
             </View>
-            <Text style={styles.quickItemLabel}>Drivers</Text>
-          </TouchableOpacity>
-
-          {/* 6. Hubs */}
-          <TouchableOpacity
-            style={styles.quickAccessItem}
-            onPress={() => setShowOperationsHubModal(true)}
-            activeOpacity={0.75}
-          >
-            <View style={[styles.quickIconCircle, { backgroundColor: '#F0FDF4' }]}>
-              <Building2 size={23} color="#059669" strokeWidth={1.9} />
+            <View style={styles.overviewTextCol}>
+              <Text style={styles.overviewCount}>{metrics.driversCount}</Text>
+              <Text style={styles.overviewLabel} numberOfLines={1}>My Drivers</Text>
             </View>
-            <Text style={styles.quickItemLabel}>Hubs</Text>
-          </TouchableOpacity>
-
-          {/* 7. Payments */}
-          <TouchableOpacity
-            style={styles.quickAccessItem}
-            onPress={() => setShowReportsModal(true)}
-            activeOpacity={0.75}
-          >
-            <View style={[styles.quickIconCircle, { backgroundColor: '#FDF2F8' }]}>
-              <ChartColumn size={23} color="#C026D3" strokeWidth={1.9} />
+            <View style={[styles.chevronCircle, { backgroundColor: '#DBEAFE' }]}>
+              <ChevronRight size={13} color="#2563EB" strokeWidth={2.5} />
             </View>
-            <Text style={styles.quickItemLabel}>Payments</Text>
           </TouchableOpacity>
-
-          {/* Column 4 empty spacer to keep 4-column alignment */}
-          <View style={styles.quickAccessItem} />
         </View>
 
         {/* ── 4. Open Freight Loads (Live RFQs) ── */}

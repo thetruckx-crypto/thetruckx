@@ -168,7 +168,10 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
   }, [session]);
 
   const clientCode = useMemo(() => {
-    return formatDisplayId('CL', session?.userId, session?.createdAt);
+    return (
+      session?.clientCode ||
+      formatDisplayId('CL', session?.clientId || session?.userId, session?.createdAt)
+    );
   }, [session]);
 
   // Load real customer records scoped strictly to authenticated client/company
@@ -589,7 +592,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      {/* ── 1. Top Header with Logo, Search Pill & Notification Bell ── */}
+      {/* ── 1. Top Header with Logo & Search Pill ── */}
       <View style={styles.headerContainer}>
         <View style={styles.headerLeft}>
           <Image
@@ -611,20 +614,6 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
             Search ID, route...
           </Text>
         </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.headerBellBtn}
-          onPress={() => (onNavigateToNotifications ? onNavigateToNotifications() : null)}
-          activeOpacity={0.7}
-          accessibilityLabel="Notifications"
-        >
-          <Bell size={22} color="#0F172A" strokeWidth={2} />
-          <View style={styles.bellBadge}>
-            <Text style={styles.bellBadgeText}>
-              {unreadNotificationsCount > 0 ? unreadNotificationsCount : 2}
-            </Text>
-          </View>
-        </TouchableOpacity>
       </View>
 
       {/* Main Content Scroll */}
@@ -636,15 +625,10 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
       >
         {/* ── 2. Welcome Banner with Hero Truck Graphic ── */}
         <View style={styles.heroCard}>
-          <Image
-            source={require('../../../../assets/hero-truck-graphic.png')}
-            style={styles.heroTruckImage}
-            resizeMode="cover"
-          />
           <View style={styles.heroContentWrap}>
-            <Text style={styles.heroGreetingText}>{greeting},</Text>
-            <Text style={styles.heroNameText}>{customerName} 👋</Text>
-            <Text style={styles.heroCodeText} numberOfLines={1}>
+            <Text style={styles.heroGreetingText} numberOfLines={1}>{greeting},</Text>
+            <Text style={styles.heroNameText} numberOfLines={1}>{customerName} 👋</Text>
+            <Text style={styles.heroCodeText} numberOfLines={2}>
               {session?.companyName || 'Srisainterprises'} • {clientCode}
             </Text>
             <TouchableOpacity
@@ -659,6 +643,11 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
               <ChevronRight size={12} color="#0F172A" strokeWidth={2.2} />
             </TouchableOpacity>
           </View>
+          <Image
+            source={require('../../../../assets/hero-truck-graphic.png')}
+            style={styles.heroTruckImage}
+            resizeMode="contain"
+          />
         </View>
 
         {/* ── 3. Transport Requirement Summary Cards (4 Metrics) ── */}
@@ -922,8 +911,8 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
 
         {/* ── 6. Recent Requirements Section ── */}
         <View style={[styles.sectionHeaderRow, { marginTop: 16 }]}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={styles.sectionTitle}>Recent Transport Requirements</Text>
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, marginRight: 8 }}>
+            <Text style={styles.sectionTitle} numberOfLines={1}>Recent Transport Requirements</Text>
             <View style={styles.countBadge}>
               <Text style={styles.countBadgeText}>{recentRequirements.length}</Text>
             </View>
@@ -1030,8 +1019,8 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
         {recentQuotations.length > 0 && (
           <>
             <View style={[styles.sectionHeaderRow, { marginTop: 16 }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={styles.sectionTitle}>Recent Quotations</Text>
+              <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, marginRight: 8 }}>
+                <Text style={styles.sectionTitle} numberOfLines={1}>Recent Quotations</Text>
                 <View style={styles.countBadge}>
                   <Text style={styles.countBadgeText}>{recentQuotations.length}</Text>
                 </View>
@@ -1055,11 +1044,11 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
                   activeOpacity={0.8}
                 >
                   <View style={styles.quoteHeaderRow}>
-                    <View>
+                    <View style={{ flex: 1, marginRight: 8 }}>
                       <Text style={styles.quoteRateText}>
                         ₹ {Number(q.total_client_amount || 0).toLocaleString('en-IN')}
                       </Text>
-                      <Text style={styles.quoteSubText}>
+                      <Text style={styles.quoteSubText} numberOfLines={1}>
                         {req.pickup_city || 'Origin'} ➔ {req.destination_city || 'Destination'}
                       </Text>
                     </View>
@@ -1407,7 +1396,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     paddingHorizontal: 14,
     height: 38,
-    marginHorizontal: 10,
+    marginLeft: 10,
   },
   headerSearchText: {
     fontSize: 13,
@@ -1451,7 +1440,9 @@ const styles = StyleSheet.create({
     marginTop: 12,
     marginBottom: 16,
     overflow: 'hidden',
-    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     padding: 16,
     minHeight: 145,
     elevation: 2,
@@ -1461,15 +1452,13 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
   },
   heroTruckImage: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    bottom: 0,
-    width: '54%',
-    height: '100%',
+    width: 128,
+    height: 112,
+    flexShrink: 0,
   },
   heroContentWrap: {
-    maxWidth: '56%',
+    flex: 1,
+    paddingRight: 10,
     zIndex: 2,
   },
   heroGreetingText: {
@@ -1581,6 +1570,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     color: '#0F172A',
+    flexShrink: 1,
   },
   countBadge: {
     backgroundColor: '#F1F5F9',
@@ -1784,6 +1774,7 @@ const styles = StyleSheet.create({
   },
   shipmentIdWrap: {
     flex: 1,
+    marginRight: 8,
   },
   shipmentNumberText: {
     fontSize: 13.5,
@@ -1799,6 +1790,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
+    flexShrink: 0,
   },
   shipmentStatusText: {
     fontSize: 11,
@@ -1835,6 +1827,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#0F172A',
+    flexShrink: 1,
   },
   routeArrowBox: {
     paddingHorizontal: 6,
@@ -1850,15 +1843,17 @@ const styles = StyleSheet.create({
     paddingTop: 2,
   },
   vehicleInfoBox: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    maxWidth: '65%',
+    marginRight: 8,
   },
   vehicleNumberText: {
     fontSize: 11.5,
     color: '#64748B',
     fontWeight: '500',
+    flexShrink: 1,
   },
   trackDetailsAction: {
     flexDirection: 'row',

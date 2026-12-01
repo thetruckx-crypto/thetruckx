@@ -620,7 +620,7 @@ export const clientService = {
         targetCompanyId = compRec.id;
       }
 
-      await ensureMobileSession().catch(() => {});
+      await ensureMobileSession().catch(() => { });
 
       // Upsert client_users: try rich columns first, fall back to base columns
       let targetUserId = existingUser?.id || generateUuid();
@@ -638,7 +638,7 @@ export const clientService = {
             department: params.department.trim(),
             is_primary_contact: true,
             phone_verified: true,
-            status: 'PENDING_VERIFICATION',
+            status: 'PENDING_APPROVAL',
           },
         ], { onConflict: 'mobile' })
         .select('id')
@@ -654,7 +654,7 @@ export const clientService = {
               full_name: params.fullName.trim(),
               mobile: cleanContactPhone,
               email: params.email.trim().toLowerCase(),
-              status: 'PENDING_VERIFICATION',
+              status: 'PENDING_APPROVAL',
             },
           ], { onConflict: 'mobile' })
           .select('id')
@@ -793,7 +793,7 @@ export const clientService = {
   async clearRegistrationDraft(): Promise<void> {
     try {
       await AsyncStorage.removeItem('@necl_client_registration_draft');
-    } catch {}
+    } catch { }
   },
 
   // ─── 3.1. Save Active Registration Step to Database During Progress ─────────
@@ -869,7 +869,7 @@ export const clientService = {
                 verification_status: 'PENDING',
               },
             ]);
-          } catch {}
+          } catch { }
         }
       }
     } catch (e) {
@@ -906,7 +906,7 @@ export const clientService = {
     }
 
     // 0. Ensure authenticated mobile session for Supabase queries
-    await ensureMobileSession().catch(() => {});
+    await ensureMobileSession().catch(() => { });
 
     // 1. Primary & Ultra-Fast: Direct Supabase RPC if phone (~40-60ms)
     if (isPhone) {
@@ -915,8 +915,8 @@ export const clientService = {
           p_mobile: cleanPhone,
         });
         if (!error && data && data.status && data.status !== 'NEW_USER' && data.status !== 'NOT_FOUND') {
-          const rawStatus = data.status;
-          const normalizedStatus = rawStatus === 'APPROVED' ? 'APPROVED' : rawStatus;
+          const rawStatus = String(data.status).toUpperCase();
+          const normalizedStatus = (rawStatus === 'APPROVED' || rawStatus === 'ACTIVE') ? 'APPROVED' : rawStatus;
           const result: ClientAccountStatusResult = {
             status: normalizedStatus as any,
             companyId: data.company_id,
@@ -952,8 +952,8 @@ export const clientService = {
       if (response.ok) {
         const data = await response.json();
         if (data && data.success) {
-          const rawStatus = data.status;
-          const normalizedStatus = rawStatus === 'APPROVED' ? 'APPROVED' : rawStatus;
+          const rawStatus = String(data.status || '').toUpperCase();
+          const normalizedStatus = (rawStatus === 'APPROVED' || rawStatus === 'ACTIVE') ? 'APPROVED' : rawStatus;
           const result: ClientAccountStatusResult = {
             status: normalizedStatus as any,
             companyId: data.companyId,
@@ -985,20 +985,6 @@ export const clientService = {
           .maybeSingle();
         user = userRec;
         comp = userRec?.client_companies;
-
-        // Direct company_phone fallback when client_users is unlinked
-        if (!comp) {
-          const { data: compByPhone } = await supabase
-            .from('client_companies')
-            .select('*')
-            .or(`company_phone.eq.${cleanPhone},company_phone.eq.+91${cleanPhone}`)
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-          if (compByPhone) {
-            comp = compByPhone;
-          }
-        }
       } else {
         const compQuery = supabase.from('client_companies').select('*');
         const { data: compRec } = isUuid
@@ -1021,12 +1007,12 @@ export const clientService = {
           rawStatus === 'APPROVED'
             ? 'APPROVED'
             : rawStatus === 'INACTIVE'
-            ? 'INACTIVE'
-            : rawStatus === 'REJECTED'
-            ? 'REJECTED'
-            : rawStatus === 'CORRECTIONS_REQUESTED'
-            ? 'CORRECTIONS_REQUESTED'
-            : 'PENDING_APPROVAL';
+              ? 'INACTIVE'
+              : rawStatus === 'REJECTED'
+                ? 'REJECTED'
+                : rawStatus === 'CORRECTIONS_REQUESTED'
+                  ? 'CORRECTIONS_REQUESTED'
+                  : 'PENDING_APPROVAL';
 
         const missingFields: string[] = [];
         if (!comp?.company_name) missingFields.push('Company Name');
@@ -1152,7 +1138,7 @@ export const clientService = {
     documents: ClientDocumentItem[];
   } | null> {
     try {
-      await ensureMobileSession().catch(() => {});
+      await ensureMobileSession().catch(() => { });
       const cleanPhone = (identifier || '').replace(/[^0-9]/g, '').slice(-10);
 
       let comp: any = null;
@@ -1490,7 +1476,7 @@ export const clientService = {
         if (comp?.id) {
           isValidClient = true;
         }
-      } catch {}
+      } catch { }
     }
 
     if (!isValidClient) {
@@ -1507,7 +1493,7 @@ export const clientService = {
             targetClientId = mappedCompId;
             isValidClient = true;
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -1526,7 +1512,7 @@ export const clientService = {
             targetClientId = mappedCompId;
             isValidClient = true;
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -1671,7 +1657,7 @@ export const clientService = {
             },
           },
         ]);
-      } catch {}
+      } catch { }
 
       return { success: true, requirementId: generatedId };
     } catch (err: any) {
@@ -1891,7 +1877,7 @@ export const clientService = {
             .or(`id.eq.${cleanId},booking_id.eq.${cleanId},lr_number.eq.${cleanId}`)
             .maybeSingle();
           if (data) tripRecord = data;
-        } catch {}
+        } catch { }
       }
 
       if (tripRecord) {
@@ -1912,7 +1898,7 @@ export const clientService = {
             .eq('trip_id', tripRecord.id)
             .order('created_at', { ascending: false });
           if (podSubmissions) tripRecord.pod_submissions = podSubmissions;
-        } catch {}
+        } catch { }
 
         // Fetch weighments if available
         try {
@@ -1922,7 +1908,7 @@ export const clientService = {
             .eq('trip_id', tripRecord.id)
             .order('recorded_at', { ascending: true });
           if (weighments) tripRecord.weighments = weighments;
-        } catch {}
+        } catch { }
 
         return tripRecord;
       }
@@ -1958,7 +1944,7 @@ export const clientService = {
             bTrip.bookings = bookingData;
             return bTrip;
           }
-        } catch {}
+        } catch { }
 
         const isCancelled = (bookingData.booking_status || '').toUpperCase() === 'CANCELLED';
         return {
@@ -2039,7 +2025,16 @@ export const clientService = {
     quoteId: string,
     clientId: string,
     _rate?: number
-  ): Promise<{ success: boolean; bookingId: string; message?: string; isIdempotent?: boolean }> {
+  ): Promise<{
+    success: boolean;
+    bookingId: string;
+    message?: string;
+    isIdempotent?: boolean;
+    isPartialAcceptance?: boolean;
+    acceptedVehicles?: number;
+    requiredVehicles?: number;
+    remainingVehicles?: number;
+  }> {
     try {
       await ensureMobileSession();
 
@@ -2074,14 +2069,18 @@ export const clientService = {
         console.warn('RPC invocation fallback triggered:', rpcEx);
       }
 
-      // 2. Fallback to Express backend endpoint
+      // 2. Fallback to Express backend endpoint (with short timeout before Supabase fallback)
       try {
         const backendUrl = getBackendApiUrl();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3000);
         const response = await fetch(`${backendUrl}/client/quotes/${quoteId}/accept`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ clientId }),
+          signal: controller.signal,
         });
+        clearTimeout(timer);
         if (response.ok) {
           const resJson = await response.json();
           if (resJson.success) {
@@ -2090,6 +2089,10 @@ export const clientService = {
               success: true,
               bookingId: resJson.bookingId,
               isIdempotent: resJson.isIdempotent,
+              isPartialAcceptance: resJson.isPartialAcceptance,
+              acceptedVehicles: resJson.acceptedVehicles,
+              requiredVehicles: resJson.requiredVehicles,
+              remainingVehicles: resJson.remainingVehicles,
               message: resJson.message,
             };
           } else {
@@ -2100,8 +2103,8 @@ export const clientService = {
             };
           }
         }
-      } catch (backendEx) {
-        console.warn('Backend API fallback triggered:', backendEx);
+      } catch (backendEx: any) {
+        console.log('Backend API unreachable, using direct Supabase fallback:', backendEx?.message || backendEx);
       }
 
       // 3. Fallback to direct Supabase transactional operations
@@ -2151,23 +2154,61 @@ export const clientService = {
         }
       }
 
-      // 3.3 Check if requirement is already booked
-      if (reqId) {
-        const { data: competingBooking } = await supabase
-          .from('bookings')
-          .select('id')
-          .eq('requirement_id', reqId)
-          .neq('booking_status', 'CANCELLED')
-          .maybeSingle();
+      // 3.3 Compute required vs already-accepted vehicles (supports partial multi-vendor acceptance)
+      let requiredVehicles = 1;
+      let alreadyAcceptedVehicles = 0;
+      let thisQuoteVehicles = 1;
 
-        if (competingBooking) {
+      const getQuoteVehiclesCount = async (vqId?: string | null): Promise<number> => {
+        if (!vqId) return 1;
+        const { data: vqRow } = await supabase
+          .from('vendor_quotations')
+          .select('vehicle_breakdowns')
+          .eq('id', vqId)
+          .maybeSingle();
+        const vb = Array.isArray(vqRow?.vehicle_breakdowns) ? vqRow.vehicle_breakdowns : [];
+        if (vb.length === 0) return 1;
+        return vb.reduce((sum: number, v: any) => sum + Math.max(1, Number(v?.quantityOffered) || 1), 0);
+      };
+
+      if (reqId) {
+        const { data: reqRow } = await supabase
+          .from('requirements')
+          .select('*')
+          .eq('id', reqId)
+          .maybeSingle();
+        if (reqRow) {
+          const parsedGroups = Array.isArray(reqRow.vehicle_groups) ? reqRow.vehicle_groups : [];
+          requiredVehicles = Math.max(
+            1,
+            Number(reqRow.total_vehicles_count ?? reqRow.vehicles_count ?? reqRow.vehicle_count) ||
+              (parsedGroups.length > 0
+                ? parsedGroups.reduce((sum: number, g: any) => sum + (Number(g.quantity || g.count) || 1), 0)
+                : 1)
+          );
+        }
+
+        const { data: acceptedQuotes } = await supabase
+          .from('client_quotes')
+          .select('id, vendor_quotation_id')
+          .eq('requirement_id', reqId)
+          .eq('status', 'ACCEPTED')
+          .neq('id', quoteId);
+
+        for (const aq of acceptedQuotes || []) {
+          alreadyAcceptedVehicles += await getQuoteVehiclesCount(aq.vendor_quotation_id);
+        }
+
+        if (alreadyAcceptedVehicles >= requiredVehicles) {
           return {
             success: false,
-            bookingId: competingBooking.id,
-            message: `This requirement is already booked under reference ${competingBooking.id}.`,
+            bookingId: '',
+            message: `All ${requiredVehicles} required vehicle(s) for this requirement have already been accepted.`,
           };
         }
       }
+
+      thisQuoteVehicles = await getQuoteVehiclesCount(vendorQuoteId);
 
       // 3.4 Generate Collision-Resistant Booking ID
       const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -2199,25 +2240,42 @@ export const clientService = {
         .update({ status: 'ACCEPTED' })
         .eq('id', quoteId);
 
-      // 3.7 Update requirement status to BOOKED
-      if (reqId) {
-        await supabase
-          .from('requirements')
-          .update({ status: 'BOOKED', updated_at: confirmedAt })
-          .eq('id', reqId);
+      const newAcceptedTotal = alreadyAcceptedVehicles + thisQuoteVehicles;
+      const remainingVehicles = Math.max(0, requiredVehicles - newAcceptedTotal);
+      const isPartialAcceptance = remainingVehicles > 0;
 
-        // 3.8 Transition competing client quotes to SUPERSEDED
-        await supabase
-          .from('client_quotes')
-          .update({ status: 'SUPERSEDED' })
-          .eq('requirement_id', reqId)
-          .neq('id', quoteId)
-          .in('status', ['SENT', 'ISSUED', 'DRAFT']);
+      // 3.7 Update requirement status: wait for remaining vehicles if partial, otherwise BOOKED
+      if (reqId) {
+        if (isPartialAcceptance) {
+          const { error: partErr } = await supabase
+            .from('requirements')
+            .update({ status: 'PARTIALLY_ACCEPTED', updated_at: confirmedAt })
+            .eq('id', reqId);
+          if (partErr) {
+            await supabase
+              .from('requirements')
+              .update({ status: 'QUOTED', updated_at: confirmedAt })
+              .eq('id', reqId);
+          }
+        } else {
+          await supabase
+            .from('requirements')
+            .update({ status: 'BOOKED', updated_at: confirmedAt })
+            .eq('id', reqId);
+
+          // 3.8 Transition competing client quotes to SUPERSEDED only when all vehicles are accepted
+          await supabase
+            .from('client_quotes')
+            .update({ status: 'SUPERSEDED' })
+            .eq('requirement_id', reqId)
+            .neq('id', quoteId)
+            .in('status', ['SENT', 'ISSUED', 'DRAFT']);
+        }
       }
 
-      // 3.9 Synchronize winning vendor quote
+      // 3.9 Lock winning vendor quotation
       if (vendorQuoteId) {
-        await supabase.from('vendor_quotations').update({ status: 'ACCEPTED' }).eq('id', vendorQuoteId);
+        await supabase.from('vendor_quotations').update({ is_locked: true }).eq('id', vendorQuoteId);
       }
 
       // 3.10 Log audit trail
@@ -2232,14 +2290,28 @@ export const clientService = {
               quote_id: quoteId,
               requirement_id: reqId,
               total_client_amount: totalAmount,
+              accepted_vehicles: newAcceptedTotal,
+              required_vehicles: requiredVehicles,
+              remaining_vehicles: remainingVehicles,
               confirmed_at: confirmedAt,
             },
           },
         ]);
-      } catch {}
+      } catch { }
 
       invalidateClientShipmentsCache(clientId);
-      return { success: true, bookingId: bData?.id || newBokId, message: 'Quotation accepted and booking confirmed.' };
+      const finalBokId = bData?.id || newBokId;
+      return {
+        success: true,
+        bookingId: finalBokId,
+        isPartialAcceptance,
+        acceptedVehicles: newAcceptedTotal,
+        requiredVehicles,
+        remainingVehicles,
+        message: isPartialAcceptance
+          ? `Accepted ${newAcceptedTotal} of ${requiredVehicles} vehicle(s) (Booking ${finalBokId}). Waiting for ${remainingVehicles} more vehicle(s) to be accepted.`
+          : `All ${requiredVehicles} vehicle(s) accepted and booking ${finalBokId} confirmed.`,
+      };
     } catch (err: any) {
       console.error('acceptQuotationAndBook error:', err);
       return { success: false, bookingId: '', message: err?.message || 'Quotation acceptance failed.' };
@@ -2281,7 +2353,7 @@ export const clientService = {
               },
             },
           ]);
-        } catch {}
+        } catch { }
       }
 
       if (clientId) invalidateClientShipmentsCache(clientId);
@@ -2765,7 +2837,7 @@ export const clientService = {
       if (clientId && clientId !== 'default') {
         await AsyncStorage.removeItem('NECL_REQ_DRAFT_default');
       }
-    } catch {}
+    } catch { }
   },
 
   // ─── 15. Phase 11: Commercial Invoicing & Payment Collection ──────────────────

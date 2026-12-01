@@ -30,6 +30,33 @@ import { useToast } from '../../context/ToastContext';
 import { formatDisplayId } from '../../utils/idGenerator';
 import { apiFetch } from '../../utils/api';
 
+export interface VehicleQuotationBreakdownItem {
+  id?: string;
+  vehicleId?: string;
+  registrationNumber?: string;
+  vehicleType: string;
+  bodyType?: string;
+  capacityMt: number;
+  quantityOffered: number;
+  availabilityStatus: string;
+  requirementMatchStatus: string;
+  matchNotes?: string;
+  costEntryMode?: string;
+  baseFreight: number;
+  fuelCost: number;
+  driverCharges: number;
+  tollCharges: number;
+  loadingCharges: number;
+  unloadingCharges: number;
+  permitCharges: number;
+  gstTax: number;
+  otherCharges: number;
+  miscCharges: number;
+  additionalExpenses: number;
+  vehicleTotal: number;
+  remarks?: string;
+}
+
 export interface VendorQuoteItem {
   id: string;
   quotation_code?: string;
@@ -37,6 +64,10 @@ export interface VendorQuoteItem {
   version: number;
   is_locked: boolean;
   submitted_at: string;
+  transit_days?: number;
+  valid_until?: string;
+  notes?: string;
+  vehicle_breakdowns?: VehicleQuotationBreakdownItem[];
   vehicle_id?: string;
   driver_id?: string;
   vendor_request_id?: string;
@@ -108,6 +139,7 @@ export const VendorQuotationsModule: React.FC = () => {
           version,
           is_locked,
           submitted_at,
+          vehicle_breakdowns,
           vehicle_id,
           driver_id,
           vendor_request_id,
@@ -199,6 +231,64 @@ export const VendorQuotationsModule: React.FC = () => {
       return;
     }
 
+    // Non-fatal batch fetch of vehicle-wise breakdowns from vendor_quotation_vehicles
+    const vqvMap: Record<string, VehicleQuotationBreakdownItem[]> = {};
+    try {
+      const qIds = (rawData || []).map((q: any) => q.id).filter(Boolean);
+      if (qIds.length > 0) {
+        const { data: vqvRows } = await supabase
+          .from('vendor_quotation_vehicles')
+          .select('*')
+          .in('vendor_quotation_id', qIds);
+        (vqvRows || []).forEach((r: any) => {
+          const list = vqvMap[r.vendor_quotation_id] || [];
+          list.push({
+            id: r.id,
+            vehicleId: r.vehicle_id || undefined,
+            registrationNumber: r.registration_number || '',
+            vehicleType: r.vehicle_type || '',
+            bodyType: r.body_type || '',
+            capacityMt: Number(r.capacity_mt || 0),
+            quantityOffered: Number(r.quantity_offered || 1),
+            availabilityStatus: r.availability_status || 'IMMEDIATE',
+            requirementMatchStatus: r.requirement_match_status || 'MATCH',
+            matchNotes: r.match_notes || '',
+            costEntryMode: r.cost_entry_mode || 'COMPLETE_COST',
+            baseFreight: Number(r.base_freight || 0),
+            fuelCost: Number(r.fuel_cost || 0),
+            driverCharges: Number(r.driver_charges || 0),
+            tollCharges: Number(r.toll_charges || 0),
+            loadingCharges: Number(r.loading_charges || 0),
+            unloadingCharges: Number(r.unloading_charges || 0),
+            permitCharges: Number(r.permit_charges || 0),
+            gstTax: Number(r.gst_tax || 0),
+            otherCharges: Number(r.other_charges || 0),
+            miscCharges: Number(r.misc_charges || 0),
+            additionalExpenses: Number(r.additional_expenses || 0),
+            vehicleTotal: Number(r.vehicle_total || 0),
+            remarks: r.remarks || '',
+          });
+          vqvMap[r.vendor_quotation_id] = list;
+        });
+      }
+    } catch {
+      // Table may not exist yet; fallback to notes metadata
+    }
+
+    const parseNotesBreakdowns = (rawNotes?: string): { cleanNotes: string; breakdowns: VehicleQuotationBreakdownItem[] } => {
+      if (!rawNotes) return { cleanNotes: '', breakdowns: [] };
+      const match = rawNotes.match(/\[VEHICLE_BREAKDOWNS\]([\s\S]*?)\[\/VEHICLE_BREAKDOWNS\]/);
+      if (!match) return { cleanNotes: rawNotes, breakdowns: [] };
+      const cleanNotes = rawNotes.replace(/\[VEHICLE_BREAKDOWNS\][\s\S]*?\[\/VEHICLE_BREAKDOWNS\]/, '').trim();
+      try {
+        const parsed = JSON.parse(match[1]);
+        const list = Array.isArray(parsed?.vehicleBreakdowns) ? parsed.vehicleBreakdowns : [];
+        return { cleanNotes, breakdowns: list };
+      } catch {
+        return { cleanNotes, breakdowns: [] };
+      }
+    };
+
     try {
       const mapped: VendorQuoteItem[] = (rawData || []).map((item: any) => {
         // If already in mapped format from cache/baseline
@@ -212,6 +302,14 @@ export const VendorQuotationsModule: React.FC = () => {
         const cComp = req.client_companies || {};
         const veh = item.vehicles || {};
         const drv = item.drivers || {};
+        const { cleanNotes, breakdowns: notesBreakdowns } = parseNotesBreakdowns(item.notes);
+        const tableBreakdowns = vqvMap[item.id] || [];
+        const resolvedBreakdowns =
+          tableBreakdowns.length > 0
+            ? tableBreakdowns
+            : Array.isArray(item.vehicle_breakdowns) && item.vehicle_breakdowns.length > 0
+            ? item.vehicle_breakdowns
+            : notesBreakdowns;
 
         return {
           id: item.id,
@@ -220,6 +318,10 @@ export const VendorQuotationsModule: React.FC = () => {
           version: Number(item.version || 1),
           is_locked: Boolean(item.is_locked),
           submitted_at: item.submitted_at || new Date().toISOString(),
+          transit_days: item.transit_days ? Number(item.transit_days) : undefined,
+          valid_until: item.valid_until || undefined,
+          notes: cleanNotes || undefined,
+          vehicle_breakdowns: resolvedBreakdowns,
           vehicle_id: item.vehicle_id,
           driver_id: item.driver_id,
           vendor_request_id: item.vendor_request_id,
@@ -884,7 +986,7 @@ export const VendorQuotationsModule: React.FC = () => {
       {/* Quote Details Slide-Over / Modal */}
       {selectedQuote && (
         <div className="modal-overlay">
-          <div className="modal-card" style={{ maxWidth: '680px' }}>
+          <div className="modal-card" style={{ maxWidth: '820px' }}>
             <div className="modal-header">
               <div>
                 <h2 className="modal-title">Vendor Quotation Details</h2>
@@ -1006,6 +1108,98 @@ export const VendorQuotationsModule: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {/* Vehicle-Wise Quotation & Cost Breakdown */}
+              {Array.isArray(selectedQuote.vehicle_breakdowns) && selectedQuote.vehicle_breakdowns.length > 0 && (
+                <div style={{ border: '1px solid #E2E8F0', borderRadius: '10px', padding: '14px 16px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
+                      Offered Vehicles &amp; Cost Breakdown ({selectedQuote.vehicle_breakdowns.length})
+                    </div>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A' }}>
+                      Transit: {selectedQuote.transit_days || '--'} Days
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    {selectedQuote.vehicle_breakdowns.map((veh, idx) => {
+                      const matchColor =
+                        veh.requirementMatchStatus === 'MATCH'
+                          ? { bg: '#ECFDF5', text: '#047857', label: 'Match' }
+                          : veh.requirementMatchStatus === 'PARTIAL_MATCH'
+                          ? { bg: '#FFFBEB', text: '#B45309', label: 'Partial Match' }
+                          : { bg: '#FEF2F2', text: '#B91C1C', label: 'Does Not Match' };
+
+                      const costEntries: Array<[string, number]> = [
+                        ['Base Freight', veh.baseFreight],
+                        ['Fuel / Diesel', veh.fuelCost],
+                        ['Driver Charges', veh.driverCharges],
+                        ['Toll Charges', veh.tollCharges],
+                        ['Loading', veh.loadingCharges],
+                        ['Unloading', veh.unloadingCharges],
+                        ['Permit Charges', veh.permitCharges],
+                        ['Taxes / GST', veh.gstTax],
+                        ['Other Charges', veh.otherCharges],
+                        ['Misc. Charges', veh.miscCharges],
+                        ['Addl. Expenses', veh.additionalExpenses],
+                      ];
+
+                      return (
+                        <div key={veh.id || idx} style={{ border: '1px solid #E2E8F0', borderRadius: '8px', padding: '12px', background: '#F8FAFC' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                            <div>
+                              <span style={{ fontWeight: 800, color: '#0F172A', fontSize: '13px' }}>
+                                Vehicle {idx + 1}: {veh.vehicleType}
+                              </span>
+                              {veh.registrationNumber && (
+                                <span style={{ marginLeft: '8px', fontFamily: 'monospace', fontSize: '12px', color: '#2563EB', fontWeight: 700 }}>
+                                  {veh.registrationNumber}
+                                </span>
+                              )}
+                            </div>
+                            <span style={{ background: matchColor.bg, color: matchColor.text, padding: '2px 8px', borderRadius: '999px', fontSize: '11px', fontWeight: 700 }}>
+                              {matchColor.label}
+                            </span>
+                          </div>
+
+                          <div style={{ fontSize: '11.5px', color: '#475569', marginBottom: '8px' }}>
+                            Body: {veh.bodyType || 'Standard'} • Capacity: {veh.capacityMt} MT • Qty Offered: {veh.quantityOffered} • Availability: {String(veh.availabilityStatus || 'IMMEDIATE').replace(/_/g, ' ')} • Cost Type: {veh.costEntryMode === 'COST_BREAKDOWN' ? 'Cost Breakdown' : 'Complete Cost'}
+                          </div>
+
+                          {veh.costEntryMode === 'COST_BREAKDOWN' && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '6px', marginBottom: '8px' }}>
+                              {costEntries.filter(([, amount]) => Number(amount || 0) > 0).map(([label, amount]) => (
+                                <div key={label} style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '6px 8px' }}>
+                                  <div style={{ fontSize: '10px', color: '#64748B', fontWeight: 600 }}>{label}</div>
+                                  <div style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A' }}>{fmt(Number(amount || 0))}</div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px solid #E2E8F0' }}>
+                            <span style={{ fontSize: '11.5px', color: '#64748B' }}>
+                              {veh.remarks ? `Note: ${veh.remarks}` : veh.matchNotes || ''}
+                            </span>
+                            <span style={{ fontSize: '13.5px', fontWeight: 900, color: '#F05A22' }}>
+                              Vehicle Total: {fmt(Number(veh.vehicleTotal || 0))}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {selectedQuote.notes && (
+                <div style={{ border: '1px solid #E2E8F0', borderRadius: '10px', padding: '12px 16px', background: '#FFFBEB' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#B45309', textTransform: 'uppercase', marginBottom: '4px' }}>
+                    Vendor Remarks
+                  </div>
+                  <div style={{ fontSize: '12.5px', color: '#78350F' }}>{selectedQuote.notes}</div>
+                </div>
+              )}
             </div>
 
             <div className="modal-footer" style={{ display: 'flex', justifyContent: 'space-between' }}>

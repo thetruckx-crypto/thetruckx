@@ -32,6 +32,7 @@ import {
 import { supabase } from '../../utils/supabase';
 import { formatDisplayId } from '../../utils/idGenerator';
 import { DocumentPreviewModal } from '../common/DocumentPreviewModal';
+import { RegistrationStageTracker } from '../common/RegistrationStageTracker';
 
 export interface DriverDetailsDrawerProps {
   isOpen: boolean;
@@ -347,6 +348,18 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* 5-Stage Onboarding & Approval Progress */}
+          <div style={{ padding: '12px 24px 0 24px', background: '#F8FAFC' }}>
+            <RegistrationStageTracker
+              entityType="DRIVER"
+              status={driver.verification_status || driver.status}
+              hasFullDetails={Boolean(driver.full_name && (driver.mobile || driver.phone) && driver.licence_number)}
+              docsSubmitted={verifiedCount > 0 || Boolean(driver.licence_number)}
+              docsVerified={totalMandatoryDocs > 0 && verifiedCount >= totalMandatoryDocs}
+              onStepClick={(tab) => setActiveTab(tab)}
+            />
           </div>
 
           {/* Tab Navigation */}

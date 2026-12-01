@@ -100,15 +100,19 @@ export const VendorAssetHubScreen: React.FC<VendorAssetHubScreenProps> = ({
 
     try {
       setSavingVehicle(true);
-      await vendorService.addVendorVehicle(vendorId || 'ven-demo', {
+      const res = await vendorService.addVendorVehicle(vendorId || '', {
         registrationNumber: vehRc.toUpperCase().trim(),
         vehicleType: vehType,
         capacityMt: Number(vehCapacity) || 15,
       });
+      if (!res.success) {
+        Alert.alert('Error', (res as any).error || 'Could not register vehicle.');
+        return;
+      }
       setShowAddVehicleModal(false);
       setVehRc('');
-      fetchAssets();
-      Alert.alert('Vehicle Added', 'Commercial vehicle added and submitted for NECL tie-up verification.');
+      await fetchAssets();
+      Alert.alert('Vehicle Added', 'Commercial vehicle added and submitted for verification.');
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Could not register vehicle.');
     } finally {

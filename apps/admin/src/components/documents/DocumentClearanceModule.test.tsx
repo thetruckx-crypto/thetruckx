@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Trip } from "./DocumentClearanceModule";
+import { evaluateTripClearance } from "../../utils/preTripClearance";
 
 /**
  * DocumentClearanceModule Component Tests
@@ -273,6 +274,93 @@ describe("DocumentClearanceModule - Requirements 5.1 & 5.11", () => {
       expect(pendingDocs).toBe(2);
       expect(partiallyClear).toBe(2);
       expect(cleared).toBe(2);
+    });
+  });
+
+  describe("Strict Pre-Trip Clearance Validation (evaluateTripClearance)", () => {
+    const validBooking = { id: "bkg-1", booking_code: "TRUCKX-BK-001", booking_status: "CONFIRMED" };
+    const validVehicle = { id: "veh-1", registration_number: "AS01AB1234" };
+    const validDriver = { id: "drv-1", full_name: "Ramesh Kumar", licence_expiry_date: "2030-12-31" };
+    const baseTrip = {
+      id: "trip-1",
+      trip_code: "TRUCKX-TR-001",
+      booking_id: "bkg-1",
+      vehicle_id: "veh-1",
+      driver_id: "drv-1",
+      trip_status: "DELIVERED",
+      created_at: "2026-12-01T00:00:00Z",
+    };
+
+    const allSixApprovedDocs = [
+      { id: "d1", reference_id: "veh-1", document_type: "VEHICLE_RC", verification_status: "APPROVED", validity_expiry_date: "2030-12-31" },
+      { id: "d2", reference_id: "veh-1", document_type: "INSURANCE", verification_status: "APPROVED", validity_expiry_date: "2030-12-31" },
+      { id: "d3", reference_id: "veh-1", document_type: "FITNESS", verification_status: "APPROVED", validity_expiry_date: "2030-12-31" },
+      { id: "d4", reference_id: "drv-1", document_type: "DRIVER_DL", verification_status: "APPROVED", validity_expiry_date: "2030-12-31" },
+      { id: "d5", reference_id: "trip-1", document_type: "EWAY_BILL", verification_status: "APPROVED", validity_expiry_date: "2030-12-31" },
+      { id: "d6", reference_id: "trip-1", document_type: "DIGITAL_LR", verification_status: "APPROVED", validity_expiry_date: "2030-12-31" },
+    ];
+
+    it("never marks a trip CLEARED_FOR_DISPATCH when vehicle is missing", () => {
+      const res = evaluateTripClearance({
+        trip: { ...baseTrip, vehicle_id: null },
+        booking: validBooking,
+        vehicle: undefined,
+        driver: validDriver,
+        documents: allSixApprovedDocs,
+      });
+
+      expect(res.vehicle_registration).toBe("—");
+      expect(res.status).toBe("BLOCKED");
+      expect(res.needsAction).toBe(true);
+      expect(res.blockingReasons).toContain("Assigned vehicle missing");
+    });
+
+    it("resolves vehicle registration_number and marks CLEARED_FOR_DISPATCH only when all 6 categories + vehicle + driver + booking are valid", () => {
+      const res = evaluateTripClearance({
+        trip: baseTrip,
+        booking: validBooking,
+        vehicle: validVehicle,
+        driver: validDriver,
+        documents: allSixApprovedDocs,
+      });
+
+      expect(res.vehicle_registration).toBe("AS01AB1234");
+      expect(res.driver_name).toBe("Ramesh Kumar");
+      expect(res.pre_trip_gate_completion).toBe(100);
+      expect(res.status).toBe("CLEARED_FOR_DISPATCH");
+      expect(res.needsAction).toBe(false);
+    });
+
+    it("marks BLOCKED when any mandatory document is rejected or expired", () => {
+      const docsWithExpired = allSixApprovedDocs.map((d) =>
+        d.id === "d2" ? { ...d, validity_expiry_date: "2020-01-01" } : d
+      );
+      const res = evaluateTripClearance({
+        trip: baseTrip,
+        booking: validBooking,
+        vehicle: validVehicle,
+        driver: validDriver,
+        documents: docsWithExpired,
+      });
+
+      expect(res.status).toBe("BLOCKED");
+      expect(res.needsAction).toBe(true);
+      expect(res.blockingReasons).toContain("1 expired mandatory document(s)");
+    });
+
+    it("marks PARTIALLY_CLEARED when some but not all 6 mandatory documents are approved", () => {
+      const partialDocs = allSixApprovedDocs.slice(0, 3);
+      const res = evaluateTripClearance({
+        trip: baseTrip,
+        booking: validBooking,
+        vehicle: validVehicle,
+        driver: validDriver,
+        documents: partialDocs,
+      });
+
+      expect(res.pre_trip_gate_completion).toBe(50);
+      expect(res.status).toBe("PARTIALLY_CLEARED");
+      expect(res.needsAction).toBe(true);
     });
   });
 });

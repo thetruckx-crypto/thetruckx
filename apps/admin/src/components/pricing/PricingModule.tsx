@@ -1463,18 +1463,49 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
         <span style={{ color: '#0F172A', fontWeight: 600 }}>Pricing & Quotes</span>
       </div>
 
-      {/* Hero Header matching Mockup */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <h1 style={{ fontSize: '26px', fontWeight: 800, color: '#0F172A', margin: '0 0 6px 0', letterSpacing: '-0.02em' }}>
-            Pricing & Quotes
-          </h1>
-          <p style={{ fontSize: '14px', color: '#64748B', margin: 0, maxWidth: '640px', lineHeight: 1.5 }}>
-            Review vendor costs, calculate margin and GST, and issue quotations to clients.
-          </p>
+      {/* Compact Enterprise Header Card */}
+      <div
+        style={{
+          backgroundColor: '#FFFFFF',
+          borderRadius: '12px',
+          padding: '16px 22px',
+          marginBottom: '16px',
+          border: '1px solid #E5EAF1',
+          boxShadow: '0 1px 3px rgba(17, 24, 39, 0.05)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '14px'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div
+            style={{
+              width: '42px',
+              height: '42px',
+              borderRadius: '10px',
+              backgroundColor: '#FFF3EC',
+              border: '1px solid #FED7AA',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0
+            }}
+          >
+            <DollarSign size={22} color="#F05A22" />
+          </div>
+          <div>
+            <h1 style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A', margin: '0 0 2px 0', letterSpacing: '-0.01em' }}>
+              Pricing &amp; Quotes
+            </h1>
+            <p style={{ fontSize: '13px', color: '#64748B', margin: 0 }}>
+              Review vendor costs, calculate margin and GST, and issue quotations to clients.
+            </p>
+          </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={handleExportCSV}
@@ -1485,12 +1516,13 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
               backgroundColor: '#FFFFFF',
               color: '#334155',
               border: '1px solid #CBD5E1',
-              padding: '10px 18px',
+              height: '40px',
+              padding: '0 16px',
               borderRadius: '8px',
-              fontSize: '13.5px',
+              fontSize: '13px',
               fontWeight: 600,
               cursor: 'pointer',
-              boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+              boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
               transition: 'all 0.15s ease'
             }}
           >
@@ -1504,28 +1536,7 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
               if (eligibleRequirements.length > 0) {
                 handleStartWizardWithRequirement(eligibleRequirements[0]);
               } else {
-                const fallbackReq: Requirement = {
-                  id: 'REQ-DIRECT-QUOTE',
-                  requirement_reference: 'REQ-DIRECT-QUOTE',
-                  client_id: 'CLI-001',
-                  pickup_address: 'Kolkata, West Bengal',
-                  destination_address: 'Guwahati, Assam',
-                  origin: 'Kolkata, West Bengal',
-                  destination: 'Guwahati, Assam',
-                  vehicle_type: '32 FT MXL Container',
-                  material_type: 'Commercial Cargo',
-                  cargo_description: 'Standard consignment cargo',
-                  required_capacity_mt: 15,
-                  status: 'QUOTED',
-                  client_company: {
-                    company_name: 'Commercial Freight Client',
-                    client_code: 'CLI-001',
-                    contact_phone: '—',
-                    contact_email: 'dispatch@necl.in'
-                  },
-                  created_at: new Date().toISOString()
-                };
-                handleStartWizardWithRequirement(fallbackReq);
+                toast.info('No quoted requirements available yet. Receive vendor quotes first.');
               }
             }}
             style={{
@@ -1535,16 +1546,17 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
               backgroundColor: '#F05A22',
               color: '#FFFFFF',
               border: 'none',
-              padding: '10px 20px',
+              height: '40px',
+              padding: '0 20px',
               borderRadius: '8px',
               fontSize: '13.5px',
               fontWeight: 700,
               cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(240, 90, 34, 0.32)',
+              boxShadow: '0 2px 8px rgba(240, 90, 34, 0.25)',
               transition: 'all 0.15s ease'
             }}
           >
-            <Plus size={16} />
+            <Plus size={16} strokeWidth={2.5} />
             <span>+ Create Client Quote</span>
           </button>
         </div>
@@ -1554,9 +1566,9 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: '16px',
-          marginBottom: '24px'
+          gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+          gap: '12px',
+          marginBottom: '16px'
         }}
       >
         {/* 1. Pending Review */}
@@ -2030,26 +2042,64 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
                 </tr>
               ) : paginatedQuotes.length === 0 ? (
                 <tr>
-                  <td colSpan={12} style={{ padding: '60px 20px', textAlign: 'center', color: '#64748B' }}>
-                    <FileText size={36} style={{ color: '#CBD5E1', marginBottom: '12px' }} />
-                    <div style={{ fontSize: '15px', fontWeight: 700, color: '#0F172A', marginBottom: '4px' }}>No quotations found</div>
-                    <div style={{ fontSize: '13px', color: '#64748B', marginBottom: '16px' }}>Try resetting filters or build a new client quote.</div>
-                    <button
-                      type="button"
-                      onClick={handleResetFilters}
-                      style={{
-                        backgroundColor: '#F05A22',
-                        color: '#FFFFFF',
-                        border: 'none',
-                        padding: '8px 16px',
-                        borderRadius: '6px',
-                        fontSize: '13px',
-                        fontWeight: 600,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Clear Filters
-                    </button>
+                  <td colSpan={12} style={{ padding: '64px 24px', textAlign: 'center', color: '#64748B' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+                      <div style={{ width: 64, height: 64, borderRadius: 18, backgroundColor: '#FFF7ED', border: '1px solid #FED7AA', color: '#F05A22', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 14 }}>
+                        <FileText size={30} />
+                      </div>
+                      <div style={{ fontSize: '17px', fontWeight: 800, color: '#0F172A', marginBottom: '6px' }}>
+                        No quotations found
+                      </div>
+                      <div style={{ fontSize: '13.5px', color: '#64748B', maxWidth: 440, lineHeight: 1.5, marginBottom: '18px' }}>
+                        {searchQuery || activeTab !== 'ALL' || statusFilter !== 'ALL' || clientFilter !== 'ALL'
+                          ? 'No quotations matched your active search or filter criteria. Clear filters to view all quotations.'
+                          : 'Client quotations generated from vendor rates appear here for margin calculation, approval, and issuing.'}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        {eligibleRequirements.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleStartWizardWithRequirement(eligibleRequirements[0])}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              backgroundColor: '#F05A22',
+                              color: '#FFFFFF',
+                              border: 'none',
+                              height: '40px',
+                              padding: '0 20px',
+                              borderRadius: '8px',
+                              fontSize: '13.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <Plus size={16} strokeWidth={2.5} />
+                            <span>+ Create Client Quote</span>
+                          </button>
+                        )}
+                        {(searchQuery || activeTab !== 'ALL' || statusFilter !== 'ALL' || clientFilter !== 'ALL') && (
+                          <button
+                            type="button"
+                            onClick={handleResetFilters}
+                            style={{
+                              backgroundColor: '#F1F5F9',
+                              color: '#334155',
+                              border: '1px solid #CBD5E1',
+                              height: '40px',
+                              padding: '0 16px',
+                              borderRadius: '8px',
+                              fontSize: '13px',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Clear Filters
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </td>
                 </tr>
               ) : (

@@ -1,0 +1,69 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {
+      "severity": "MEDIUM",
+      "id": 1,
+      "location": "requirements.md §1/§2.1/FR-2.1/AC-2",
+      "problem": "Doc claims KPIs are 'exact live head-count values', but fetchRealBookings overwrites dbKpis with list-derived counts whenever statusFilter === 'ALL' (BookingsModule.tsx lines 577-590), so the head counts are not what renders in the default view; the redesign's authoritative KPI source is unspecified.",
+      "fix": "Amend FR-2.1: head-count queries are authoritative; remove the list-derived setDbKpis overwrite (lines 577-590); add an AC that KPI values do not change with the active status filter or refetches."
+    },
+    {
+      "severity": "MEDIUM",
+      "id": 2,
+      "location": "requirements.md FR-3.5/A2/AC-18/§2.6",
+      "problem": "A2 removes the toolbar status <select>, but BookingsModule.redesign.test.tsx line 42 requires the source string 'All Status' (the select's option label) and line 38 requires identifier 'statusFilter'; AC-18 permits only additive test changes, so the frozen contract contradicts the removal.",
+      "fix": "State that the consolidated status state keeps the identifier 'statusFilter', and authorize exactly one test amendment: removing the 'All Status' assertion (line 42). Alternatively keep a status select; remove the 'unless the design review decides otherwise' hedge."
+    },
+    {
+      "severity": "MEDIUM",
+      "id": 3,
+      "location": "requirements.md FR-2.3/FR-3.6/A2/§2.1",
+      "problem": "fetchRealBookings is status-dependent (Tier-1 client-side status filter, Tier-2 .eq('booking_status', statusFilter), callback identity tied to statusFilter causing refetches). After consolidation, the requirements never specify whether tab/KPI switching refetches or filters in memory; FR-3.6 assumes in-memory composition over a full list, which the current code does not guarantee.",
+      "fix": "Add rule: fetchRealBookings always fetches the complete unfiltered list (remove statusFilter dependency and both fetch-time status filters); all status filtering is client-side in the predicate; no tab/filter interaction triggers a network fetch. Add AC: tab switching produces no network request."
+    },
+    {
+      "severity": "MEDIUM",
+      "id": 4,
+      "location": "requirements.md FR-3.3/A5/AC-4",
+      "problem": "FR-3.3 prescribes presets Today/Last 7/30/90 days/All time and hedges between the shared DateRangePicker and a styled select, but the shared DateRangePicker's preset set (all_time, today, yesterday, this_week, last_week, this_month, last_month, this_year, last_year) has no Last 7/30/90-days options, so it cannot render the specified presets without modification.",
+      "fix": "Commit to a styled <select> with exactly All Time / Today / Last 7 / 30 / 90 Days, applied in the predicate on created_at (inclusive, end-of-today upper bound); drop the DateRangePicker reference, or list its preset extension as an explicit change to a shared component."
+    },
+    {
+      "severity": "NIT",
+      "id": 5,
+      "location": "requirements.md AC-5, FR-3.5",
+      "problem": "AC-5 says 'the status select (if retained)' although A2 decides removal; FR-3.5 defers to 'the design review'.",
+      "fix": "Rewrite AC-5 unconditionally: no status dropdown in the toolbar; tabs are the single control."
+    },
+    {
+      "severity": "NIT",
+      "id": 6,
+      "location": "requirements.md §2 (line references)",
+      "problem": "~40 exact line-number references will rot with the first edit.",
+      "fix": "Anchor claims by symbol with approximate lines, e.g. 'fetchRealBookings (≈ line 446)'."
+    },
+    {
+      "severity": "NIT",
+      "id": 7,
+      "location": "requirements.md §2.1/FR-12",
+      "problem": "The necl_cached_bookings localStorage write/remove in fetchRealBookings (lines 564-575) is omitted from the data freeze; it appears to have no read path (dead code).",
+      "fix": "Add: the localStorage cache is dead code, removed, and no client-side booking cache is introduced."
+    },
+    {
+      "severity": "NIT",
+      "id": 8,
+      "location": "requirements.md §2.6/FR-4.1/FR-6.1",
+      "problem": "Exact JSX strings, DOM ids, and hex colors are stated as requirements rather than labeled test-contract constraints.",
+      "fix": "Add a sentence: quoted source strings in §2.6 are test-contract constraints, not layout specification."
+    },
+    {
+      "severity": "NIT",
+      "id": 9,
+      "location": "requirements.md NFR-1",
+      "problem": "The 2 s first-meaningful-render target has no measurement method.",
+      "fix": "Tie it to the manual checklist: measured in staging via DevTools performance panel on cold load."
+    }
+  ],
+  "reviewDoc": "e:\\Bizools\\THETRUCKX\\.kiro\\specs\\bookings-multi-trip-redesign\\design-review.md"
+}

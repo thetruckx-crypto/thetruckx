@@ -23,7 +23,7 @@ export interface Booking {
   requirement_id: string;
   client_id: string;
   accepted_quote_id?: string;
-  booking_status: "CONFIRMED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+  booking_status: "CLIENT_ACCEPTED" | "CONFIRMED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
   payment_status: string;
   confirmed_at?: string;
   created_at: string;
@@ -117,7 +117,7 @@ function getStatusColor(status: string) {
     case "CONFIRMED":
       return { bg: "#DCFCE7", text: "#15803D", label: "Confirmed" };
     case "IN_PROGRESS":
-      return { bg: "#FEF3C7", text: "#B45309", label: "In Progress" };
+      return { bg: "#DBEAFE", text: "#1D4ED8", label: "In Transit" };
     case "COMPLETED":
       return { bg: "#F3E8FF", text: "#7E22CE", label: "Completed" };
     case "CANCELLED":
@@ -168,6 +168,9 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
   const [clientFilter, setClientFilter] = useState("ALL");
   const [paymentFilter, setPaymentFilter] = useState("ALL");
   const [dateRangeFilter, setDateRangeFilter] = useState("ALL");
+  const [tripTypeFilter, setTripTypeFilter] = useState<"ALL" | "SINGLE" | "MULTI">("ALL");
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
+  const [showMoreHeaderMenu, setShowMoreHeaderMenu] = useState(false);
   const [activeClientChip, setActiveClientChip] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
@@ -241,6 +244,15 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
   const [detailTrips, setDetailTrips] = useState<any[]>([]);
   const [loadingTrips, setLoadingTrips] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [detailQuoteMeta, setDetailQuoteMeta] = useState<{
+    vendorId?: string;
+    vendorName?: string;
+    vendorPhone?: string;
+    quoteCode?: string;
+    acceptedPrice?: number;
+    assignmentRequested?: boolean;
+    tripVerificationMap: Record<string, { status: 'PENDING' | 'APPROVED' | 'REJECTED'; reason?: string }>;
+  }>({ tripVerificationMap: {} });
 
   // Document Workflow & Verification State
   const [categorizedDocs, setCategorizedDocs] = useState<CategorizedBookingDocuments | null>(null);
@@ -689,7 +701,27 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
         if (paymentFilter === "Pending" && !norm.includes("PENDING")) return false;
         if (paymentFilter === "Refunded" && !norm.includes("REFUND")) return false;
       }
-      // 4. Search Query
+      // 4. Date Range Filter
+      if (dateRangeFilter && dateRangeFilter !== "ALL") {
+        const created = new Date(b.created_at).getTime();
+        const now = Date.now();
+        if (dateRangeFilter === "TODAY") {
+          const startOfDay = new Date();
+          startOfDay.setHours(0, 0, 0, 0);
+          if (created < startOfDay.getTime()) return false;
+        } else if (dateRangeFilter === "WEEK") {
+          if (created < now - 7 * 86400000) return false;
+        } else if (dateRangeFilter === "MONTH") {
+          if (created < now - 30 * 86400000) return false;
+        }
+      }
+      // 5. Trip Type Filter (Single vs Multi-Trip)
+      if (tripTypeFilter !== "ALL") {
+        const trips = b.total_trips ?? b.trip_count ?? 1;
+        if (tripTypeFilter === "SINGLE" && trips > 1) return false;
+        if (tripTypeFilter === "MULTI" && trips <= 1) return false;
+      }
+      // 6. Search Query
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         const match =
@@ -702,7 +734,7 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
       }
       return true;
     });
-  }, [bookings, activeTab, statusFilter, clientFilter, paymentFilter, searchQuery]);
+  }, [bookings, activeTab, statusFilter, clientFilter, paymentFilter, dateRangeFilter, tripTypeFilter, searchQuery]);
 
   // List of unique clients for filter dropdown
   const uniqueClients = useMemo(() => {
@@ -800,19 +832,25 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
 
       // Fetch metadata for vehicles, drivers, vendors
       if (tripData && tripData.length > 0) {
-        const vIds = tripData.map(t => t.vehicle_id);
-        const dIds = tripData.map(t => t.driver_id);
-        const vnIds = tripData.map(t => t.vendor_id);
+        const vIds = tripData.map(t => t.vehicle_id).filter(Boolean);
+        const dIds = tripData.map(t => t.driver_id).filter(Boolean);
+        const vnIds = tripData.map(t => t.vendor_id).filter(Boolean);
 
         const [vehRes, drvRes, venRes] = await Promise.all([
-          supabase.from("vehicles").select("id, registration_number, vehicle_type").in("id", vIds),
-          supabase.from("drivers").select("id, full_name, mobile").in("id", dIds),
-          supabase.from("vendor_companies").select("id, vendor_name").in("id", vnIds),
+          vIds.length > 0
+            ? supabase.from("vehicles").select("id, registration_number, vehicle_type, body_type, rated_capacity_mt, verification_status").in("id", vIds)
+            : { data: [] },
+          dIds.length > 0
+            ? supabase.from("drivers").select("id, full_name, mobile, licence_number, licence_expiry_date, verification_status").in("id", dIds)
+            : { data: [] },
+          vnIds.length > 0
+            ? supabase.from("vendor_companies").select("id, vendor_name, phone").in("id", vnIds)
+            : { data: [] },
         ]);
 
-        const vMap = new Map((vehRes.data || []).map(v => [v.id, v]));
-        const dMap = new Map((drvRes.data || []).map(d => [d.id, d]));
-        const vnMap = new Map((venRes.data || []).map(vn => [vn.id, vn]));
+        const vMap = new Map((vehRes.data || []).map((v: any) => [v.id, v]));
+        const dMap = new Map((drvRes.data || []).map((d: any) => [d.id, d]));
+        const vnMap = new Map((venRes.data || []).map((vn: any) => [vn.id, vn]));
 
         const enriched = tripData.map(t => ({
           ...t,
@@ -825,15 +863,96 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
         setDetailTrips([]);
       }
 
-      // Pre-fetch vendors, vehicles, and drivers for trip assignment (only approved & compliant)
-      const [allVen, allVeh, allDrv] = await Promise.all([
+      // Fetch accepted quotation, selected vendor, and assignment verification audit trail
+      try {
+        let vendorId: string | undefined;
+        let vendorName: string | undefined;
+        let vendorPhone: string | undefined;
+        let quoteCode: string | undefined;
+        let acceptedPrice: number | undefined;
+
+        const { data: bFull } = await supabase
+          .from("bookings")
+          .select("id, accepted_quote_id, grand_total")
+          .eq("id", booking.id)
+          .maybeSingle();
+
+        if (bFull?.grand_total) acceptedPrice = Number(bFull.grand_total);
+        const quoteId = bFull?.accepted_quote_id || booking.accepted_quote_id;
+
+        if (quoteId) {
+          const { data: cq } = await supabase
+            .from("client_quotes")
+            .select("id, quote_code, total_client_amount, vendor_quotation_id")
+            .eq("id", quoteId)
+            .maybeSingle();
+          if (cq) {
+            quoteCode = cq.quote_code || formatDisplayId("QT", cq.id, booking.created_at);
+            if (!acceptedPrice && cq.total_client_amount) acceptedPrice = Number(cq.total_client_amount);
+            if (cq.vendor_quotation_id) {
+              const { data: vq } = await supabase
+                .from("vendor_quotations")
+                .select("vendor_request_id, vendor_requests(vendor_id, vendor_companies(id, vendor_name, phone))")
+                .eq("id", cq.vendor_quotation_id)
+                .maybeSingle();
+              const vComp = (vq as any)?.vendor_requests?.vendor_companies;
+              if (vComp) {
+                vendorId = vComp.id;
+                vendorName = vComp.vendor_name;
+                vendorPhone = vComp.phone;
+              }
+            }
+          }
+        }
+
+        const { data: logs } = await supabase
+          .from("auth_audit_log")
+          .select("event_type, details, created_at")
+          .eq("details->>bookingId", booking.id)
+          .order("created_at", { ascending: true });
+
+        let assignmentRequested = false;
+        const tripVerificationMap: Record<string, { status: "PENDING" | "APPROVED" | "REJECTED"; reason?: string }> = {};
+
+        (logs || []).forEach((l: any) => {
+          if (l.event_type === "ADMIN_VENDOR_ASSIGNMENT_REQUESTED") {
+            assignmentRequested = true;
+          } else if (l.event_type === "VENDOR_FLEET_ASSIGNMENT_SUBMITTED" && l.details?.tripId) {
+            tripVerificationMap[l.details.tripId] = { status: "PENDING" };
+          } else if (l.event_type === "ADMIN_TRIP_ASSIGNMENT_APPROVED" && l.details?.tripId) {
+            tripVerificationMap[l.details.tripId] = { status: "APPROVED" };
+          } else if (l.event_type === "ADMIN_TRIP_ASSIGNMENT_REJECTED" && l.details?.tripId) {
+            tripVerificationMap[l.details.tripId] = { status: "REJECTED", reason: l.details?.reason };
+          }
+        });
+
+        setDetailQuoteMeta({
+          vendorId,
+          vendorName,
+          vendorPhone,
+          quoteCode,
+          acceptedPrice,
+          assignmentRequested,
+          tripVerificationMap,
+        });
+        if (vendorId) setSelectedVendorId(vendorId);
+      } catch (metaErr) {
+        console.warn("Booking quote/verification meta notice:", metaErr);
+      }
+
+      // Pre-fetch vendors, vehicles (via vendor_vehicle_links), and drivers for trip assignment
+      const [allVen, allVehLinks, allDrv] = await Promise.all([
         supabase.from("vendor_companies").select("id, vendor_name").eq("status", "APPROVED"),
-        supabase.from("vehicles").select("id, vendor_id, registration_number, vehicle_type, verification_status, eligible_for_operations").eq("verification_status", "APPROVED").eq("eligible_for_operations", true),
+        supabase.from("vendor_vehicle_links").select("vendor_id, vehicles(id, registration_number, vehicle_type, verification_status, eligible_for_operations)"),
         supabase.from("drivers").select("id, primary_vendor_id, full_name, mobile, licence_number, licence_expiry_date, verification_status, is_active").eq("verification_status", "APPROVED").eq("is_active", true),
       ]);
 
+      const mappedVehicles = (allVehLinks.data || [])
+        .map((l: any) => l.vehicles ? { ...l.vehicles, vendor_id: l.vendor_id } : null)
+        .filter((v: any) => v && v.verification_status === "APPROVED" && v.eligible_for_operations);
+
       setAssignVendors(allVen.data || []);
-      setAssignVehicles(allVeh.data || []);
+      setAssignVehicles(mappedVehicles);
       setAssignDrivers(allDrv.data || []);
     } catch (err: any) {
       console.error("Error loading booking details:", err);
@@ -1039,7 +1158,7 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
     try {
       await ensureAdminSession();
       const rateNum = parseFloat(tripRate) || 0;
-      const { error: insErr } = await supabase
+      const { data: insertedTrip, error: insErr } = await supabase
         .from("trips")
         .insert({
           booking_id: detailBooking.id,
@@ -1049,11 +1168,58 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
           vendor_rate: rateNum,
           trip_status: "LORRY_ASSIGNED",
           created_at: new Date().toISOString(),
-        });
+        })
+        .select("id")
+        .single();
 
       if (insErr) throw insErr;
 
-      setToastMessage("Vehicle & Driver successfully assigned to Trip!");
+      if (insertedTrip?.id) {
+        await supabase.from("auth_audit_log").insert([{
+          user_id: detailBooking.client_id,
+          user_type: "ADMIN",
+          event_type: "ADMIN_TRIP_ASSIGNMENT_APPROVED",
+          details: {
+            bookingId: detailBooking.id,
+            tripId: insertedTrip.id,
+            vendorId: selectedVendorId,
+            vehicleId: selectedVehicleId,
+            driverId: selectedDriverId,
+          },
+        }]);
+
+        apiFetch("/notifications/send-push", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: detailBooking.client_id,
+            role: "CLIENT",
+            title: "Verified Vehicle & Driver Assigned",
+            body: `Vehicle ${chosenVehicle?.registration_number || ""} & Driver ${chosenDriver?.full_name || ""} (${chosenDriver?.mobile || ""}) approved for Booking ${detailBooking.booking_reference}.`,
+            notificationType: "CLIENT_DRIVER_ASSIGNED",
+            category: "shipment",
+            entityType: "BOOKING",
+            entityId: detailBooking.id,
+            deepLink: "BOOKING_DETAILS",
+          }),
+        }).catch(() => {});
+
+        apiFetch("/notifications/send-push", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: selectedDriverId,
+            role: "DRIVER",
+            title: "New Trip Assigned",
+            body: `You are assigned to Booking ${detailBooking.booking_reference} (${detailBooking.origin} → ${detailBooking.destination}).`,
+            notificationType: "DRIVER_NEW_TRIP_ASSIGNMENT",
+            category: "shipment",
+            entityType: "TRIP",
+            entityId: insertedTrip.id,
+            deepLink: "DRIVER_TRIP_DETAILS",
+          }),
+        }).catch(() => {});
+      }
+
+      setToastMessage("Vehicle & Driver assigned, verified, and shared with Client!");
       setTimeout(() => setToastMessage(null), 3000);
       setShowAssignTrip(false);
       setSelectedVendorId("");
@@ -1066,6 +1232,186 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
       console.error("Trip assignment failed:", err);
       setToastMessage(`Assignment failed: ${err.message}`);
       setTimeout(() => setToastMessage(null), 3000);
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
+  // Admin initiates transport & sends fleet/driver assignment request to selected Vendor
+  const handleSendAssignmentRequestToVendor = async () => {
+    if (!detailBooking) return;
+    const targetVendorId = detailQuoteMeta.vendorId || selectedVendorId;
+    if (!targetVendorId) {
+      setToastMessage("No selected vendor found for this booking. Use Assign Trip to Fleet to select a vendor.");
+      setTimeout(() => setToastMessage(null), 3500);
+      return;
+    }
+
+    setUpdatingStatus(true);
+    try {
+      await ensureAdminSession();
+      if (detailBooking.booking_status === "CLIENT_ACCEPTED") {
+        await supabase
+          .from("bookings")
+          .update({ booking_status: "CONFIRMED" })
+          .eq("id", detailBooking.id);
+      }
+
+      await supabase.from("auth_audit_log").insert([{
+        user_id: targetVendorId,
+        user_type: "ADMIN",
+        event_type: "ADMIN_VENDOR_ASSIGNMENT_REQUESTED",
+        details: {
+          bookingId: detailBooking.id,
+          bookingCode: detailBooking.booking_reference,
+          vendorId: targetVendorId,
+        },
+      }]);
+
+      await apiFetch("/notifications/send-push", {
+        method: "POST",
+        body: JSON.stringify({
+          userId: targetVendorId,
+          role: "VENDOR",
+          title: "Assign Vehicle & Driver Required",
+          body: `Booking ${detailBooking.booking_reference} (${detailBooking.origin} → ${detailBooking.destination}) is ready. Please submit vehicle and driver details.`,
+          notificationType: "VENDOR_VEHICLE_DETAILS_REQUIRED",
+          category: "booking",
+          entityType: "BOOKING",
+          entityId: detailBooking.id,
+          deepLink: "VENDOR_BOOKING_DETAILS",
+        }),
+      }).catch(() => {});
+
+      setToastMessage(`Assignment request sent to ${detailQuoteMeta.vendorName || "Vendor"}.`);
+      setTimeout(() => setToastMessage(null), 3500);
+      openBookingDetail(detailBooking);
+      fetchRealBookings();
+    } catch (err: any) {
+      setToastMessage(`Failed to send assignment request: ${err.message}`);
+      setTimeout(() => setToastMessage(null), 3500);
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
+  // Admin verifies & approves Vendor-submitted Vehicle & Driver assignment and shares with Client
+  const handleApproveTripAssignment = async (trip: any) => {
+    if (!detailBooking || !trip?.id) return;
+    setUpdatingStatus(true);
+    try {
+      await ensureAdminSession();
+      await supabase
+        .from("bookings")
+        .update({ booking_status: "CONFIRMED" })
+        .eq("id", detailBooking.id);
+
+      await supabase.from("auth_audit_log").insert([{
+        user_id: detailBooking.client_id,
+        user_type: "ADMIN",
+        event_type: "ADMIN_TRIP_ASSIGNMENT_APPROVED",
+        details: {
+          bookingId: detailBooking.id,
+          tripId: trip.id,
+          vendorId: trip.vendor_id,
+          vehicleId: trip.vehicle_id,
+          driverId: trip.driver_id,
+          driverName: trip.driver?.full_name,
+          driverMobile: trip.driver?.mobile,
+          vehicleNumber: trip.vehicle?.registration_number,
+        },
+      }]);
+
+      // Notify Client with verified Driver & Vehicle details
+      apiFetch("/notifications/send-push", {
+        method: "POST",
+        body: JSON.stringify({
+          userId: detailBooking.client_id,
+          role: "CLIENT",
+          title: "Verified Driver & Vehicle Assigned",
+          body: `Vehicle ${trip.vehicle?.registration_number || ""} • Driver: ${trip.driver?.full_name || ""} (${trip.driver?.mobile || ""}) verified for Booking ${detailBooking.booking_reference}.`,
+          notificationType: "CLIENT_DRIVER_ASSIGNED",
+          category: "shipment",
+          entityType: "BOOKING",
+          entityId: detailBooking.id,
+          deepLink: "BOOKING_DETAILS",
+        }),
+      }).catch(() => {});
+
+      // Notify Driver of confirmed trip assignment
+      if (trip.driver_id) {
+        apiFetch("/notifications/send-push", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: trip.driver_id,
+            role: "DRIVER",
+            title: "Trip Assignment Approved",
+            body: `Trip for Booking ${detailBooking.booking_reference} (${detailBooking.origin} → ${detailBooking.destination}) is approved.`,
+            notificationType: "DRIVER_NEW_TRIP_ASSIGNMENT",
+            category: "shipment",
+            entityType: "TRIP",
+            entityId: trip.id,
+            deepLink: "DRIVER_TRIP_DETAILS",
+          }),
+        }).catch(() => {});
+      }
+
+      setToastMessage("Assignment approved & verified driver details shared with Client!");
+      setTimeout(() => setToastMessage(null), 3500);
+      openBookingDetail(detailBooking);
+      fetchRealBookings();
+    } catch (err: any) {
+      setToastMessage(`Approval failed: ${err.message}`);
+      setTimeout(() => setToastMessage(null), 3500);
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
+  // Admin rejects Vendor-submitted Vehicle & Driver assignment with reason
+  const handleRejectTripAssignment = async (trip: any) => {
+    if (!detailBooking || !trip?.id) return;
+    const reason = window.prompt("Enter rejection reason to send back to Vendor for correction:");
+    if (!reason || !reason.trim()) return;
+
+    setUpdatingStatus(true);
+    try {
+      await ensureAdminSession();
+      await supabase.from("auth_audit_log").insert([{
+        user_id: trip.vendor_id || detailBooking.id,
+        user_type: "ADMIN",
+        event_type: "ADMIN_TRIP_ASSIGNMENT_REJECTED",
+        details: {
+          bookingId: detailBooking.id,
+          tripId: trip.id,
+          vendorId: trip.vendor_id,
+          reason: reason.trim(),
+        },
+      }]);
+
+      if (trip.vendor_id) {
+        apiFetch("/notifications/send-push", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: trip.vendor_id,
+            role: "VENDOR",
+            title: "Vehicle/Driver Assignment Rejected",
+            body: `Booking ${detailBooking.booking_reference}: ${reason.trim()}. Please assign a compliant vehicle and driver.`,
+            notificationType: "VENDOR_VEHICLE_DRIVER_DETAILS_REJECTED",
+            category: "booking",
+            entityType: "BOOKING",
+            entityId: detailBooking.id,
+            deepLink: "VENDOR_BOOKING_DETAILS",
+          }),
+        }).catch(() => {});
+      }
+
+      setToastMessage("Assignment rejected and sent back to Vendor.");
+      setTimeout(() => setToastMessage(null), 3500);
+      openBookingDetail(detailBooking);
+    } catch (err: any) {
+      setToastMessage(`Rejection failed: ${err.message}`);
+      setTimeout(() => setToastMessage(null), 3500);
     } finally {
       setUpdatingStatus(false);
     }
@@ -1092,8 +1438,8 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
         </div>
       )}
 
-      {/* 1. Page Header Hero Banner (Matching Reference Image 2) */}
-      <div className="directory-hero-banner" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* 1. Compact Page Header */}
+      <div className="directory-hero-banner" style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '16px 22px', marginBottom: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: 16 }}>
           <div className="directory-hero-info">
             {/* Breadcrumb matching Operations > Bookings */}
@@ -1129,60 +1475,49 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
             </div>
           </div>
 
-          {/* Center Warm Logistics Banner Graphic matching reference */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '10px 18px',
-              background: '#FFFFFF',
-              borderRadius: 14,
-              border: '1px solid #FED7AA',
-              boxShadow: '0 2px 8px rgba(240, 90, 34, 0.06)',
-            }}
-          >
-            <div
+          {/* Right Action Buttons: Clear Primary CTA + Secondary Actions + More Menu */}
+          <div className="directory-hero-actions" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {/* + Create Booking Primary Orange CTA */}
+            <button
+              className="directory-btn-orange"
+              onClick={() => {
+                setShowCreateWizard(true);
+                setCreateWizardStep(1);
+              }}
+              id="btn-create-booking"
               style={{
-                width: 38,
-                height: 38,
-                borderRadius: 10,
-                background: '#FFF7ED',
-                color: '#F05A22',
-                display: 'flex',
+                display: 'inline-flex',
                 alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
+                gap: 8,
+                height: 40,
+                padding: '0 20px',
+                background: '#F05A22',
+                border: '1px solid #F05A22',
+                borderRadius: 8,
+                color: '#FFFFFF',
+                fontWeight: 700,
+                fontSize: 13.5,
+                cursor: 'pointer',
+                boxShadow: '0 2px 8px rgba(240, 90, 34, 0.25)'
               }}
             >
-              <TruckIcon size={19} />
-            </div>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 700, color: '#0F172A' }}>
-                <span>Fleet Sourcing &amp; Trip Dispatch</span>
-                <span
-                  style={{
-                    padding: '2px 7px',
-                    borderRadius: 6,
-                    fontSize: 10,
-                    background: '#DCFCE7',
-                    color: '#15803D',
-                    fontWeight: 800,
-                    letterSpacing: '0.03em',
-                  }}
-                >
-                  LIVE
-                </span>
-              </div>
-              <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>Autonomous route &amp; carrier allocation</div>
-            </div>
-          </div>
+              <Plus size={16} strokeWidth={2.5} />
+              <span>Create Booking</span>
+            </button>
 
-          {/* Right Action Buttons */}
-          <div className="directory-hero-actions" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <button
               className="directory-btn-outline"
-              style={{ display: 'flex', alignItems: 'center', gap: 6, height: 40, padding: '0 16px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: '#FFFFFF', border: '1px solid #E2E8F0', color: '#334155', cursor: 'pointer' }}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, height: 40, padding: '0 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: '#FFFFFF', border: '1px solid #E2E8F0', color: '#334155', cursor: 'pointer' }}
+              onClick={() => navigate('/requirements')}
+              title="Open Fleet Sourcing & Dispatch"
+            >
+              <TruckIcon size={15} />
+              <span>Fleet Sourcing</span>
+            </button>
+
+            <button
+              className="directory-btn-outline"
+              style={{ display: 'flex', alignItems: 'center', gap: 6, height: 40, padding: '0 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: '#FFFFFF', border: '1px solid #E2E8F0', color: '#334155', cursor: 'pointer' }}
               onClick={handleExportCSV}
               id="btn-export-bookings-header"
             >
@@ -1194,12 +1529,15 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
             <div style={{ position: 'relative' }}>
               <button
                 className="directory-btn-outline"
-                style={{ display: 'flex', alignItems: 'center', gap: 6, height: 40, padding: '0 16px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: '#FFFFFF', border: '1px solid #E2E8F0', color: '#334155', cursor: 'pointer' }}
-                onClick={() => setShowBulkMenu(!showBulkMenu)}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, height: 40, padding: '0 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: '#FFFFFF', border: '1px solid #E2E8F0', color: '#334155', cursor: 'pointer' }}
+                onClick={() => {
+                  setShowMoreHeaderMenu(false);
+                  setShowBulkMenu(!showBulkMenu);
+                }}
                 id="btn-bulk-actions"
               >
                 <Layers size={15} />
-                <span>Bulk Actions</span>
+                <span>Bulk</span>
                 <ChevronDown size={14} className="text-slate-400" />
               </button>
 
@@ -1215,7 +1553,7 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
                     border: '1px solid #E2E8F0',
                     boxShadow: '0 10px 25px rgba(0,0,0,0.1)',
                     zIndex: 50,
-                    minWidth: 200,
+                    minWidth: 210,
                     padding: 6
                   }}
                   onClick={() => setShowBulkMenu(false)}
@@ -1258,60 +1596,52 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
               )}
             </div>
 
-            {/* + Create Booking Primary Orange CTA */}
-            <button
-              className="directory-btn-orange"
-              onClick={() => {
-                setShowCreateWizard(true);
-                setCreateWizardStep(1);
-              }}
-              id="btn-create-booking"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                height: 40,
-                padding: '0 20px',
-                background: '#F05A22',
-                border: '1px solid #F05A22',
-                borderRadius: 8,
-                color: '#FFFFFF',
-                fontWeight: 700,
-                fontSize: 13.5,
-                cursor: 'pointer',
-                boxShadow: '0 2px 8px rgba(240, 90, 34, 0.28)'
-              }}
-            >
-              <Plus size={16} strokeWidth={2.5} />
-              <span>Create Booking</span>
-            </button>
+            {/* More Dropdown (Contains Emergency Bypass) */}
+            <div style={{ position: 'relative' }}>
+              <button
+                className="directory-btn-outline"
+                style={{ display: 'flex', alignItems: 'center', gap: 6, height: 40, padding: '0 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: '#FFFFFF', border: '1px solid #E2E8F0', color: '#334155', cursor: 'pointer' }}
+                onClick={() => {
+                  setShowBulkMenu(false);
+                  setShowMoreHeaderMenu(!showMoreHeaderMenu);
+                }}
+              >
+                <span>More</span>
+                <ChevronDown size={14} className="text-slate-400" />
+              </button>
 
-            {/* Emergency Bypass Warning CTA */}
-            <button
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                background: "#FFF7ED",
-                border: "1px solid #FDBA74",
-                color: "#EA580C",
-                height: 40,
-                padding: "0 16px",
-                borderRadius: "8px",
-                fontWeight: 700,
-                fontSize: "13px",
-                cursor: "pointer",
-              }}
-              onClick={() => {
-                setEmergencyError(null);
-                setShowEmergencyModal(true);
-              }}
-              id="btn-emergency-bypass"
-              title="Administrative Emergency Direct Booking Bypass"
-            >
-              <Zap size={15} color="#EA580C" />
-              <span>Emergency Bypass</span>
-            </button>
+              {showMoreHeaderMenu && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    right: 0,
+                    marginTop: 6,
+                    background: '#FFFFFF',
+                    borderRadius: 10,
+                    border: '1px solid #E2E8F0',
+                    boxShadow: '0 10px 25px rgba(0,0,0,0.1)',
+                    zIndex: 50,
+                    minWidth: 215,
+                    padding: 6
+                  }}
+                  onClick={() => setShowMoreHeaderMenu(false)}
+                >
+                  <button
+                    id="btn-emergency-bypass"
+                    className="w-full text-left px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-md flex items-center gap-2"
+                    onClick={() => {
+                      setEmergencyError(null);
+                      setShowEmergencyModal(true);
+                    }}
+                    title="Administrative Emergency Direct Booking Bypass"
+                  >
+                    <Zap size={14} className="text-rose-600" />
+                    <span>Emergency Bypass</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -1444,151 +1774,185 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
         </div>
       </div>
 
-      {/* 3. Search and Filters Toolbar (Matching Reference Image 2) */}
-      <div className="directory-filter-card" style={{ marginBottom: 12 }}>
-        {/* Search */}
-        <div className="directory-search-box">
-          <Search size={16} className="text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(1);
+      {/* 3. Search & Filters Toolbar (2-row responsive layout) */}
+      <div className="directory-filter-card" style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 10, padding: '14px 16px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', width: '100%' }}>
+          {/* Search */}
+          <div className="directory-search-box" style={{ flex: '1 1 280px' }}>
+            <Search size={16} className="text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  setPage(1);
+                  fetchRealBookings();
+                }
+              }}
+              placeholder="Search Booking ID, Client, Route, Vendor, Vehicle or Driver (Press Enter)..."
+              className="directory-search-input"
+            />
+            {loading && <RefreshCw size={14} className="text-[#F05A22] animate-spin" />}
+            {searchQuery && !loading && (
+              <button
+                onClick={() => {
+                  setSearchQuery("");
+                  setPage(1);
+                }}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          {/* Status Dropdown */}
+          <div className="directory-select-box">
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as any);
+                setPage(1);
+              }}
+              className="directory-select"
+            >
+              <option value="ALL">All Status</option>
+              <option value="CONFIRMED">Confirmed</option>
+              <option value="IN_PROGRESS">In Transit</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+            <ChevronDown size={14} className="text-slate-400 pointer-events-none" />
+          </div>
+
+          {/* Client Filter */}
+          <div className="directory-select-box">
+            <Users size={14} className="text-slate-400" />
+            <select
+              value={clientFilter}
+              onChange={(e) => {
+                setClientFilter(e.target.value);
+                setPage(1);
+              }}
+              className="directory-select"
+            >
+              <option value="ALL">All Clients</option>
+              {uniqueClients.map(([cId, cName]) => (
+                <option key={cId} value={cId}>
+                  {cName}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="text-slate-400 pointer-events-none" />
+          </div>
+
+          {/* Date Range */}
+          <div className="directory-select-box">
+            <Calendar size={14} className="text-slate-400" />
+            <select
+              value={dateRangeFilter || "ALL"}
+              onChange={(e) => {
+                setDateRangeFilter(e.target.value);
+                setPage(1);
+              }}
+              className="directory-select"
+            >
+              <option value="ALL">Date: All Time</option>
+              <option value="TODAY">Today</option>
+              <option value="WEEK">This Week</option>
+              <option value="MONTH">This Month</option>
+            </select>
+            <ChevronDown size={14} className="text-slate-400 pointer-events-none" />
+          </div>
+
+          {/* More Filters Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowMoreFilters(!showMoreFilters)}
+            className="directory-btn-outline"
+            style={{ height: 40 }}
+          >
+            <Filter size={14} />
+            <span>{showMoreFilters ? "Less Filters" : "More Filters"}</span>
+          </button>
+
+          {/* Refresh Button */}
+          <button
+            onClick={() => {
+              fetchRealStats();
+              fetchRealBookings();
+              setToastMessage("Synchronized bookings from database.");
+              setTimeout(() => setToastMessage(null), 2500);
             }}
-            placeholder="Search by Booking ID, Client Name, Route, Vendor, Vehicle or Driver..."
-            className="directory-search-input"
-          />
-          {searchQuery && (
+            className="directory-btn-outline"
+            title="Refresh from database"
+          >
+            <RefreshCw size={14} />
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        {/* Second Row (Optional Filters: Payment Status, Trip Type, Reset) */}
+        {(showMoreFilters || paymentFilter !== "ALL" || tripTypeFilter !== "ALL") && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 10, borderTop: '1px solid #F1F5F9' }}>
+            <div className="directory-select-box">
+              <DollarSign size={14} className="text-slate-400" />
+              <select
+                value={paymentFilter}
+                onChange={(e) => {
+                  setPaymentFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="directory-select"
+              >
+                <option value="ALL">Payment Status</option>
+                <option value="Paid">Paid</option>
+                <option value="Partially Paid">Partially Paid</option>
+                <option value="Pending">Pending</option>
+                <option value="Refunded">Refunded</option>
+              </select>
+              <ChevronDown size={14} className="text-slate-400 pointer-events-none" />
+            </div>
+
+            <div className="directory-select-box">
+              <Layers size={14} className="text-slate-400" />
+              <select
+                value={tripTypeFilter}
+                onChange={(e) => {
+                  setTripTypeFilter(e.target.value as any);
+                  setPage(1);
+                }}
+                className="directory-select"
+              >
+                <option value="ALL">Trip Mode: All</option>
+                <option value="SINGLE">Single Trip</option>
+                <option value="MULTI">Multi-Trip</option>
+              </select>
+              <ChevronDown size={14} className="text-slate-400 pointer-events-none" />
+            </div>
+
             <button
               onClick={() => {
                 setSearchQuery("");
+                setStatusFilter("ALL");
+                setActiveTab("ALL");
+                setClientFilter("ALL");
+                setPaymentFilter("ALL");
+                setDateRangeFilter("ALL");
+                setTripTypeFilter("ALL");
                 setPage(1);
               }}
-              className="text-slate-400 hover:text-slate-600"
+              className="directory-btn-reset"
             >
-              <X size={14} />
+              <RotateCcw size={14} />
+              <span>Clear Filters</span>
             </button>
-          )}
-        </div>
-
-        {/* Status Dropdown */}
-        <div className="directory-select-box">
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value as any);
-              setPage(1);
-            }}
-            className="directory-select"
-          >
-            <option value="ALL">All Status</option>
-            <option value="CONFIRMED">Confirmed</option>
-            <option value="IN_PROGRESS">In Progress</option>
-            <option value="COMPLETED">Completed</option>
-            <option value="CANCELLED">Cancelled</option>
-          </select>
-          <ChevronDown size={14} className="text-slate-400 pointer-events-none" />
-        </div>
-
-        {/* Client Filter */}
-        <div className="directory-select-box">
-          <Users size={14} className="text-slate-400" />
-          <select
-            value={clientFilter}
-            onChange={(e) => {
-              setClientFilter(e.target.value);
-              setPage(1);
-            }}
-            className="directory-select"
-          >
-            <option value="ALL">All Clients</option>
-            {uniqueClients.map(([cId, cName]) => (
-              <option key={cId} value={cId}>
-                {cName}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={14} className="text-slate-400 pointer-events-none" />
-        </div>
-
-        {/* Date Range */}
-        <div className="directory-select-box">
-          <Calendar size={14} className="text-slate-400" />
-          <input
-            type="text"
-            value={dateRangeFilter}
-            onChange={(e) => setDateRangeFilter(e.target.value)}
-            className="directory-select font-mono text-xs"
-            style={{ width: 180 }}
-          />
-          <ChevronDown size={14} className="text-slate-400 pointer-events-none" />
-        </div>
-
-        {/* Payment Status Filter */}
-        <div className="directory-select-box">
-          <DollarSign size={14} className="text-slate-400" />
-          <select
-            value={paymentFilter}
-            onChange={(e) => {
-              setPaymentFilter(e.target.value);
-              setPage(1);
-            }}
-            className="directory-select"
-          >
-            <option value="ALL">Payment Status</option>
-            <option value="Paid">Paid</option>
-            <option value="Partially Paid">Partially Paid</option>
-            <option value="Pending">Pending</option>
-            <option value="Refunded">Refunded</option>
-          </select>
-          <ChevronDown size={14} className="text-slate-400 pointer-events-none" />
-        </div>
-
-        {/* Search Button */}
-        <button
-          onClick={() => {
-            setPage(1);
-            fetchRealBookings();
-          }}
-          className="directory-btn-search"
-          style={{ background: '#F05A22', color: '#FFFFFF', border: 'none', borderRadius: 8, padding: '0 18px', fontWeight: 700, height: 40, cursor: 'pointer' }}
-        >
-          <Search size={14} />
-          <span>Search</span>
-        </button>
-
-        {/* Reset Button */}
-        <button
-          onClick={() => {
-            setSearchQuery("");
-            setStatusFilter("ALL");
-            setActiveTab("ALL");
-            setClientFilter("ALL");
-            setPaymentFilter("ALL");
-            setDateRangeFilter("");
-            setPage(1);
-          }}
-          className="directory-btn-reset"
-        >
-          <RotateCcw size={14} />
-          <span>Reset</span>
-        </button>
-
-        {/* Refresh Button */}
-        <button
-          onClick={() => {
-            fetchRealStats();
-            fetchRealBookings();
-            setToastMessage("Synchronized bookings from database.");
-            setTimeout(() => setToastMessage(null), 2500);
-          }}
-          className="directory-btn-outline"
-          title="Refresh from database"
-        >
-          <RefreshCw size={14} />
-          <span>Refresh</span>
-        </button>
+          </div>
+        )}
       </div>
 
       {/* 3b. Active Filters Strip matching reference image */}
@@ -1930,22 +2294,102 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
             <p className="text-slate-600 font-semibold">Loading real bookings from database...</p>
           </div>
         ) : paginatedBookings.length === 0 ? (
-          <div className="p-16 text-center">
-            <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4 text-slate-400">
+          <div style={{ padding: '64px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
+            <div style={{ width: 68, height: 68, borderRadius: 18, background: '#FFF7ED', border: '1px solid #FED7AA', color: '#F05A22', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
               <Package size={32} />
             </div>
-            <h3 className="text-lg font-bold text-slate-800 mb-1">No bookings found</h3>
-            <p className="text-slate-500 text-sm max-w-md mx-auto mb-5">
-              {searchQuery || statusFilter !== "ALL" || clientFilter !== "ALL"
-                ? "No booking records matched your search query in the connected database."
-                : "Bookings will appear here once clients accept quotations and bookings are created."}
+            <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0F172A', marginBottom: 6 }}>
+              {searchQuery || statusFilter !== "ALL" || clientFilter !== "ALL" || paymentFilter !== "ALL" || tripTypeFilter !== "ALL"
+                ? "No Bookings Match Your Filters"
+                : "No Bookings Yet"}
+            </h3>
+            <p style={{ fontSize: 13.5, color: '#64748B', maxWidth: 460, lineHeight: 1.55, marginBottom: 20 }}>
+              {searchQuery || statusFilter !== "ALL" || clientFilter !== "ALL" || paymentFilter !== "ALL" || tripTypeFilter !== "ALL"
+                ? "Try adjusting your search query or clearing active filters to view bookings."
+                : "Accepted quotations automatically generate confirmed bookings. Create a booking directly or review accepted client quotations."}
             </p>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateWizard(true);
+                  setCreateWizardStep(1);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  height: 40,
+                  padding: '0 20px',
+                  background: '#F05A22',
+                  border: 'none',
+                  borderRadius: 8,
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  fontSize: 13.5,
+                  cursor: 'pointer',
+                  boxShadow: '0 2px 8px rgba(240, 90, 34, 0.25)',
+                }}
+              >
+                <Plus size={16} strokeWidth={2.5} />
+                <span>Create Booking</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/quotations')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  height: 40,
+                  padding: '0 16px',
+                  background: '#FFFFFF',
+                  border: '1px solid #CBD5E1',
+                  borderRadius: 8,
+                  color: '#334155',
+                  fontWeight: 600,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                }}
+              >
+                <FileText size={15} />
+                <span>View Accepted Quotations</span>
+              </button>
+              {(searchQuery || statusFilter !== "ALL" || clientFilter !== "ALL" || paymentFilter !== "ALL" || tripTypeFilter !== "ALL") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setStatusFilter("ALL");
+                    setActiveTab("ALL");
+                    setClientFilter("ALL");
+                    setPaymentFilter("ALL");
+                    setDateRangeFilter("ALL");
+                    setTripTypeFilter("ALL");
+                    setPage(1);
+                  }}
+                  style={{
+                    height: 40,
+                    padding: '0 14px',
+                    background: '#F1F5F9',
+                    border: 'none',
+                    borderRadius: 8,
+                    color: '#334155',
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Clear All Filters
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <>
-          <div className="bookings-desktop-table-wrap">
-          <table className="bookings-table" style={{ minWidth: 1260 }}>
-            <thead>
+          <div className="bookings-desktop-table-wrap" style={{ maxHeight: 'calc(100vh - 360px)', overflowY: 'auto' }}>
+          <table className="bookings-table" style={{ minWidth: 1120 }}>
+            <thead style={{ position: 'sticky', top: 0, zIndex: 4, backgroundColor: '#F8FAFC' }}>
               <tr>
                 <th style={{ width: 38, paddingLeft: 12, paddingRight: 4 }} aria-label="Expand row" />
                 <th style={{ width: 40, paddingLeft: 6 }}>
@@ -2899,6 +3343,20 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
                     {detailBooking.payment_status}
                   </span>
                 </div>
+                <div>
+                  <div style={{ color: "#64748B", fontSize: 12, marginBottom: 2 }}>Selected Vendor</div>
+                  <strong style={{ color: "#111111" }}>
+                    {detailQuoteMeta.vendorName || "Pending Assignment"}
+                    {detailQuoteMeta.vendorPhone ? ` (${detailQuoteMeta.vendorPhone})` : ""}
+                  </strong>
+                </div>
+                <div>
+                  <div style={{ color: "#64748B", fontSize: 12, marginBottom: 2 }}>Accepted Quote & Price</div>
+                  <strong style={{ color: "#111111" }}>
+                    {detailQuoteMeta.quoteCode || "—"}
+                    {detailQuoteMeta.acceptedPrice ? ` • ₹${detailQuoteMeta.acceptedPrice.toLocaleString("en-IN")}` : ""}
+                  </strong>
+                </div>
               </div>
 
               {/* Administrative Status Progression Controls */}
@@ -2913,6 +3371,23 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
                   Booking Status Actions
                 </h4>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+                  <button
+                    className="btn-sub-action"
+                    disabled={updatingStatus}
+                    onClick={handleSendAssignmentRequestToVendor}
+                    style={{
+                      padding: "6px 12px",
+                      fontSize: 12,
+                      borderRadius: 6,
+                      border: "1px solid #F45325",
+                      background: detailQuoteMeta.assignmentRequested ? "#ECFDF5" : "#FFF7ED",
+                      color: detailQuoteMeta.assignmentRequested ? "#047857" : "#C2410C",
+                      fontWeight: 700,
+                      cursor: "pointer"
+                    }}
+                  >
+                    {detailQuoteMeta.assignmentRequested ? "✓ Assignment Requested (Resend)" : "Send Assignment Request to Vendor"}
+                  </button>
                   <button
                     className="btn-sub-action"
                     disabled={updatingStatus || detailBooking.booking_status === "CONFIRMED"}
@@ -3133,21 +3608,26 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    {detailTrips.map(trip => (
+                    {detailTrips.map(trip => {
+                      const verif = detailQuoteMeta.tripVerificationMap[trip.id];
+                      const verifStatus = verif?.status || "PENDING";
+                      return (
                       <div
                         key={trip.id}
                         style={{
                           display: "flex",
+                          flexWrap: "wrap",
                           alignItems: "center",
                           justifyContent: "space-between",
+                          gap: 10,
                           padding: 12,
                           background: "#FFFFFF",
                           border: "1px solid #E2E8F0",
                           borderRadius: 8,
                         }}
                       >
-                        <div>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
+                        <div style={{ flex: 1, minWidth: 260 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
                             <span style={{ fontWeight: 700, fontSize: 13, color: "#111111" }}>
                               TRP-{trip.id.substring(0, 8)}
                             </span>
@@ -3161,16 +3641,72 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
                             }}>
                               {trip.trip_status}
                             </span>
+                            <span style={{
+                              fontSize: 11,
+                              padding: "2px 8px",
+                              borderRadius: 4,
+                              background: verifStatus === "APPROVED" ? "#DCFCE7" : verifStatus === "REJECTED" ? "#FEE2E2" : "#FEF3C7",
+                              color: verifStatus === "APPROVED" ? "#166534" : verifStatus === "REJECTED" ? "#991B1B" : "#92400E",
+                              fontWeight: 700,
+                            }}>
+                              {verifStatus === "APPROVED"
+                                ? "Verified & Shared with Client"
+                                : verifStatus === "REJECTED"
+                                  ? `Rejected: ${verif?.reason || "Correction Required"}`
+                                  : "Pending Admin Verification"}
+                            </span>
                           </div>
-                          <div style={{ fontSize: 12, color: "#64748B", display: "flex", gap: 12 }}>
+                          <div style={{ fontSize: 12, color: "#64748B", display: "flex", flexWrap: "wrap", gap: 12 }}>
                             <span>Vendor: <strong>{trip.vendor?.vendor_name || "Vendor"}</strong></span>
-                            <span>Vehicle: <strong>{trip.vehicle?.registration_number || trip.vehicle?.vehicle_number || "Unassigned"}</strong></span>
-                            <span>Driver: <strong>{trip.driver?.full_name || "Unassigned"}</strong></span>
+                            <span>Vehicle: <strong>{trip.vehicle?.registration_number || "Unassigned"}</strong> ({trip.vehicle?.vehicle_type || "—"}, {trip.vehicle?.rated_capacity_mt || "—"} MT)</span>
+                            <span>Driver: <strong>{trip.driver?.full_name || "Unassigned"}</strong> ({trip.driver?.mobile || "No Mobile"})</span>
                             <span>Rate: <strong>₹{Number(trip.vendor_rate || 0).toLocaleString("en-IN")}</strong></span>
                           </div>
                         </div>
+
+                        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                          {verifStatus !== "APPROVED" && (
+                            <button
+                              type="button"
+                              disabled={updatingStatus}
+                              onClick={() => handleApproveTripAssignment(trip)}
+                              style={{
+                                padding: "6px 12px",
+                                fontSize: 12,
+                                fontWeight: 700,
+                                borderRadius: 6,
+                                border: "none",
+                                background: "#10B981",
+                                color: "#FFFFFF",
+                                cursor: "pointer",
+                              }}
+                            >
+                              Approve & Share with Client
+                            </button>
+                          )}
+                          {verifStatus !== "REJECTED" && (
+                            <button
+                              type="button"
+                              disabled={updatingStatus}
+                              onClick={() => handleRejectTripAssignment(trip)}
+                              style={{
+                                padding: "6px 12px",
+                                fontSize: 12,
+                                fontWeight: 600,
+                                borderRadius: 6,
+                                border: "1px solid #FCA5A5",
+                                background: "#FEF2F2",
+                                color: "#DC2626",
+                                cursor: "pointer",
+                              }}
+                            >
+                              Reject
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

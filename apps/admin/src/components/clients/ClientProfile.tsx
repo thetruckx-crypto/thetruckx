@@ -11,6 +11,7 @@ import {
 import { supabase, ensureAdminSession } from "../../utils/supabase";
 import { useAuth } from "../../context/AuthContext";
 import { DocumentPreviewModal } from "../common/DocumentPreviewModal";
+import { RegistrationStageTracker } from "../common/RegistrationStageTracker";
 import { resolveClientDocumentType } from "./ClientDirectory";
 import { formatDisplayId, generateDbNeclId } from "../../utils/idGenerator";
 import { EditClientModal } from "./EditClientModal";
@@ -2510,6 +2511,53 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
                         {log.details.reason && <div>Reason: <em>"{log.details.reason}"</em></div>}
                         {log.details.requirementId && <div>Requirement: <span style={{ fontFamily: "monospace" }}>{log.details.requirementId}</span> ({log.details.origin} → {log.details.destination})</div>}
                         {log.details.bookingId && <div>Booking: <span style={{ fontFamily: "monospace" }}>{log.details.bookingId}</span></div>}
+                        {Array.isArray(log.details.changes) && log.details.changes.length > 0 && (
+                          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+                            {log.details.changes.map((chg: any, cIdx: number) => (
+                              <div
+                                key={cIdx}
+                                style={{
+                                  display: "flex",
+                                  flexWrap: "wrap",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  padding: "6px 10px",
+                                  background: "#FFFFFF",
+                                  border: "1px solid #E2E8F0",
+                                  borderRadius: 6,
+                                  fontSize: 12,
+                                }}
+                              >
+                                <span style={{ fontWeight: 600, color: "#1E293B" }}>
+                                  {chg.label || chg.field}:
+                                </span>
+                                <span
+                                  style={{
+                                    color: "#991B1B",
+                                    background: "#FEE2E2",
+                                    padding: "1px 6px",
+                                    borderRadius: 4,
+                                    textDecoration: "line-through",
+                                  }}
+                                >
+                                  {chg.previousValue || "—"}
+                                </span>
+                                <span style={{ color: "#64748B" }}>→</span>
+                                <span
+                                  style={{
+                                    color: "#166534",
+                                    background: "#DCFCE7",
+                                    padding: "1px 6px",
+                                    borderRadius: 4,
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  {chg.newValue || "—"}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2945,6 +2993,16 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
         </div>
       </div>
 
+      {/* 5-Stage Onboarding & Approval Progress */}
+      <RegistrationStageTracker
+        entityType="CLIENT"
+        status={client.status}
+        hasFullDetails={Boolean(client.company_name && (client.gst_number || client.pan_number || client.phone || primaryContact?.phone))}
+        docsSubmitted={documents.length > 0}
+        docsVerified={documents.length > 0 && documents.every((d: any) => ["VERIFIED", "APPROVED"].includes((d.verification_status || "").toUpperCase()))}
+        onStepClick={(tab) => setActiveTab(tab)}
+      />
+
       {/* Company Overview Banner Card */}
       <div className="company-banner-card">
         <div className="banner-left-identity">
@@ -2974,16 +3032,33 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
             </div>
 
             <div className="banner-contacts-row">
-              {(primaryContact?.mobile || client.company_phone) && (
+              {primaryContact?.mobile && (
                 <a
-                  href={`tel:${primaryContact?.mobile || client.company_phone}`}
+                  href={`tel:${primaryContact.mobile}`}
                   className="banner-contact-item"
+                  title="Verified Person Mobile Number"
                 >
                   <Phone size={13} color="#F45325" />
                   <span>
-                    {primaryContact?.mobile
-                      ? (primaryContact.mobile.startsWith("+") ? primaryContact.mobile : `+91 ${primaryContact.mobile.replace(/\D/g, "").slice(-10)}`)
-                      : (client.company_phone?.startsWith("+") ? client.company_phone : `+91 ${(client.company_phone || "").replace(/\D/g, "").slice(-10)}`)}
+                    Person:{" "}
+                    {primaryContact.mobile.startsWith("+")
+                      ? primaryContact.mobile
+                      : `+91 ${primaryContact.mobile.replace(/\D/g, "").slice(-10)}`}
+                  </span>
+                </a>
+              )}
+              {client.company_phone && (
+                <a
+                  href={`tel:${client.company_phone}`}
+                  className="banner-contact-item"
+                  title="Company Phone Number"
+                >
+                  <Phone size={13} color="#64748B" />
+                  <span>
+                    Company:{" "}
+                    {client.company_phone.startsWith("+")
+                      ? client.company_phone
+                      : `+91 ${client.company_phone.replace(/\D/g, "").slice(-10)}`}
                   </span>
                 </a>
               )}
@@ -3830,6 +3905,11 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
                           </span>
                           <span className="primary-tag">Primary</span>
                         </div>
+                        {(primaryContact.designation || primaryContact.department) && (
+                          <div style={{ fontSize: 12, color: "#64748B", marginTop: 2 }}>
+                            {[primaryContact.designation, primaryContact.department].filter(Boolean).join(" • ")}
+                          </div>
+                        )}
                         <div style={{ fontSize: 12.5, fontWeight: 500, color: "#111111", marginTop: 4 }}>
                           +91 {primaryContact.mobile}
                         </div>
@@ -3874,6 +3954,82 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
                     </div>
                   )}
                 </div>
+
+                {/* Card 2b: Profile Update History (Previous vs Updated) */}
+                {(() => {
+                  const profileUpdateLogs = auditLogs.filter(
+                    (l: any) =>
+                      l.event_type === "CLIENT_PROFILE_UPDATED" ||
+                      (Array.isArray(l.details?.changes) && l.details.changes.length > 0)
+                  );
+                  return (
+                    <div className="profile-side-card">
+                      <div className="side-card-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <h4 className="side-card-title">Profile Change History</h4>
+                        {profileUpdateLogs.length > 0 && (
+                          <button
+                            onClick={() => setActiveTab("activity")}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "#F05A22",
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              padding: 0,
+                            }}
+                          >
+                            View All ({profileUpdateLogs.length})
+                          </button>
+                        )}
+                      </div>
+
+                      {profileUpdateLogs.length === 0 ? (
+                        <div style={{ fontSize: 12.5, color: "#64748B" }}>
+                          No profile edits recorded yet.
+                        </div>
+                      ) : (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                          {profileUpdateLogs.slice(0, 3).map((log: any, lIdx: number) => (
+                            <div
+                              key={log.id || lIdx}
+                              style={{
+                                padding: "10px",
+                                background: "#F8FAFC",
+                                border: "1px solid #E2E8F0",
+                                borderRadius: 8,
+                                fontSize: 12,
+                              }}
+                            >
+                              <div style={{ display: "flex", justifyContent: "space-between", color: "#64748B", marginBottom: 6 }}>
+                                <span style={{ fontWeight: 600, color: "#0F172A" }}>
+                                  {log.details?.updatedBy || "Client User"}
+                                </span>
+                                <span>
+                                  {log.created_at ? new Date(log.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—"}
+                                </span>
+                              </div>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                                {(log.details?.changes || []).map((chg: any, cIdx: number) => (
+                                  <div key={cIdx} style={{ lineHeight: 1.4 }}>
+                                    <span style={{ fontWeight: 600, color: "#334155" }}>{chg.label || chg.field}: </span>
+                                    <span style={{ color: "#991B1B", textDecoration: "line-through" }}>
+                                      {chg.previousValue || "—"}
+                                    </span>
+                                    <span style={{ color: "#64748B" }}> → </span>
+                                    <span style={{ color: "#166534", fontWeight: 600 }}>
+                                      {chg.newValue || "—"}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Card 3: Additional Contacts */}
                 <div className="profile-side-card">

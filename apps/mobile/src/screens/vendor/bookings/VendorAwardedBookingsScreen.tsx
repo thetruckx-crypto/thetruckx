@@ -19,8 +19,6 @@ import {
   PlusCircle,
   Navigation,
 } from 'lucide-react-native';
-import { ScenicHeroBanner } from '../../../components/ScenicHeroBanner';
-import { BottomGoldWings } from '../../../components/BottomGoldWings';
 import { vendorService } from '../../../services/vendorService';
 
 interface VendorAwardedBookingsScreenProps {
@@ -65,6 +63,15 @@ export const VendorAwardedBookingsScreen: React.FC<VendorAwardedBookingsScreenPr
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      {/* Clean Top Header Bar */}
+      <View style={styles.topBar}>
+        <TouchableOpacity style={styles.backBtn} onPress={onBack} accessibilityLabel="Back">
+          <ChevronLeft size={22} color="#172B4D" />
+        </TouchableOpacity>
+        <Text style={styles.topBarTitle}>Awarded Bookings</Text>
+        <View style={{ width: 38 }} />
+      </View>
+
       <ScrollView
         contentContainerStyle={styles.scrollContainer}
         bounces={false}
@@ -72,21 +79,9 @@ export const VendorAwardedBookingsScreen: React.FC<VendorAwardedBookingsScreenPr
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F05A22" />
         }
       >
-        {/* Top Banner */}
-        <View style={styles.topWrap}>
-          <ScenicHeroBanner height={180} />
-          <TouchableOpacity style={styles.backBtn} onPress={onBack} accessibilityLabel="Back">
-            <ChevronLeft size={22} color="#172B4D" />
-          </TouchableOpacity>
-          
-        </View>
-
         {/* Content */}
         <View style={styles.contentWrap}>
           <View style={styles.headingWrap}>
-            <Text style={styles.titleText}>
-              Awarded <Text style={styles.goldText}>Bookings</Text>
-            </Text>
             <Text style={styles.subText}>
               Confirmed client contracts allocated to your fleet ready for lorry placement and dispatch.
             </Text>
@@ -181,7 +176,6 @@ export const VendorAwardedBookingsScreen: React.FC<VendorAwardedBookingsScreenPr
           )}
         </View>
       </ScrollView>
-      <BottomGoldWings />
     </SafeAreaView>
   );
 };
@@ -193,24 +187,30 @@ const styles = StyleSheet.create({
   },
   scrollContainer: {
     flexGrow: 1,
-    paddingBottom: 40,
+    paddingBottom: 90,
   },
-  topWrap: {
-    position: 'relative',
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  topBarTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#172B4D',
   },
   backBtn: {
-    position: 'absolute',
-    top: 16,
-    left: 16,
     width: 38,
     height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 10,
   },
   logoWrap: {
     position: 'absolute',

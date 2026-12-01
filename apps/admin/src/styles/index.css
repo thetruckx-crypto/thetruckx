@@ -10127,8 +10127,9 @@ button.client-name-text:hover {
    ══════════════════════════════════════════════════════════════════════════ */
 
 .vendor-profile-page-wrapper {
-  padding: 24px 32px 48px;
-  max-width: 1560px;
+  width: 100%;
+  max-width: 100%;
+  padding: 20px 24px 44px;
   margin: 0 auto;
   box-sizing: border-box;
   animation: fadeIn 0.25s var(--ease);
@@ -10271,6 +10272,7 @@ button.client-name-text:hover {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .btn-orange-action {
@@ -10410,26 +10412,33 @@ button.client-name-text:hover {
 }
 
 .banner-company-title {
-  font-size: 20px;
+  font-size: 21px;
   font-weight: 800;
-  color: #111827;
-  margin: 0 0 4px 0;
+  color: #0F172A;
+  margin: 0 0 6px 0;
+  line-height: 1.25;
 }
 
 .banner-id {
-  font-size: 12px;
+  display: inline-block;
+  font-size: 12.5px;
   font-family: var(--font-mono, monospace);
   color: var(--brand, #F4510B);
+  background: #FFF3EC;
+  border: 1px solid #FFE0D1;
+  padding: 2px 9px;
+  border-radius: 6px;
   font-weight: 700;
-  margin: 0 0 6px 0;
+  margin: 0 0 8px 0;
 }
 
 .banner-meta-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
-  color: #64748B;
+  font-size: 13px;
+  font-weight: 500;
+  color: #475569;
   flex-wrap: wrap;
 }
 
@@ -10460,54 +10469,62 @@ button.client-name-text:hover {
 /* Stats Row */
 .vendor-summary-stats-row {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
   gap: 14px;
-  margin-bottom: 24px;
+  margin-bottom: 22px;
 }
 
 .stat-cell {
   background: #FFFFFF;
   border: 1px solid #E5EAF0;
   border-radius: 12px;
-  padding: 14px 16px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   box-shadow: 0 1px 3px rgba(23, 43, 77, 0.03);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.stat-cell:hover {
+  border-color: #CBD5E1;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
 }
 
 .stat-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
-  color: #64748B;
+  color: #475569;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .stat-value {
-  font-size: 20px;
+  font-size: 24px;
   font-weight: 800;
-  color: #111827;
+  color: #0F172A;
+  line-height: 1.15;
 }
 
 /* Tabs Bar */
 .vendor-tabs-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  border-bottom: 1px solid #E5EAF0;
-  margin-bottom: 24px;
+  gap: 8px;
+  border-bottom: 1.5px solid #E5EAF0;
+  margin-bottom: 22px;
   overflow-x: auto;
+  padding-bottom: 1px;
 }
 
 .vendor-tab-item {
-  padding: 10px 16px;
+  padding: 11px 16px;
   background: transparent;
   border: none;
-  border-bottom: 2px solid transparent;
+  border-bottom: 2.5px solid transparent;
   font-size: 13.5px;
   font-weight: 600;
-  color: #64748B;
+  color: #475569;
   cursor: pointer;
   transition: all 0.2s ease;
   white-space: nowrap;
@@ -10515,22 +10532,22 @@ button.client-name-text:hover {
 }
 
 .vendor-tab-item:hover {
-  color: #111827;
-  background: rgba(240, 90, 34, 0.04);
+  color: #0F172A;
+  background: rgba(240, 90, 34, 0.05);
 }
 
 .vendor-tab-item.active {
   color: var(--brand, #F4510B);
   border-bottom-color: var(--brand, #F4510B);
   font-weight: 700;
-  background: rgba(240, 90, 34, 0.06);
+  background: rgba(240, 90, 34, 0.08);
 }
 
 /* Tab Content Layout */
 .tab-content-grid {
   display: grid;
-  grid-template-columns: 1fr 380px;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1.6fr) minmax(340px, 1fr);
+  gap: 20px;
   align-items: flex-start;
 }
 
@@ -10684,7 +10701,7 @@ button.client-name-text:hover {
 
 @media (max-width: 1180px) {
   .vendor-summary-stats-row {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
   }
   .tab-content-grid {
     grid-template-columns: 1fr;
@@ -10696,7 +10713,7 @@ button.client-name-text:hover {
     padding: 16px;
   }
   .vendor-summary-stats-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 
@@ -13134,17 +13151,16 @@ button.client-name-text:hover {
 /* 1. Header Hero Banner */
 .vendor-directory-page-wrapper .client-header-hero {
   background: #FFFFFF !important;
-  border: 1px solid #E5EAF1 !important;
+  border: 1px solid #E2E8F0 !important;
   border-radius: 16px;
-  padding: 24px 32px;
+  padding: 24px 28px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 24px;
   position: relative;
   overflow: hidden;
-  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .vendor-directory-page-wrapper .client-header-hero::before {
@@ -13169,22 +13185,22 @@ button.client-name-text:hover {
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #94A3B8;
+  color: #64748B;
   margin-bottom: 8px;
   font-weight: 500;
 }
 
 .vendor-directory-page-wrapper .breadcrumb-chevron {
-  color: #64748B;
+  color: #94A3B8;
 }
 
 .vendor-directory-page-wrapper .breadcrumb-current {
-  color: #FFFFFF !important;
+  color: #0F172A !important;
   font-weight: 700;
 }
 
 .vendor-directory-page-wrapper .client-directory-title {
-  color: #FFFFFF !important;
+  color: #0F172A !important;
   font-size: 26px !important;
   font-weight: 800 !important;
   margin: 0 0 6px 0 !important;
@@ -13193,10 +13209,10 @@ button.client-name-text:hover {
 }
 
 .vendor-directory-page-wrapper .client-directory-desc {
-  color: #CBD5E1 !important;
+  color: #475569 !important;
   font-size: 13.5px !important;
   margin: 0 !important;
-  line-height: 1.4;
+  line-height: 1.45;
   max-width: 650px;
 }
 
@@ -13205,18 +13221,17 @@ button.client-name-text:hover {
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
 }
 
 .vendor-directory-page-wrapper .header-partner-badge {
   display: flex;
   align-items: center;
   gap: 10px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #FFF7ED;
+  border: 1px solid #FED7AA;
   border-radius: 10px;
-  padding: 6px 14px;
-  backdrop-filter: blur(4px);
+  padding: 7px 14px;
 }
 
 .vendor-directory-page-wrapper #btn-add-vendor.btn-create-orange {

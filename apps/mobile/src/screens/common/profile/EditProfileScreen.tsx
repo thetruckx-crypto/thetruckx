@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -58,15 +58,14 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
 
   const clientId =
     session?.clientCode ||
-    session?.clientId ||
-    formatDisplayId('CL', session?.userId, session?.createdAt);
+    formatDisplayId('CL', session?.clientId || session?.userId, session?.createdAt);
 
   const roleSpecificId =
     role === 'CLIENT'
       ? clientId
       : role === 'VENDOR'
-        ? (session?.vendorCode || session?.vendorId || formatDisplayId('VE', session?.userId, session?.createdAt))
-        : (session?.driverCode || session?.driverId || formatDisplayId('DR', session?.userId, session?.createdAt));
+        ? (session?.vendorCode || formatDisplayId('VD', session?.vendorId || session?.userId, session?.createdAt))
+        : (session?.driverCode || formatDisplayId('DR', session?.driverId || session?.userId, session?.createdAt));
 
   const roleSpecificLabel =
     role === 'CLIENT'
@@ -95,6 +94,9 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
   const [showPhotoModal, setShowPhotoModal] = useState(false);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const initializedRef = useRef(false);
+  const lastSavedSnapshotRef = useRef<string>('');
 
   useEffect(() => {
     (async () => {
@@ -204,13 +206,20 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
     setPhotoUri('');
   };
 
-  const handleSave = async () => {
+  const performSave = useCallback(async (isAutoSave: boolean) => {
     if (!fullName.trim()) {
-      Alert.alert('Required Field', 'Full Name cannot be empty.');
+      if (!isAutoSave) {
+        Alert.alert('Required Field', 'Full Name cannot be empty.');
+      }
       return;
     }
 
-    setSaving(true);
+    if (isAutoSave) {
+      setAutoSaveStatus('saving');
+    } else {
+      setSaving(true);
+    }
+
     try {
       let finalPhotoUrl = photoUri;
 
@@ -228,10 +237,10 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
 
           if (uploadRes.success && uploadRes.fileUrl) {
             finalPhotoUrl = uploadRes.fileUrl;
+            setPhotoUri(finalPhotoUrl);
           }
         } catch (uploadErr) {
           console.warn('Profile photo upload to cloud storage deferred:', uploadErr);
-          // Keep local uri so client sees their updated photo
         } finally {
           setPhotoUploading(false);
         }
@@ -248,19 +257,33 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
         accountId,
       };
 
-      await authService.updateUserProfile(
-        session?.userId || clientId || 'usr-default',
+      const saveRes = await authService.updateUserProfile(
+        session?.userId || session?.clientId || 'usr-default',
         session?.role || 'CLIENT',
         updatedFields
       );
+
+      if (!saveRes.success) {
+        throw new Error(saveRes.message || 'Unable to save profile to database.');
+      }
+
+      lastSavedSnapshotRef.current = JSON.stringify({
+        fullName: updatedFields.fullName,
+        email: updatedFields.email,
+        companyName: updatedFields.companyName,
+        designation: updatedFields.designation,
+        department: updatedFields.department,
+        address: updatedFields.address,
+        photoUri: finalPhotoUrl,
+      });
 
       const refreshed = await authService.checkExistingSession();
       const updatedSession: AuthSessionData = {
         ...(refreshed || session!),
         ...updatedFields,
-        userId: session?.role === 'CLIENT' ? clientId : (refreshed?.userId || session?.userId || 'usr-default'),
+        userId: refreshed?.userId || session?.userId || 'usr-default',
         clientCode: session?.role === 'CLIENT' ? clientId : (refreshed?.clientCode || session?.clientCode),
-        clientId: session?.role === 'CLIENT' ? clientId : (refreshed?.clientId || session?.clientId),
+        clientId: refreshed?.clientId || session?.clientId,
         accountId,
         profilePhotoUrl: finalPhotoUrl,
       };
@@ -268,15 +291,56 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
       await authService.saveSession(updatedSession);
       onProfileUpdated(updatedSession);
 
-      Alert.alert('Profile Saved', 'Your profile details have been updated successfully.', [
-        { text: 'OK', onPress: onBack },
-      ]);
+      if (isAutoSave) {
+        setAutoSaveStatus('saved');
+      } else {
+        setAutoSaveStatus('saved');
+        Alert.alert('Profile Saved', 'Your profile details have been saved to the database.', [
+          { text: 'OK', onPress: onBack },
+        ]);
+      }
     } catch (err: any) {
-      Alert.alert('Save Failed', err.message || 'Unable to update profile.');
+      if (isAutoSave) {
+        setAutoSaveStatus('error');
+      } else {
+        Alert.alert('Save Failed', err.message || 'Unable to update profile.');
+      }
     } finally {
-      setSaving(false);
+      if (!isAutoSave) {
+        setSaving(false);
+      }
     }
-  };
+  }, [fullName, email, companyName, designation, department, address, photoUri, accountId, clientId, session, onProfileUpdated, onBack]);
+
+  useEffect(() => {
+    const currentSnapshot = JSON.stringify({
+      fullName: fullName.trim(),
+      email: email.trim(),
+      companyName: companyName.trim(),
+      designation: designation.trim(),
+      department: department.trim(),
+      address: address.trim(),
+      photoUri,
+    });
+
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      lastSavedSnapshotRef.current = currentSnapshot;
+      return;
+    }
+
+    if (currentSnapshot === lastSavedSnapshotRef.current || !fullName.trim()) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      performSave(true);
+    }, 1800);
+
+    return () => clearTimeout(timer);
+  }, [fullName, email, companyName, designation, department, address, photoUri, performSave]);
+
+  const handleSave = () => performSave(false);
 
   const initials = fullName
     .split(' ')
@@ -307,13 +371,49 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
             onPress={handleSave}
             disabled={saving}
           >
-            {saving ? (
+            {saving || autoSaveStatus === 'saving' ? (
               <ActivityIndicator size="small" color="#F05A22" />
             ) : (
               <Text style={styles.saveBtnTopText}>Save</Text>
             )}
           </TouchableOpacity>
         </View>
+        {autoSaveStatus !== 'idle' && (
+          <View
+            style={{
+              backgroundColor:
+                autoSaveStatus === 'error'
+                  ? '#FEF2F2'
+                  : autoSaveStatus === 'saving'
+                    ? '#FFF7ED'
+                    : '#ECFDF5',
+              paddingVertical: 5,
+              paddingHorizontal: 16,
+              borderBottomWidth: 1,
+              borderBottomColor: '#E2E8F0',
+              alignItems: 'center',
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 11.5,
+                fontWeight: '600',
+                color:
+                  autoSaveStatus === 'error'
+                    ? '#DC2626'
+                    : autoSaveStatus === 'saving'
+                      ? '#C2410C'
+                      : '#059669',
+              }}
+            >
+              {autoSaveStatus === 'saving'
+                ? 'Saving changes to database...'
+                : autoSaveStatus === 'error'
+                  ? 'Auto-save failed. Tap Save to retry.'
+                  : '✓ Changes automatically saved to database'}
+            </Text>
+          </View>
+        )}
 
         <ScrollView
           contentContainerStyle={styles.scrollContainer}

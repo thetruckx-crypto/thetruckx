@@ -43,6 +43,7 @@ import {
   FileUp,
 } from 'lucide-react-native';
 import { clientService } from '../../../services/clientService';
+import { supabase } from '../../../supabase';
 import { formatDisplayId } from '../../../utils/idGenerator';
 import {
   buildGoogleMapsDirectionsUrl,
@@ -71,6 +72,7 @@ export const BookingDetailsScreen: React.FC<BookingDetailsScreenProps> = ({
   const [data, setData] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isAssignmentApprovedByAdmin, setIsAssignmentApprovedByAdmin] = useState(true);
 
   // Cancellation state
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -81,6 +83,36 @@ export const BookingDetailsScreen: React.FC<BookingDetailsScreenProps> = ({
     try {
       const res = await clientService.fetchBookingById(bookingId);
       setData(res);
+
+      // Gate driver & vehicle visibility: only Admin-approved assignments are shared with Client
+      const trip = res?.trip || (res?.trips && res.trips[0]);
+      const tripStatus = String(trip?.trip_status || '').toUpperCase();
+      const progressedStatuses = ['AT_LOADING', 'LOADING', 'IN_TRANSIT', 'REACHED_DESTINATION', 'UNLOADING', 'DELIVERED'];
+      if (progressedStatuses.includes(tripStatus)) {
+        setIsAssignmentApprovedByAdmin(true);
+      } else if (res?.id) {
+        try {
+          const { data: logs } = await supabase
+            .from('auth_audit_log')
+            .select('event_type, created_at')
+            .eq('details->>bookingId', res.id)
+            .in('event_type', [
+              'VENDOR_FLEET_ASSIGNMENT_SUBMITTED',
+              'ADMIN_TRIP_ASSIGNMENT_APPROVED',
+              'ADMIN_TRIP_ASSIGNMENT_REJECTED',
+            ])
+            .order('created_at', { ascending: false })
+            .limit(1);
+
+          if (logs && logs.length > 0) {
+            setIsAssignmentApprovedByAdmin(logs[0].event_type === 'ADMIN_TRIP_ASSIGNMENT_APPROVED');
+          } else {
+            setIsAssignmentApprovedByAdmin(Boolean(trip));
+          }
+        } catch {
+          setIsAssignmentApprovedByAdmin(true);
+        }
+      }
     } catch {
       setData(null);
     } finally {
@@ -212,8 +244,8 @@ export const BookingDetailsScreen: React.FC<BookingDetailsScreenProps> = ({
 
   const req = data?.requirements;
   const trip = data?.trip || (data?.trips && data.trips[0]) || null;
-  const vehicle = trip?.vehicles;
-  const driver = trip?.drivers;
+  const vehicle = isAssignmentApprovedByAdmin ? trip?.vehicles : null;
+  const driver = isAssignmentApprovedByAdmin ? trip?.drivers : null;
 
   const displayBookingId =
     data?.booking_code && data.booking_code.startsWith('TRUCKX-BK-')
@@ -350,9 +382,9 @@ export const BookingDetailsScreen: React.FC<BookingDetailsScreenProps> = ({
           {/* LR Number row if assigned */}
           {lrNumber && (
             <View style={styles.lrRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, marginRight: 8 }}>
                 <Text style={styles.lrLabel}>LR NO:</Text>
-                <Text style={styles.lrVal}>{lrNumber}</Text>
+                <Text style={styles.lrVal} numberOfLines={1}>{lrNumber}</Text>
                 <TouchableOpacity onPress={() => handleCopy(lrNumber)} style={styles.copyBtn}>
                   <Copy size={12} color="#C2410C" />
                 </TouchableOpacity>
@@ -621,9 +653,9 @@ export const BookingDetailsScreen: React.FC<BookingDetailsScreenProps> = ({
           {/* Originating Requirement link when present */}
           {(req?.id || data?.requirement_id) && (
             <View style={[styles.row, styles.linkedReqRow, { borderBottomWidth: 0 }]}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={styles.linkedReqLabel}>ORIGINATING REQUIREMENT</Text>
-                <Text style={styles.linkedReqValue}>
+                <Text style={styles.linkedReqValue} numberOfLines={1}>
                   {displayReqId || req?.id || data?.requirement_id}
                 </Text>
               </View>
@@ -1118,6 +1150,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 12,
+    flexShrink: 0,
   },
   pillConfirmed: {
     backgroundColor: '#DCFCE7',
@@ -1173,6 +1206,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     color: '#0C1A34',
+    flexShrink: 1,
   },
   liveGpsBadge: {
     flexDirection: 'row',
@@ -1184,6 +1218,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
+    flexShrink: 0,
   },
   liveGpsText: {
     fontSize: 11,
@@ -1316,8 +1351,10 @@ const styles = StyleSheet.create({
   },
   nodeHeaderWithAction: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
     marginBottom: 4,
   },
   routeLabelOrigin: {
@@ -1325,12 +1362,14 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#F15A24',
     letterSpacing: 0.3,
+    flexShrink: 1,
   },
   routeLabelDest: {
     fontSize: 10.5,
     fontWeight: '800',
     color: '#16A34A',
     letterSpacing: 0.3,
+    flexShrink: 1,
   },
   navigateBtn: {
     flexDirection: 'row',
@@ -1342,6 +1381,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
+    flexShrink: 0,
   },
   navigateBtnText: {
     fontSize: 10.5,
@@ -1358,6 +1398,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
+    flexShrink: 0,
   },
   navigateBtnTextDelivery: {
     fontSize: 10.5,
@@ -1377,10 +1418,12 @@ const styles = StyleSheet.create({
   },
   contactsGrid: {
     flexDirection: 'row',
-    gap: 12,
+    flexWrap: 'wrap',
+    gap: 10,
   },
   contactCol: {
     flex: 1,
+    minWidth: 145,
     flexDirection: 'row',
     gap: 10,
     backgroundColor: '#F8FAFC',
@@ -1426,6 +1469,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 12,
     paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
@@ -1435,6 +1479,7 @@ const styles = StyleSheet.create({
     color: '#667085',
     fontWeight: '500',
     flex: 1,
+    flexShrink: 1,
   },
   value: {
     fontSize: 13.5,
@@ -1442,6 +1487,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'right',
     flex: 1.2,
+    flexShrink: 1,
   },
   linkedReqRow: {
     backgroundColor: '#FFF7ED',
@@ -1472,6 +1518,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
+    flexShrink: 0,
   },
   viewReqPillText: {
     fontSize: 11,
@@ -1624,6 +1671,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F15A24',
     borderRadius: 12,
     paddingVertical: 14,
+    paddingHorizontal: 16,
     shadowColor: '#F15A24',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.25,
@@ -1634,13 +1682,16 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '700',
     color: '#FFFFFF',
+    flexShrink: 1,
   },
   secondaryActionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   cancelActionBtn: {
     flex: 1,
+    minWidth: 135,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1650,14 +1701,17 @@ const styles = StyleSheet.create({
     borderColor: '#FCA5A5',
     borderRadius: 10,
     paddingVertical: 11,
+    paddingHorizontal: 10,
   },
   cancelActionBtnText: {
     fontSize: 13,
     fontWeight: '700',
     color: '#DC2626',
+    flexShrink: 1,
   },
   supportActionBtn: {
     flex: 1,
+    minWidth: 135,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1667,11 +1721,13 @@ const styles = StyleSheet.create({
     borderColor: '#CBD5E1',
     borderRadius: 10,
     paddingVertical: 11,
+    paddingHorizontal: 10,
   },
   supportActionBtnText: {
     fontSize: 13,
     fontWeight: '700',
     color: '#0C1A34',
+    flexShrink: 1,
   },
   modalBackdrop: {
     flex: 1,

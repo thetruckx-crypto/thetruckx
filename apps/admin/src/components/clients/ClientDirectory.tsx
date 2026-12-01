@@ -571,13 +571,38 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
       // Primary users (safe isolation & multi-attribute lookup)
       let users: any[] = [];
       try {
-        const { data } = await supabase
+        await ensureAdminSession();
+        const { data, error: uErr } = await supabase
           .from("client_users")
           .select("*");
-        users = data || [];
+        if (!uErr && data && data.length > 0) {
+          users = data;
+        }
       } catch (err) {
         console.warn("[ClientDirectory] Notice querying client_users:", err);
       }
+
+      // Also extract embedded client_users from backend API gateway if direct query returned empty
+      if (users.length === 0) {
+        try {
+          const apiRes = await apiFetch("/database/clients");
+          if (apiRes.ok) {
+            const apiClients = await apiRes.json();
+            if (Array.isArray(apiClients)) {
+              apiClients.forEach((ac: any) => {
+                if (Array.isArray(ac.client_users)) {
+                  users.push(...ac.client_users);
+                }
+              });
+            }
+          }
+        } catch {}
+      }
+      companies.forEach((c: any) => {
+        if (Array.isArray(c.client_users)) {
+          users.push(...c.client_users);
+        }
+      });
 
       const userByIdMap = new Map<string, any>();
       const userByCompanyIdMap = new Map<string, any>();
@@ -695,9 +720,16 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
           kycStatus = "VERIFIED";
         }
 
-        const rawPhone = primaryUser?.mobile || c.company_phone || (c as any).phone || (c as any).mobile;
-        const cleanPhone = rawPhone ? String(rawPhone).replace(/\D/g, "").slice(-10) : "";
-        const formattedPhone = cleanPhone.length === 10 ? `+91 ${cleanPhone}` : (rawPhone ? String(rawPhone) : undefined);
+        const formatPhoneValue = (raw?: string | null) => {
+          if (!raw) return undefined;
+          const clean = String(raw).replace(/\D/g, "").slice(-10);
+          return clean.length === 10 ? `+91 ${clean}` : String(raw);
+        };
+
+        const formattedPersonPhone = formatPhoneValue(primaryUser?.mobile);
+        const formattedCompanyPhone = formatPhoneValue(
+          c.company_phone || (c as any).phone || (c as any).mobile
+        );
 
         const resolvedContactName =
           primaryUser?.full_name ||
@@ -729,11 +761,11 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
           client_type: c.business_type || c.client_type || "Private Limited",
           business_type: c.business_type,
           industry_type: c.industry_type,
-          company_phone: formattedPhone || c.company_phone,
+          company_phone: formattedCompanyPhone,
           company_email: resolvedEmail,
           primary_contact_name: resolvedContactName,
           primary_contact_designation: resolvedDesignation,
-          primary_contact_phone: formattedPhone,
+          primary_contact_phone: formattedPersonPhone,
           primary_contact_email: primaryUser?.email || c.company_email || undefined,
           kyc_status: kycStatus,
           docs_count: docCounts,
@@ -2882,22 +2914,28 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                             ? (client.primary_contact_designation || "Authorized Contact")
                             : "Pending user link"}
                         </div>
+                        {client.primary_contact_phone && (
+                          <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 3, whiteSpace: "nowrap" }}>
+                            <span style={{ fontSize: 11, color: "#64748B" }}>Person:</span>
+                            <span style={{ fontFamily: "monospace", fontSize: 11.5, color: "#0F172A", fontWeight: 600 }}>
+                              {client.primary_contact_phone}
+                            </span>
+                            <span title="Verified mobile number via OTP" style={{ color: "#10B981", display: "inline-flex" }}>
+                              <ShieldCheck size={12} />
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </td>
 
-                    {/* Contact Info (Verified Phone + Email) */}
+                    {/* Contact Info (Company Phone + Email) */}
                     <td>
                       <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" }}>
+                          <span style={{ fontSize: 11, color: "#64748B" }}>Company:</span>
                           <span style={{ fontFamily: "monospace", fontSize: 12.5, color: "#0F172A", fontWeight: 600 }}>
-                            {client.primary_contact_phone || client.company_phone || "—"}
+                            {client.company_phone || "—"}
                           </span>
-                          {(client.primary_contact_phone || client.company_phone) &&
-                            (client.primary_contact_phone !== "—" && client.company_phone !== "—") && (
-                            <span title="Verified mobile number via OTP" style={{ color: "#10B981", display: "inline-flex" }}>
-                              <ShieldCheck size={13} />
-                            </span>
-                          )}
                         </div>
                         <div
                           style={{

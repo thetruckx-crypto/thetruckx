@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { supabase, ensureAdminSession } from '../../utils/supabase';
 import { apiFetch } from '../../utils/api';
+import { RegistrationStageTracker } from '../common/RegistrationStageTracker';
 import { DocumentRejectionModal } from './DocumentRejectionModal';
 import { DocumentPreviewModal } from '../common/DocumentPreviewModal';
 import { EditVendorModal } from './EditVendorModal';
@@ -749,12 +750,11 @@ export const VendorProfile: React.FC<VendorProfileProps> = ({
         </div>
 
         <div className="profile-top-title-row">
-          <button className="btn-back-link" onClick={onBack}>
-            <ArrowLeft size={16} />
-            <span>Back</span>
-          </button>
-
           <div className="title-left-group">
+            <button className="btn-back-link" onClick={onBack}>
+              <ArrowLeft size={16} />
+              <span>Back</span>
+            </button>
             <h1 className="profile-vendor-name">{vendor.vendor_name}</h1>
             <div className="profile-badges-row">
               <span className={`status-pill ${isApproved ? 'verified' : isPending ? 'pending' : isRejected ? 'rejected' : 'inactive'}`}>
@@ -768,7 +768,7 @@ export const VendorProfile: React.FC<VendorProfileProps> = ({
             </div>
           </div>
 
-          <div className="title-right-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div className="title-right-actions">
             {isPending && (
               <>
                 {canApprove && (
@@ -838,7 +838,40 @@ export const VendorProfile: React.FC<VendorProfileProps> = ({
               {openMenuId === 'more' && (
                 <div className="action-menu-dropdown">
 
-                  <button className="menu-item" onClick={() => showToast('Message sent')}>
+                  <button
+                    className="menu-item"
+                    onClick={async () => {
+                      setOpenMenuId(null);
+                      const msg = window.prompt(`Send push notification message to ${vendor.vendor_name}:`);
+                      if (!msg || !msg.trim()) return;
+                      try {
+                        await supabase.from('auth_audit_log').insert([{
+                          user_id: vendor.id,
+                          user_type: 'ADMIN',
+                          event_type: 'ADMIN_VENDOR_MESSAGE',
+                          details: { vendorId: vendor.id, message: msg.trim() },
+                        }]);
+                        await fetch('/api/notifications/send-push', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            userId: vendor.id,
+                            role: 'VENDOR',
+                            title: 'Message from THE TRUCKX Operations',
+                            body: msg.trim(),
+                            notificationType: 'ADMIN_MESSAGE',
+                            category: 'general',
+                            entityType: 'VENDOR_ACCOUNT',
+                            entityId: vendor.id,
+                            deepLink: 'VENDOR_DASHBOARD',
+                          }),
+                        }).catch(() => {});
+                        showToast('Message sent to vendor via push notification.');
+                      } catch {
+                        showToast('Failed to send message.');
+                      }
+                    }}
+                  >
                     <Send size={14} />
                     <span>Send Message</span>
                   </button>
@@ -846,14 +879,53 @@ export const VendorProfile: React.FC<VendorProfileProps> = ({
                     <ShieldAlert size={14} />
                     <span>{isInactive ? 'Activate' : 'Block'} Vendor</span>
                   </button>
-                  <button className="menu-item" onClick={() => showToast('Exporting profile...')}>
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      setOpenMenuId(null);
+                      const exportPayload = {
+                        exportedAt: new Date().toISOString(),
+                        vendor,
+                        primaryContact,
+                        vehicles,
+                        drivers,
+                        documents,
+                      };
+                      const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${vendor.vendor_code || vendor.id}-profile.json`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      showToast('Vendor profile exported.');
+                    }}
+                  >
                     <Download size={14} />
                     <span>Export Profile</span>
                   </button>
                   {userRole === 'SUPER_ADMIN' && (
                     <>
                       <div className="menu-separator"></div>
-                      <button className="menu-item danger" onClick={() => showToast('Delete requires confirmation')}>
+                      <button
+                        className="menu-item danger"
+                        onClick={async () => {
+                          setOpenMenuId(null);
+                          if (!window.confirm(`Deactivate ${vendor.vendor_name}? This will disable their access.`)) return;
+                          try {
+                            await ensureAdminSession();
+                            const { error } = await supabase
+                              .from('vendor_companies')
+                              .update({ status: 'DEACTIVATED', updated_at: new Date().toISOString() })
+                              .eq('id', vendor.id);
+                            if (error) throw error;
+                            showToast('Vendor deactivated.');
+                            onBack();
+                          } catch (err: any) {
+                            showToast(err?.message || 'Failed to deactivate vendor.');
+                          }
+                        }}
+                      >
                         <XCircle size={14} />
                         <span>Delete</span>
                       </button>
@@ -865,6 +937,16 @@ export const VendorProfile: React.FC<VendorProfileProps> = ({
           </div>
         </div>
       </header>
+
+      {/* 5-Stage Onboarding & Approval Progress */}
+      <RegistrationStageTracker
+        entityType="VENDOR"
+        status={vendor.verification_status || vendor.status}
+        hasFullDetails={Boolean(vendor.vendor_name && (vendor.primary_mobile || vendor.email || vendor.gstin))}
+        docsSubmitted={documents.length > 0}
+        docsVerified={documents.length > 0 && documents.every((d: any) => ['VERIFIED', 'APPROVED'].includes((d.verification_status || '').toUpperCase()))}
+        onStepClick={(tab) => setActiveTab(tab as VendorTab)}
+      />
 
       {/* Profile Banner */}
       <section className="vendor-profile-banner-card">
@@ -1115,19 +1197,31 @@ export const VendorProfile: React.FC<VendorProfileProps> = ({
                         </tr>
                       </thead>
                       <tbody>
-                        {drivers.slice(0, 3).map((d: any) => (
-                          <tr key={d.id}>
-                            <td className="bold-text">{d.full_name || 'Driver'}</td>
-                            <td>{d.mobile ? `+91 ${d.mobile}` : '—'}</td>
-                            <td className="mono-text">{d.license_number || d.dl_number || '—'}</td>
-                            <td>
-                              <span className={`status-pill ${d.verification_status === 'VERIFIED' ? 'verified' : 'active'}`}>
-                                <span className="dot-indicator"></span>
-                                {d.verification_status || d.status || 'Active'}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
+                        {drivers.slice(0, 5).map((d: any) => {
+                          const rawMob = String(d.mobile || '').replace(/\D/g, '').slice(-10);
+                          const formattedMob = rawMob.length === 10 ? `+91 ${rawMob}` : (d.mobile || '—');
+                          const dStatus = (d.verification_status || d.status || 'Active').toUpperCase();
+                          const pillClass = dStatus === 'VERIFIED' || dStatus === 'APPROVED'
+                            ? 'verified'
+                            : dStatus === 'REJECTED'
+                              ? 'rejected'
+                              : dStatus === 'PENDING' || dStatus === 'PENDING_APPROVAL'
+                                ? 'pending'
+                                : 'active';
+                          return (
+                            <tr key={d.id}>
+                              <td className="bold-text">{d.full_name || 'Driver'}</td>
+                              <td className="mono-text">{formattedMob}</td>
+                              <td className="mono-text">{d.licence_number || d.license_number || d.dl_number || '—'}</td>
+                              <td>
+                                <span className={`status-pill ${pillClass}`}>
+                                  <span className="dot-indicator"></span>
+                                  {d.verification_status || d.status || 'Active'}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1175,24 +1269,24 @@ export const VendorProfile: React.FC<VendorProfileProps> = ({
                   <div className={`rfq-eligibility-callout ${isApproved ? 'eligible' : 'ineligible'}`}>
                     {isApproved ? (
                       <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
-                        <CheckCircle2 size={18} style={{ color: '#F45325', flexShrink: 0, marginTop: '2px' }} />
+                        <CheckCircle2 size={18} style={{ color: '#059669', flexShrink: 0, marginTop: '2px' }} />
                         <div>
-                          <div style={{ fontWeight: 600, color: '#F45325', fontSize: '13px' }}>
+                          <div style={{ fontWeight: 700, color: '#065F46', fontSize: '13px' }}>
                             RFQ Eligibility: Active & Eligible
                           </div>
-                          <div style={{ fontSize: '12px', color: '#047857', marginTop: '2px' }}>
+                          <div style={{ fontSize: '12.5px', color: '#047857', marginTop: '3px', lineHeight: 1.45 }}>
                             This vendor is verified to receive broadcast RFQs and submit commercial quotations.
                           </div>
                         </div>
                       </div>
                     ) : (
                       <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
-                        <AlertTriangle size={18} style={{ color: '#F45325', flexShrink: 0, marginTop: '2px' }} />
+                        <AlertTriangle size={18} style={{ color: '#D97706', flexShrink: 0, marginTop: '2px' }} />
                         <div>
-                          <div style={{ fontWeight: 600, color: '#171717', fontSize: '13px' }}>
+                          <div style={{ fontWeight: 700, color: '#92400E', fontSize: '13px' }}>
                             RFQ Eligibility: Ineligible
                           </div>
-                          <div style={{ fontSize: '12px', color: '#F45325', marginTop: '2px' }}>
+                          <div style={{ fontSize: '12.5px', color: '#B45309', marginTop: '3px', lineHeight: 1.45 }}>
                             Unapproved vendors cannot receive RFQs. Review credentials and approve to activate.
                           </div>
                         </div>

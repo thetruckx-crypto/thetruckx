@@ -402,6 +402,17 @@ export const authService = {
               clientId: comp?.id || clientRes.data.client_company_id || clientRes.data.id,
               companyId: comp?.id || clientRes.data.client_company_id || clientRes.data.id,
               clientCode: comp?.client_code,
+              createdAt: comp?.created_at || clientRes.data.created_at,
+              designation: clientRes.data.designation,
+              department: clientRes.data.department,
+              address: comp?.registered_address,
+              city: comp?.city,
+              state: comp?.state,
+              pincode: comp?.pincode,
+              gstin: comp?.gstin,
+              pan: comp?.pan,
+              profilePhotoUrl: clientRes.data.profile_photo_url,
+              accountId: clientRes.data.account_id,
               status: compStatus,
               rejectionReason: comp?.rejection_reason,
               correctionNotes: comp?.correction_notes,
@@ -413,70 +424,7 @@ export const authService = {
             nextStep: clientMissing.length > 0 ? 'CLIENT_BUSINESS_DETAILS' : 'CLIENT_DOC_UPLOAD',
           });
         }
-      } else if (!activeRoles.some((r) => r.role === 'CLIENT')) {
-        // Direct client_companies check if client_users record was not linked yet
-        const { data: directClientComp } = await supabase
-          .from('client_companies')
-          .select('*')
-          .or(`company_phone.eq.${cleanPhone},company_phone.eq.+91${cleanPhone}`)
-          .maybeSingle();
-
-        if (directClientComp && directClientComp.status !== 'DEACTIVATED') {
-          const compStatus = directClientComp.status === 'APPROVED' || directClientComp.status === 'ACTIVE'
-            ? 'APPROVED'
-            : directClientComp.status === 'INACTIVE'
-              ? 'INACTIVE'
-              : (directClientComp.status || 'PENDING_APPROVAL');
-
-          const isClientApproved = compStatus === 'APPROVED';
-          const isClientComplete = isClientApproved || Boolean(directClientComp.company_name && (directClientComp.pan || directClientComp.gstin) && directClientComp.registered_address);
-
-          activeRoles.push({
-            role: 'CLIENT',
-            profile: {
-              name: directClientComp.company_name || 'Authorized Client',
-              fullName: directClientComp.company_name || 'Authorized Client',
-              email: directClientComp.company_email,
-              company: directClientComp.company_name,
-              companyName: directClientComp.company_name,
-              clientId: directClientComp.id,
-              companyId: directClientComp.id,
-              clientCode: directClientComp.client_code,
-              status: compStatus,
-              rejectionReason: directClientComp.rejection_reason,
-              correctionNotes: directClientComp.correction_notes,
-              mobile: cleanPhone,
-            },
-            status: compStatus,
-            isComplete: isClientComplete,
-            missingFields: [],
-            nextStep: isClientApproved ? undefined : 'CLIENT_BUSINESS_DETAILS',
-          });
-
-          // Self-heal: ensure client_users row exists in background
-          supabase
-            .from('client_users')
-            .upsert(
-              {
-                client_id: directClientComp.id,
-                client_company_id: directClientComp.id,
-                mobile: cleanPhone,
-                full_name: directClientComp.company_name || 'Authorized Client',
-                email: directClientComp.company_email,
-                status: compStatus === 'APPROVED' ? 'APPROVED' : 'PENDING_VERIFICATION',
-                is_primary_contact: true,
-                phone_verified: true,
-                designation: 'Authorized Contact',
-                department: 'Logistics',
-              },
-              { onConflict: 'mobile' }
-            )
-            .then(
-              () => {},
-              () => {}
-            );
-        }
-      }
+      } // Client login requires OTP-verified person mobile in client_users (never match company_phone)
 
       if (vendorRes.data && vendorRes.data.status !== 'DEACTIVATED') {
         const comp = vendorRes.data.vendor_companies;
@@ -496,6 +444,8 @@ export const authService = {
               email: vendorRes.data.email,
               company: comp?.vendor_name,
               vendorId: comp?.id || vendorRes.data.vendor_id || vendorRes.data.id,
+              vendorCode: comp?.vendor_code,
+              createdAt: comp?.created_at || vendorRes.data.created_at,
             },
             status: compStatus,
             isComplete: isVendorComplete,
@@ -529,6 +479,8 @@ export const authService = {
               name: directComp.vendor_name,
               company: directComp.vendor_name,
               vendorId: directComp.id,
+              vendorCode: directComp.vendor_code,
+              createdAt: directComp.created_at,
             },
             status: compStatus,
             isComplete: isVendorComplete,
@@ -557,6 +509,8 @@ export const authService = {
               id: d.id,
               name: d.full_name || d.name,
               licenceNumber: d.licence_number,
+              driverCode: d.driver_code,
+              createdAt: d.created_at,
             },
             status: driverStatus,
             isComplete: isDriverComplete,
@@ -1304,14 +1258,17 @@ export const authService = {
 
         if (reg.isRegistered) {
           if (parsed.role === 'CLIENT') {
-            const resolvedClientCode = reg.userProfile?.clientCode || reg.userProfile?.clientId || parsed.clientCode || parsed.clientId;
+            const dbClientId = reg.userProfile?.clientId || reg.userProfile?.companyId;
+            if (dbClientId) {
+              parsed.clientId = dbClientId;
+              parsed.userId = dbClientId;
+            }
+            const resolvedClientCode =
+              reg.userProfile?.clientCode ||
+              (parsed.clientCode?.startsWith('TRUCKX-CL-') ? parsed.clientCode : undefined) ||
+              formatDisplayId('CL', dbClientId || parsed.userId, reg.userProfile?.createdAt || parsed.createdAt);
             if (resolvedClientCode) {
               parsed.clientCode = resolvedClientCode;
-              parsed.clientId = resolvedClientCode;
-              parsed.userId = resolvedClientCode;
-            } else if (reg.userProfile?.clientId) {
-              parsed.userId = reg.userProfile.clientId;
-              parsed.clientId = reg.userProfile.clientId;
             }
             if (reg.userProfile?.company) {
               parsed.companyName = reg.userProfile.company;
@@ -1319,22 +1276,38 @@ export const authService = {
             if (reg.userProfile?.name || reg.userProfile?.fullName) {
               parsed.fullName = reg.userProfile.name || reg.userProfile.fullName;
             }
-            if (reg.userProfile?.email && !parsed.email) parsed.email = reg.userProfile.email;
-            if (reg.userProfile?.designation && !parsed.designation) parsed.designation = reg.userProfile.designation;
-            if (reg.userProfile?.department && !parsed.department) parsed.department = reg.userProfile.department;
-            if (reg.userProfile?.address && !parsed.address) parsed.address = reg.userProfile.address;
-            if (reg.userProfile?.city && !parsed.city) parsed.city = reg.userProfile.city;
-            if (reg.userProfile?.state && !parsed.state) parsed.state = reg.userProfile.state;
-            if (reg.userProfile?.pincode && !parsed.pincode) parsed.pincode = reg.userProfile.pincode;
-            if (reg.userProfile?.gstin && !parsed.gstin) parsed.gstin = reg.userProfile.gstin;
-            if (reg.userProfile?.pan && !parsed.pan) parsed.pan = reg.userProfile.pan;
+            if (reg.userProfile?.email) parsed.email = reg.userProfile.email;
+            if (reg.userProfile?.designation) parsed.designation = reg.userProfile.designation;
+            if (reg.userProfile?.department) parsed.department = reg.userProfile.department;
+            if (reg.userProfile?.address) parsed.address = reg.userProfile.address;
+            if (reg.userProfile?.city) parsed.city = reg.userProfile.city;
+            if (reg.userProfile?.state) parsed.state = reg.userProfile.state;
+            if (reg.userProfile?.pincode) parsed.pincode = reg.userProfile.pincode;
+            if (reg.userProfile?.gstin) parsed.gstin = reg.userProfile.gstin;
+            if (reg.userProfile?.pan) parsed.pan = reg.userProfile.pan;
+            if (reg.userProfile?.profilePhotoUrl) parsed.profilePhotoUrl = reg.userProfile.profilePhotoUrl;
+            if (reg.userProfile?.accountId) parsed.accountId = reg.userProfile.accountId;
           } else if (parsed.role === 'VENDOR') {
             if (reg.userProfile?.vendorId) {
               parsed.userId = reg.userProfile.vendorId;
+              parsed.vendorId = reg.userProfile.vendorId;
             }
+            parsed.vendorCode =
+              reg.userProfile?.vendorCode ||
+              (parsed.vendorCode?.startsWith('TRUCKX-VD-') ? parsed.vendorCode : undefined) ||
+              formatDisplayId('VD', reg.userProfile?.vendorId || parsed.userId, reg.userProfile?.createdAt || parsed.createdAt);
             if (reg.userProfile?.company) {
               parsed.companyName = reg.userProfile.company;
             }
+          } else if (parsed.role === 'DRIVER') {
+            if (reg.userProfile?.id) {
+              parsed.userId = reg.userProfile.id;
+              parsed.driverId = reg.userProfile.id;
+            }
+            parsed.driverCode =
+              reg.userProfile?.driverCode ||
+              (parsed.driverCode?.startsWith('TRUCKX-DR-') ? parsed.driverCode : undefined) ||
+              formatDisplayId('DR', reg.userProfile?.id || parsed.userId, reg.userProfile?.createdAt || parsed.createdAt);
           }
           if (reg.status) {
             parsed.accountStatus = reg.status;
@@ -1362,10 +1335,8 @@ export const authService = {
             if (!parsed.pan && localRec.pan) parsed.pan = localRec.pan;
             if (localRec.accountId && !parsed.accountId) parsed.accountId = localRec.accountId;
             if (localRec.profilePhotoUrl && !parsed.profilePhotoUrl) parsed.profilePhotoUrl = localRec.profilePhotoUrl;
-            if (parsed.role === 'CLIENT' && localRec.clientCode) {
+            if (parsed.role === 'CLIENT' && localRec.clientCode && !parsed.clientCode) {
               parsed.clientCode = localRec.clientCode;
-              parsed.clientId = localRec.clientId || localRec.clientCode;
-              parsed.userId = localRec.clientCode;
             }
           }
         } catch { }
@@ -1403,6 +1374,15 @@ export const authService = {
   // ─── 3. Clear Session (Logout) ─────────────────────────────────────────────
   async clearSession(): Promise<void> {
     try {
+      const pushToken = await AsyncStorage.getItem('@necl_device_push_token').catch(() => null);
+      if (pushToken) {
+        fetch(`${getBackendApiUrl()}/notifications/unregister-token`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pushToken }),
+        }).catch(() => {});
+      }
+      await AsyncStorage.removeItem('@necl_pending_sync_token').catch(() => {});
       await AsyncStorage.removeItem(SESSION_STORAGE_KEY);
     } catch (e) {
       console.warn('Failed to clear session:', e);
@@ -1548,6 +1528,7 @@ export const authService = {
           phone_number: cleanPhone,
           country_code: '+91',
           otp_code: generatedOtp,
+          otp_hash: `otp_${cleanPhone}_${generatedOtp}`,
           purpose,
           attempts: 0,
           max_attempts: 3,
@@ -1646,17 +1627,17 @@ export const authService = {
 
           const resolvedClientCode =
             requestedRole === 'CLIENT'
-              ? (apiRes.userProfile?.clientCode || apiRes.userProfile?.client_code || formatDisplayId('CL', cleanPhone))
+              ? (apiRes.userProfile?.clientCode || apiRes.userProfile?.client_code || formatDisplayId('CL', resolvedUserId, apiRes.userProfile?.createdAt))
               : undefined;
 
           const resolvedVendorCode =
             requestedRole === 'VENDOR'
-              ? (apiRes.userProfile?.vendorCode || apiRes.userProfile?.vendor_code || formatDisplayId('VE', resolvedUserId))
+              ? (apiRes.userProfile?.vendorCode || apiRes.userProfile?.vendor_code || formatDisplayId('VD', resolvedUserId, apiRes.userProfile?.createdAt))
               : undefined;
 
           const resolvedDriverCode =
             requestedRole === 'DRIVER'
-              ? (apiRes.userProfile?.driverCode || apiRes.userProfile?.driver_code || formatDisplayId('DR', resolvedUserId))
+              ? (apiRes.userProfile?.driverCode || apiRes.userProfile?.driver_code || formatDisplayId('DR', resolvedUserId, apiRes.userProfile?.createdAt))
               : undefined;
 
           await this.saveSession({
@@ -1798,17 +1779,17 @@ export const authService = {
 
     const resolvedClientCode =
       existingRole === 'CLIENT'
-        ? (userProfile?.clientCode || userProfile?.client_code || formatDisplayId('CL', cleanPhone))
+        ? (userProfile?.clientCode || userProfile?.client_code || formatDisplayId('CL', resolvedUserId, userProfile?.createdAt))
         : undefined;
 
     const resolvedVendorCode =
       existingRole === 'VENDOR'
-        ? (userProfile?.vendorCode || userProfile?.vendor_code || formatDisplayId('VE', resolvedUserId))
+        ? (userProfile?.vendorCode || userProfile?.vendor_code || formatDisplayId('VD', resolvedUserId, userProfile?.createdAt))
         : undefined;
 
     const resolvedDriverCode =
       existingRole === 'DRIVER'
-        ? (userProfile?.driverCode || userProfile?.driver_code || formatDisplayId('DR', resolvedUserId))
+        ? (userProfile?.driverCode || userProfile?.driver_code || formatDisplayId('DR', resolvedUserId, userProfile?.createdAt))
         : undefined;
 
     await this.saveSession({
@@ -2106,9 +2087,33 @@ export const authService = {
         }
       } catch { }
 
-      // Persist to Supabase based on role
+      // Persist to Supabase based on role and record change history
+      const clean10 = (current?.mobile || '').replace(/[^0-9]/g, '').slice(-10);
+      const profileChanges: Array<{ field: string; label: string; previousValue: string; newValue: string }> = [];
+      const pushDiff = (field: string, label: string, prevVal: any, nextVal: any) => {
+        const prevStr = (prevVal ?? '').toString().trim();
+        const nextStr = (nextVal ?? '').toString().trim();
+        if (nextVal !== undefined && prevStr !== nextStr) {
+          profileChanges.push({
+            field,
+            label,
+            previousValue: prevStr || '—',
+            newValue: nextStr || '—',
+          });
+        }
+      };
+
       if (role === 'CLIENT') {
-        const cleanPhone = current?.mobile || '';
+        const { data: existingUser } = clean10
+          ? await supabase
+              .from('client_users')
+              .select('id, client_id, client_company_id, full_name, email, designation, department, profile_photo_url')
+              .or(`mobile.eq.${clean10},mobile.eq.+91${clean10}`)
+              .order('created_at', { ascending: false })
+              .limit(1)
+              .maybeSingle()
+          : { data: null as any };
+
         const clientUpdate: any = {
           full_name: updates.fullName,
         };
@@ -2118,53 +2123,167 @@ export const authService = {
         if (updates.profilePhotoUrl !== undefined) clientUpdate.profile_photo_url = updates.profilePhotoUrl;
         if (updates.accountId !== undefined) clientUpdate.account_id = updates.accountId;
 
-        await supabase
-          .from('client_users')
-          .update(clientUpdate)
-          .eq('mobile', cleanPhone);
+        if (existingUser?.id) {
+          pushDiff('fullName', 'Contact Person Name', existingUser.full_name, updates.fullName);
+          pushDiff('email', 'Email Address', existingUser.email, updates.email);
+          pushDiff('designation', 'Designation', existingUser.designation, updates.designation);
+          pushDiff('department', 'Department', existingUser.department, updates.department);
+          if (updates.profilePhotoUrl !== undefined) {
+            pushDiff('profilePhotoUrl', 'Profile Photo', existingUser.profile_photo_url ? 'Uploaded' : 'None', updates.profilePhotoUrl ? 'Updated' : 'Removed');
+          }
+          const { error: uErr } = await supabase
+            .from('client_users')
+            .update(clientUpdate)
+            .eq('id', existingUser.id);
+          if (uErr) throw uErr;
+        } else if (clean10) {
+          const { error: uErr } = await supabase
+            .from('client_users')
+            .update(clientUpdate)
+            .or(`mobile.eq.${clean10},mobile.eq.+91${clean10}`);
+          if (uErr) throw uErr;
+        }
 
-        if (current?.clientId || current?.userId) {
-          const compRef = current.clientId || current.userId;
+        const compRef =
+          existingUser?.client_id ||
+          existingUser?.client_company_id ||
+          current?.clientId ||
+          current?.userId;
+
+        if (compRef) {
+          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(compRef));
+          const { data: existingComp } = await supabase
+            .from('client_companies')
+            .select('id, client_code, company_name, registered_address')
+            .or(isUuid ? `id.eq.${compRef}` : `client_code.eq.${compRef}`)
+            .maybeSingle();
+
           const compUpdate: any = {};
-          if (updates.companyName) compUpdate.company_name = updates.companyName;
-          if (updates.address) compUpdate.registered_address = updates.address;
-          if (Object.keys(compUpdate).length > 0) {
-            await supabase
+          if (updates.companyName) {
+            compUpdate.company_name = updates.companyName;
+            if (existingComp) pushDiff('companyName', 'Company Name', existingComp.company_name, updates.companyName);
+          }
+          if (updates.address !== undefined) {
+            compUpdate.registered_address = updates.address;
+            if (existingComp) pushDiff('address', 'Registered Address', existingComp.registered_address, updates.address);
+          }
+
+          if (Object.keys(compUpdate).length > 0 && existingComp?.id) {
+            compUpdate.updated_at = new Date().toISOString();
+            const { error: cErr } = await supabase
               .from('client_companies')
               .update(compUpdate)
-              .or(`id.eq.${compRef},client_code.eq.${compRef}`);
+              .eq('id', existingComp.id);
+            if (cErr) throw cErr;
+          }
+
+          if (profileChanges.length > 0 && existingComp?.id) {
+            await supabase.from('auth_audit_log').insert([
+              {
+                user_id: existingComp.id,
+                user_type: 'CLIENT',
+                event_type: 'CLIENT_PROFILE_UPDATED',
+                details: {
+                  companyId: existingComp.id,
+                  clientId: existingComp.id,
+                  clientCode: existingComp.client_code || current?.clientCode,
+                  reviewerName: updates.fullName,
+                  updatedBy: updates.fullName,
+                  updatedByMobile: clean10,
+                  changes: profileChanges,
+                  previousValues: Object.fromEntries(profileChanges.map((c) => [c.field, c.previousValue])),
+                  newValues: Object.fromEntries(profileChanges.map((c) => [c.field, c.newValue])),
+                },
+              },
+            ]);
           }
         }
       } else if (role === 'VENDOR') {
+        const { data: existingVendor } = await supabase
+          .from('vendor_companies')
+          .select('id, vendor_code, vendor_name, address')
+          .eq('id', userId)
+          .maybeSingle();
+
         const vendorUpdate: any = {
-          vendor_name: updates.fullName,
+          vendor_name: updates.companyName || updates.fullName,
         };
         if (updates.address !== undefined) vendorUpdate.address = updates.address;
-        await supabase
+        if (existingVendor) {
+          pushDiff('companyName', 'Vendor / Firm Name', existingVendor.vendor_name, vendorUpdate.vendor_name);
+          pushDiff('address', 'Address', existingVendor.address, updates.address);
+        }
+        const { error: vErr } = await supabase
           .from('vendor_companies')
           .update(vendorUpdate)
           .eq('id', userId);
+        if (vErr) throw vErr;
 
-        if (updates.profilePhotoUrl !== undefined) {
+        if (clean10) {
+          const vuUpdate: any = { full_name: updates.fullName };
+          if (updates.email !== undefined) vuUpdate.email = updates.email;
+          if (updates.profilePhotoUrl !== undefined) vuUpdate.profile_photo_url = updates.profilePhotoUrl;
           await supabase
             .from('vendor_users')
-            .update({ profile_photo_url: updates.profilePhotoUrl })
-            .eq('mobile', current?.mobile || '');
+            .update(vuUpdate)
+            .or(`mobile.eq.${clean10},mobile.eq.+91${clean10}`);
+        }
+
+        if (profileChanges.length > 0) {
+          await supabase.from('auth_audit_log').insert([
+            {
+              user_id: userId,
+              user_type: 'VENDOR',
+              event_type: 'VENDOR_PROFILE_UPDATED',
+              details: {
+                vendorId: userId,
+                vendorCode: existingVendor?.vendor_code || current?.vendorCode,
+                updatedBy: updates.fullName,
+                changes: profileChanges,
+              },
+            },
+          ]);
         }
       } else if (role === 'DRIVER') {
+        const { data: existingDriver } = await supabase
+          .from('drivers')
+          .select('id, driver_code, full_name, profile_photo_url')
+          .eq('id', userId)
+          .maybeSingle();
+
         const driverUpdate: any = {
           full_name: updates.fullName,
         };
         if (updates.profilePhotoUrl !== undefined) driverUpdate.profile_photo_url = updates.profilePhotoUrl;
-        await supabase
+        if (existingDriver) {
+          pushDiff('fullName', 'Full Name', existingDriver.full_name, updates.fullName);
+        }
+        const { error: dErr } = await supabase
           .from('drivers')
           .update(driverUpdate)
           .eq('id', userId);
+        if (dErr) throw dErr;
+
+        if (profileChanges.length > 0) {
+          await supabase.from('auth_audit_log').insert([
+            {
+              user_id: userId,
+              user_type: 'DRIVER',
+              event_type: 'DRIVER_PROFILE_UPDATED',
+              details: {
+                driverId: userId,
+                driverCode: existingDriver?.driver_code || current?.driverCode,
+                updatedBy: updates.fullName,
+                changes: profileChanges,
+              },
+            },
+          ]);
+        }
       }
 
       return { success: true, message: 'Profile updated successfully' };
     } catch (err: any) {
-      return { success: true, message: 'Profile updated locally' };
+      return { success: false, message: err?.message || 'Failed to save profile to database' };
     }
   },
 
@@ -2282,8 +2401,44 @@ export const authService = {
       const effectiveRole: MobileRole = role || session?.role || 'CLIENT';
       const cleanPhone = (session?.mobile || effectiveUserId || 'common').replace(/[^0-9]/g, '').slice(-10);
 
-      // 1. Initialize real operational database notifications array (strictly zero fake/mock local notifications)
+      // 1. Fetch persisted backend FCM notifications from Supabase `notifications` table
       const items: any[] = [];
+      if (effectiveUserId) {
+        try {
+          const { data: dbNotifs } = await supabase
+            .from('notifications')
+            .select('*')
+            .eq('user_id', String(effectiveUserId))
+            .eq('user_role', effectiveRole)
+            .eq('is_deleted', false)
+            .order('created_at', { ascending: false })
+            .limit(40);
+
+          (dbNotifs || []).forEach((n: any) => {
+            items.push({
+              id: n.id,
+              category: n.category || 'general',
+              notificationType: n.notification_type,
+              entityType: n.related_entity_type,
+              entityId: n.related_entity_id,
+              refId: n.related_entity_id || n.id,
+              deepLink: n.deep_link,
+              title: n.title,
+              subtitle: n.message,
+              content: n.message,
+              time: n.created_at
+                ? new Date(n.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                : 'Recently',
+              timestamp: n.created_at ? new Date(n.created_at) : new Date(),
+              isRead: Boolean(n.is_read),
+              read: Boolean(n.is_read),
+              isImportant: false,
+            });
+          });
+        } catch {
+          // Table may not be migrated yet; continue with live operational tables below
+        }
+      }
 
       // 2. Fetch role-specific operational database notifications
       if (effectiveRole === 'VENDOR') {

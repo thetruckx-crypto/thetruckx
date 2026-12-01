@@ -40,6 +40,7 @@ interface VendorLoadsHubScreenProps {
   onBackToDashboard: () => void;
   onSelectNavTab?: (tab: VendorNavTab) => void;
   onViewMyQuotations?: () => void;
+  onSubmitQuotation?: (req: any) => void;
 }
 
 export const VendorLoadsHubScreen: React.FC<VendorLoadsHubScreenProps> = ({
@@ -47,6 +48,7 @@ export const VendorLoadsHubScreen: React.FC<VendorLoadsHubScreenProps> = ({
   onBackToDashboard,
   onSelectNavTab,
   onViewMyQuotations,
+  onSubmitQuotation,
 }) => {
   const [requirements, setRequirements] = useState<any[]>([]);
   const [filteredReqs, setFilteredReqs] = useState<any[]>([]);
@@ -127,6 +129,10 @@ export const VendorLoadsHubScreen: React.FC<VendorLoadsHubScreenProps> = ({
   };
 
   const handleOpenDetail = (req: any) => {
+    if (onSubmitQuotation) {
+      onSubmitQuotation(req);
+      return;
+    }
     setSelectedReq(req);
     setBidAmount(req.expectedPrice ? String(req.expectedPrice) : '');
     setTransitDays(req.transitDays ? String(req.transitDays) : '3');

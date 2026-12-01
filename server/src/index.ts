@@ -208,42 +208,7 @@ export async function checkUserRegistration(phoneNumber: string, requestedRole?:
             },
           });
         }
-      } else if (!activeRoles.some((r) => r.role === 'CLIENT')) {
-        const { data: directClientComp } = await supabase
-          .from('client_companies')
-          .select('*')
-          .or(`company_phone.eq.${cleanPhone},company_phone.eq.+91${cleanPhone}`)
-          .maybeSingle();
-
-        if (directClientComp && directClientComp.status !== 'DEACTIVATED') {
-          const rawCompStatus = directClientComp.status || 'PENDING_APPROVAL';
-          const compStatus = rawCompStatus === 'APPROVED' || rawCompStatus === 'ACTIVE'
-            ? 'APPROVED'
-            : rawCompStatus === 'INACTIVE'
-              ? 'INACTIVE'
-              : rawCompStatus;
-          const isCompApproved = compStatus === 'APPROVED';
-
-          activeRoles.push({
-            role: 'CLIENT',
-            status: compStatus,
-            isComplete: isCompApproved,
-            missingFields: [],
-            nextStep: isCompApproved ? 'CLIENT_DASHBOARD' : 'REGISTRATION_STATUS',
-            profile: {
-              id: directClientComp.id,
-              userId: directClientComp.id,
-              fullName: directClientComp.company_name,
-              email: directClientComp.company_email,
-              companyName: directClientComp.company_name,
-              clientCode: directClientComp.client_code,
-              status: compStatus,
-              isRegistrationComplete: isCompApproved,
-              missingFields: [],
-            },
-          });
-        }
-      }
+      } // Client login requires OTP-verified person mobile in client_users (do not match company_phone)
 
       if (vendorRes.data && vendorRes.data.status !== 'DEACTIVATED') {
         const comp = vendorRes.data.vendor_companies;
@@ -788,6 +753,7 @@ app.post('/api/auth/send-otp', async (req: Request, res: Response) => {
         phone_number: cleanPhone,
         country_code: '+91',
         otp_code: generatedOtp,
+        otp_hash: `otp_${cleanPhone}_${generatedOtp}`,
         purpose,
         attempts: 0,
         max_attempts: 3,
@@ -1265,7 +1231,7 @@ app.post('/api/client/submit-registration', async (req: Request, res: Response) 
               department: department?.trim() || 'Supply Chain',
               is_primary_contact: true,
               phone_verified: true,
-              status: 'PENDING_VERIFICATION',
+              status: 'PENDING_APPROVAL',
             },
           ],
           { onConflict: 'mobile' }
@@ -1351,7 +1317,7 @@ app.get('/api/client/status/:identifier', async (req: Request, res: Response) =>
   try {
     await ensureAdminAuth();
 
-    // 1. Try matching by phone in client_users, then fallback to client_companies.company_phone
+    // 1. Match strictly by OTP-verified person mobile in client_users (do not fall back to company_phone)
     if (cleanPhone.length === 10) {
       const { data: userRec } = await supabase
         .from('client_users')
@@ -1375,31 +1341,6 @@ app.get('/api/client/status/:identifier', async (req: Request, res: Response) =>
           submittedAt: comp?.submitted_at || comp?.created_at,
           approvedAt: comp?.approved_at,
           approvedBy: comp?.approved_by,
-        });
-      }
-
-      const { data: compByPhone } = await supabase
-        .from('client_companies')
-        .select('*')
-        .or(`company_phone.eq.${cleanPhone},company_phone.eq.+91${cleanPhone}`)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (compByPhone) {
-        return res.json({
-          success: true,
-          status: compByPhone.status || 'PENDING_APPROVAL',
-          companyId: compByPhone.id,
-          companyName: compByPhone.company_name,
-          clientCode: compByPhone.client_code,
-          email: compByPhone.company_email,
-          mobile: cleanPhone,
-          rejectionReason: compByPhone.rejection_reason,
-          correctionNotes: compByPhone.correction_notes,
-          submittedAt: compByPhone.submitted_at || compByPhone.created_at,
-          approvedAt: compByPhone.approved_at,
-          approvedBy: compByPhone.approved_by,
         });
       }
     }
@@ -1617,15 +1558,19 @@ const handleAdminClientReview = async (req: Request, res: Response) => {
       ? `Congratulations! ${companyNameForNotif} has been verified and approved. You can now post freight requirements on THE TRUCKX.`
       : `Your client verification was rejected: ${reason || 'Please review your documents and resubmit.'}`;
 
-    const clientTokens = NotificationService.getTokens({ userId: resolvedCompanyId, role: 'CLIENT' });
-    if (clientTokens.length > 0) {
-      NotificationService.sendPush({
-        to: clientTokens,
-        title: notifTitle,
-        body: notifBody,
-        data: { type: isApp ? 'ACCOUNT_APPROVED' : 'ACCOUNT_REJECTED', companyId: resolvedCompanyId, status: decision },
-      }).catch(() => {});
-    }
+    NotificationService.dispatchRoleNotification({
+      userId: resolvedCompanyId,
+      role: 'CLIENT',
+      title: notifTitle,
+      message: notifBody,
+      notificationType: isApp ? 'CLIENT_PROFILE_VERIFICATION_COMPLETED' : 'ACCOUNT_REJECTED',
+      category: 'account',
+      entityType: 'CLIENT_ACCOUNT',
+      entityId: resolvedCompanyId,
+      deepLink: isApp ? 'CLIENT_DASHBOARD' : 'REGISTRATION_STATUS',
+      eventKey: `CLIENT_ACCOUNT_${decision}_${resolvedCompanyId}`,
+      data: { type: isApp ? 'ACCOUNT_APPROVED' : 'ACCOUNT_REJECTED', companyId: resolvedCompanyId, status: decision },
+    }).catch(() => {});
   }
 
   return res.json({
@@ -2930,15 +2875,19 @@ app.post('/api/admin/vendor-approval', authenticateAdmin, async (req: Request, r
         ? `Congratulations! ${vCompUpdated?.vendor_name || 'Your transporter account'} is verified and approved. You can now submit quotations on THE TRUCKX.`
         : `Your transporter verification was rejected: ${reason || 'Please review your KYC documents.'}`;
 
-      const vendorTokens = NotificationService.getTokens({ userId: vendorId, role: 'VENDOR' });
-      if (vendorTokens.length > 0) {
-        NotificationService.sendPush({
-          to: vendorTokens,
-          title: notifTitle,
-          body: notifBody,
-          data: { type: isApproved ? 'ACCOUNT_APPROVED' : 'ACCOUNT_REJECTED', vendorId, status: decision },
-        }).catch(() => {});
-      }
+      NotificationService.dispatchRoleNotification({
+        userId: vendorId,
+        role: 'VENDOR',
+        title: notifTitle,
+        message: notifBody,
+        notificationType: isApproved ? 'VENDOR_APPROVED' : 'VENDOR_REJECTED',
+        category: 'account',
+        entityType: 'VENDOR_ACCOUNT',
+        entityId: vendorId,
+        deepLink: isApproved ? 'VENDOR_DASHBOARD' : 'VENDOR_DOC_CORRECTION',
+        eventKey: `VENDOR_ACCOUNT_${decision}_${vendorId}`,
+        data: { type: isApproved ? 'ACCOUNT_APPROVED' : 'ACCOUNT_REJECTED', vendorId, status: decision },
+      }).catch(() => {});
     }
 
     return res.json({
@@ -2996,15 +2945,19 @@ app.post('/api/admin/driver-approval', authenticateAdmin, async (req: Request, r
         ? 'Congratulations! Your commercial driver profile has been verified and approved. You are ready to accept trips on THE TRUCKX.'
         : `Your driver verification was rejected: ${reason || 'Action required on documents'}. Please update your details.`;
 
-      const driverTokens = NotificationService.getTokens({ userId: driverData.id, role: 'DRIVER' });
-      if (driverTokens.length > 0) {
-        NotificationService.sendPush({
-          to: driverTokens,
-          title: notifTitle,
-          body: notifBody,
-          data: { type: 'DRIVER_STATUS_UPDATE', status: decision, driverId: driverData.id, role: 'DRIVER' },
-        }).catch(() => { });
-      }
+      NotificationService.dispatchRoleNotification({
+        userId: driverData.id,
+        role: 'DRIVER',
+        title: notifTitle,
+        message: notifBody,
+        notificationType: isApproved ? 'DRIVER_APPROVED' : 'DRIVER_REJECTED',
+        category: 'account',
+        entityType: 'DRIVER_ACCOUNT',
+        entityId: driverData.id,
+        deepLink: isApproved ? 'DRIVER_DASHBOARD' : 'DRIVER_DOC_CORRECTION',
+        eventKey: `DRIVER_ACCOUNT_${decision}_${driverData.id}`,
+        data: { type: 'DRIVER_STATUS_UPDATE', status: decision, driverId: driverData.id, role: 'DRIVER' },
+      }).catch(() => {});
     }
 
     // Insert audit log
@@ -4672,30 +4625,51 @@ app.post('/api/search/recent/clear', (req: Request, res: Response) => {
   res.json({ success: true, recentSearches });
 });
 
-// 6. Notifications API (queries Supabase audit_logs for real activity)
+// 6. Real-Time FCM Notifications API
 app.get('/api/notifications', async (req: Request, res: Response) => {
   try {
-    const { data: auditData } = await supabase
-      .from('audit_logs')
-      .select('id, action, table_name, record_id, changed_by, created_at')
-      .order('created_at', { ascending: false })
-      .limit(50);
+    const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
+    const role = typeof req.query.role === 'string' ? req.query.role.toUpperCase() : undefined;
 
-    const notifs = (auditData || []).map((log: any) => ({
-      id: log.id,
-      category: 'booking' as const,
-      title: `${log.action} on ${log.table_name}`,
-      refId: log.record_id || log.id,
-      subtitle: `Changed by: ${log.changed_by || 'System'} | Table: ${log.table_name}`,
-      time: log.created_at,
-      timestamp: new Date(log.created_at),
-      isRead: false,
-      isImportant: false,
+    let query = supabase
+      .from('notifications')
+      .select('*')
+      .eq('is_deleted', false)
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (userId) query = query.eq('user_id', userId);
+    if (role) query = query.eq('user_role', role);
+
+    const { data, error } = await query;
+    if (error) {
+      return res.json({ total: 0, unreadCount: 0, notifications: [] });
+    }
+
+    const notifs = (data || []).map((n: any) => ({
+      id: n.id,
+      userId: n.user_id,
+      role: n.user_role,
+      category: n.category || 'general',
+      notificationType: n.notification_type,
+      entityType: n.related_entity_type,
+      entityId: n.related_entity_id,
+      refId: n.related_entity_id || n.id,
+      deepLink: n.deep_link,
+      title: n.title,
+      subtitle: n.message,
+      content: n.message,
+      time: n.created_at,
+      timestamp: new Date(n.created_at),
+      isRead: Boolean(n.is_read),
+      deliveryStatus: n.delivery_status,
+      metadata: n.metadata || {},
     }));
 
+    const unreadCount = notifs.filter((n: any) => !n.isRead).length;
     res.json({
       total: notifs.length,
-      unreadCount: notifs.length,
+      unreadCount,
       notifications: notifs,
     });
   } catch (err: any) {
@@ -4703,23 +4677,58 @@ app.get('/api/notifications', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/notifications/:id/read', (req: Request, res: Response) => {
-  // Read-state is managed client-side; return success
-  res.json({ success: true, unreadCount: 0 });
+app.post('/api/notifications/:id/read', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    await supabase
+      .from('notifications')
+      .update({ is_read: true, read_at: new Date().toISOString() })
+      .eq('id', id);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
-app.post('/api/notifications/read-all', authenticateToken, (req: AuthenticatedRequest, res: Response) => {
-  res.json({ success: true, unreadCount: 0 });
+app.post('/api/notifications/read-all', async (req: Request, res: Response) => {
+  try {
+    const { userId, role } = req.body || {};
+    let query = supabase
+      .from('notifications')
+      .update({ is_read: true, read_at: new Date().toISOString() })
+      .eq('is_read', false);
+
+    if (userId) query = query.eq('user_id', String(userId));
+    if (role) query = query.eq('user_role', String(role).toUpperCase());
+
+    await query;
+    res.json({ success: true, unreadCount: 0 });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
-// Push Notification Token Registry
-app.post('/api/notifications/register-token', (req: Request, res: Response) => {
+app.delete('/api/notifications/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    await supabase
+      .from('notifications')
+      .update({ is_deleted: true })
+      .eq('id', id);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// FCM Device Token Registry
+app.post('/api/notifications/register-token', async (req: Request, res: Response) => {
   const { pushToken, userId, role, platform } = req.body;
   if (!pushToken) {
     return res.status(400).json({ success: false, error: 'pushToken is required' });
   }
 
-  const result = NotificationService.registerToken({
+  const result = await NotificationService.registerToken({
     pushToken,
     userId,
     role,
@@ -4730,29 +4739,54 @@ app.post('/api/notifications/register-token', (req: Request, res: Response) => {
     return res.status(400).json({ success: false, error: 'Valid FCM pushToken is required.' });
   }
 
-  res.json({ success: true, message: 'Device push token successfully registered.' });
+  res.json({ success: true, message: 'FCM device token registered.' });
 });
 
-// Push Notification Dispatcher (Expo Push API)
+app.post('/api/notifications/unregister-token', async (req: Request, res: Response) => {
+  const { pushToken } = req.body || {};
+  if (!pushToken) {
+    return res.status(400).json({ success: false, error: 'pushToken is required' });
+  }
+  await NotificationService.removeToken(pushToken);
+  res.json({ success: true, message: 'FCM device token unregistered.' });
+});
+
+// Centralized FCM Push Notification Dispatcher (for Backend & Admin Business Events)
 app.post('/api/notifications/send-push', async (req: Request, res: Response) => {
-  const { to, userId, role, title, body, data } = req.body;
+  const { to, userId, role, title, body, notificationType, category, entityType, entityId, deepLink, eventKey, data } = req.body;
 
   if (!title || !body) {
     return res.status(400).json({ success: false, error: 'title and body are required' });
   }
 
-  // Resolve recipient tokens
+  if (userId && role) {
+    const result = await NotificationService.dispatchRoleNotification({
+      userId: String(userId),
+      role: String(role).toUpperCase() as any,
+      title,
+      message: body,
+      notificationType: notificationType || data?.notificationType || 'BUSINESS_EVENT',
+      category: category || data?.category || 'general',
+      entityType: entityType || data?.entityType,
+      entityId: entityId || data?.entityId,
+      deepLink: deepLink || data?.deepLink,
+      eventKey,
+      data,
+    });
+    return res.json(result);
+  }
+
   let targetTokens: string[] = [];
   if (to) {
     targetTokens = Array.isArray(to) ? to : [to];
   } else if (userId || role) {
-    targetTokens = NotificationService.getTokens({ userId, role });
+    targetTokens = await NotificationService.getTokensAsync({ userId, role });
   }
 
   if (targetTokens.length === 0) {
     return res.status(404).json({
       success: false,
-      message: 'No active device tokens found for the specified recipient criteria.',
+      message: 'No active FCM device tokens found for recipient.',
     });
   }
 
@@ -4766,126 +4800,10 @@ app.post('/api/notifications/send-push', async (req: Request, res: Response) => 
   res.json(dispatchResult);
 });
 
-// Test Push Notification Dispatcher (FCM Mobile & Web)
-// Test Push Notification Dispatcher (FCM Mobile & Web)
-app.post('/api/notifications/test-fcm', async (req: Request, res: Response) => {
-  const { targetRole, role, targetUserId, title, body, icon } = req.body;
-  const effectiveRole = (role || targetRole || 'CLIENT') as 'CLIENT' | 'VENDOR' | 'DRIVER' | 'ADMIN';
-
-  let defaultTitle = 'THE TRUCKX - Live Dispatch Alert';
-  let defaultBody = 'Trip #TRP-8821 lorry has been placed and GPS tracking is now live.';
-
-  if (effectiveRole === 'VENDOR') {
-    defaultTitle = 'New Freight Requirement Available 📦';
-    defaultBody = 'Guwahati → Siliguri | 25 MT TMT Steel open for quotation. Review specs & place bid.';
-  } else if (effectiveRole === 'DRIVER') {
-    defaultTitle = 'Trip Assigned: Report to Loading Bay 🚚';
-    defaultBody = 'Trip #TRP-8821 assigned. Vehicle: AS-01-EC-9942. Report for cargo loading.';
-  }
-
-  const testTitle = title || defaultTitle;
-  const testBody = body || defaultBody;
-  const notifIcon = icon || 'notification_icon';
-
-  const tokens = NotificationService.getTokens({
-    role: effectiveRole,
-    userId: targetUserId,
-  });
-
-  if (tokens.length === 0) {
-    return res.status(404).json({
-      success: false,
-      message: `No real registered FCM device tokens found for role ${effectiveRole}.`,
-    });
-  }
-
-  const dispatchResult = await NotificationService.sendPush({
-    to: tokens,
-    title: testTitle,
-    body: testBody,
-    data: {
-      source: 'FCM_TEST_DISPATCH',
-      role: effectiveRole,
-      icon: notifIcon,
-      click_action: 'FLUTTER_NOTIFICATION_CLICK',
-      timestamp: new Date().toISOString(),
-      tripId: 'TRP-8821',
-    },
-  });
-
-  res.json({
-    success: true,
-    message: `Test FCM push notification processed for ${tokens.length} ${effectiveRole} device(s)`,
-    role: effectiveRole,
-    recipients: tokens,
-    result: dispatchResult,
-  });
-});
-
-// Test Push specifically for Vendor / Fleet Partner
-app.post('/api/notifications/test-vendor', async (req: Request, res: Response) => {
-  const { title, body, targetUserId } = req.body;
-  const testTitle = title || 'Trip Awarded: Assign Vehicle & Driver 🏆';
-  const testBody = body || 'Booking #BK-2026-904 (Guwahati → Siliguri) has been awarded to your fleet. Assign driver to issue digital LR.';
-
-  const tokens = NotificationService.getTokens({ role: 'VENDOR', userId: targetUserId });
-  if (tokens.length === 0) {
-    return res.status(404).json({
-      success: false,
-      message: 'No real registered FCM device tokens found for VENDOR.',
-    });
-  }
-
-  const result = await NotificationService.sendPush({
-    to: tokens,
-    title: testTitle,
-    body: testBody,
-    data: {
-      source: 'VENDOR_AWARD_DISPATCH',
-      role: 'VENDOR',
-      icon: 'notification_icon',
-      bookingId: 'BK-2026-904',
-      timestamp: new Date().toISOString(),
-    },
-  });
-
-  res.json({ success: true, role: 'VENDOR', recipients: tokens, result });
-});
-
-// Test Push specifically for Driver
-app.post('/api/notifications/test-driver', async (req: Request, res: Response) => {
-  const { title, body, targetUserId } = req.body;
-  const testTitle = title || 'New Trip Assigned: Guwahati → Siliguri 🚚';
-  const testBody = body || 'Trip #TRP-8821. Vehicle: AS-01-EC-9942. Report to loading bay for digital LR verification.';
-
-  const tokens = NotificationService.getTokens({ role: 'DRIVER', userId: targetUserId });
-  if (tokens.length === 0) {
-    return res.status(404).json({
-      success: false,
-      message: 'No real registered FCM device tokens found for DRIVER.',
-    });
-  }
-
-  const result = await NotificationService.sendPush({
-    to: tokens,
-    title: testTitle,
-    body: testBody,
-    data: {
-      source: 'DRIVER_ASSIGNMENT_DISPATCH',
-      role: 'DRIVER',
-      icon: 'notification_icon',
-      tripId: 'TRP-8821',
-      timestamp: new Date().toISOString(),
-    },
-  });
-
-  res.json({ success: true, role: 'DRIVER', recipients: tokens, result });
-});
-
 // Device Tokens Inspector (Admin view)
-app.get('/api/notifications/device-tokens', (req: Request, res: Response) => {
+app.get('/api/notifications/device-tokens', async (req: Request, res: Response) => {
   const { role, userId } = req.query;
-  const tokens = NotificationService.getTokens({
+  const tokens = await NotificationService.getTokensAsync({
     role: typeof role === 'string' ? role : undefined,
     userId: typeof userId === 'string' ? userId : undefined,
   });
@@ -5210,15 +5128,132 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
       quotedRate,
       transitDays,
       remarks,
+      estimatedPickupDate,
+      estimatedDeliveryDate,
+      validUntilDays,
+      vehicleBreakdowns,
     } = req.body;
 
     if ((!vendorId && !mobile) || !requirementId) {
       return res.status(400).json({ success: false, error: 'Transporter profile identifier and Requirement ID are required.' });
     }
 
-    const rateNum = parseFloat(quotedRate);
-    if (!rateNum || isNaN(rateNum) || rateNum < 1000) {
-      return res.status(400).json({ success: false, error: 'Quoted rate must be at least ₹1,000.' });
+    const UUID_RE_CHECK = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const rawBreakdowns = Array.isArray(vehicleBreakdowns) ? vehicleBreakdowns : [];
+    const normalizedBreakdowns = rawBreakdowns.map((item: any) => {
+      const costEntryMode = item?.costEntryMode === 'COST_BREAKDOWN' ? 'COST_BREAKDOWN' : 'COMPLETE_COST';
+      const selectedCostCategories = Array.isArray(item?.selectedCostCategories)
+        ? item.selectedCostCategories.map((c: any) => String(c))
+        : [];
+      const baseFreight = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.baseFreight) || 0) : 0;
+      const fuelCost = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.fuelCost) || 0) : 0;
+      const driverCharges = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.driverCharges) || 0) : 0;
+      const tollCharges = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.tollCharges) || 0) : 0;
+      const loadingCharges = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.loadingCharges) || 0) : 0;
+      const unloadingCharges = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.unloadingCharges) || 0) : 0;
+      const permitCharges = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.permitCharges) || 0) : 0;
+      const gstTax = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.gstTax) || 0) : 0;
+      const otherCharges = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.otherCharges) || 0) : 0;
+      const miscCharges = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.miscCharges) || 0) : 0;
+      const additionalExpenses = costEntryMode === 'COST_BREAKDOWN' ? Math.max(0, Number(item?.additionalExpenses) || 0) : 0;
+
+      const breakdownSum =
+        baseFreight +
+        fuelCost +
+        driverCharges +
+        tollCharges +
+        loadingCharges +
+        unloadingCharges +
+        permitCharges +
+        gstTax +
+        otherCharges +
+        miscCharges +
+        additionalExpenses;
+
+      const computedVehicleTotal =
+        costEntryMode === 'COMPLETE_COST'
+          ? Math.max(0, Number(item?.completeCost ?? item?.vehicleTotal) || 0)
+          : breakdownSum;
+
+      return {
+        vehicleId: item?.vehicleId && UUID_RE_CHECK.test(String(item.vehicleId)) ? String(item.vehicleId) : undefined,
+        registrationNumber: item?.registrationNumber ? String(item.registrationNumber).trim().toUpperCase() : '',
+        vehicleType: String(item?.vehicleType || 'Standard Truck').trim(),
+        bodyType: item?.bodyType ? String(item.bodyType).trim() : '',
+        capacityMt: Math.max(0, Number(item?.capacityMt) || 0),
+        quantityOffered: Math.max(1, parseInt(item?.quantityOffered, 10) || 1),
+        availabilityStatus: String(item?.availabilityStatus || 'IMMEDIATE').trim(),
+        requirementMatchStatus: String(item?.requirementMatchStatus || 'MATCH').trim(),
+        matchNotes: item?.matchNotes ? String(item.matchNotes).trim() : '',
+        costEntryMode,
+        selectedCostCategories,
+        completeCost: costEntryMode === 'COMPLETE_COST' ? computedVehicleTotal : undefined,
+        baseFreight,
+        fuelCost,
+        driverCharges,
+        tollCharges,
+        loadingCharges,
+        unloadingCharges,
+        permitCharges,
+        gstTax,
+        otherCharges,
+        miscCharges,
+        additionalExpenses,
+        vehicleTotal: computedVehicleTotal,
+        remarks: item?.remarks ? String(item.remarks).trim() : '',
+      };
+    });
+
+    if (normalizedBreakdowns.length > 0) {
+      const seenRegs = new Set<string>();
+      const seenVehIds = new Set<string>();
+      for (let i = 0; i < normalizedBreakdowns.length; i += 1) {
+        const v = normalizedBreakdowns[i];
+        const normReg = v.registrationNumber.replace(/[^A-Z0-9]/g, '');
+        if (!normReg || normReg.length < 4) {
+          return res.status(400).json({
+            success: false,
+            error: `Vehicle ${i + 1}: Please enter a valid vehicle registration number.`,
+          });
+        }
+        if (seenRegs.has(normReg)) {
+          return res.status(400).json({
+            success: false,
+            error: `Duplicate vehicle registration number (${v.registrationNumber}) is not allowed in the same quotation.`,
+          });
+        }
+        seenRegs.add(normReg);
+        if (v.vehicleId) {
+          if (seenVehIds.has(v.vehicleId)) {
+            return res.status(400).json({
+              success: false,
+              error: `Duplicate vehicle assignment (${v.registrationNumber}) is not allowed in the same quotation.`,
+            });
+          }
+          seenVehIds.add(v.vehicleId);
+        }
+        if (v.vehicleTotal <= 0) {
+          return res.status(400).json({
+            success: false,
+            error: `Vehicle ${i + 1}: Cost must be greater than ₹0.`,
+          });
+        }
+      }
+    }
+
+    if (normalizedBreakdowns.some((v) => v.requirementMatchStatus === 'DOES_NOT_MATCH')) {
+      return res.status(400).json({
+        success: false,
+        error: 'One or more offered vehicles do not match mandatory client requirements. Please update or replace them before submitting.',
+      });
+    }
+
+    const rateNum = normalizedBreakdowns.length > 0
+      ? normalizedBreakdowns.reduce((sum, v) => sum + v.vehicleTotal, 0)
+      : parseFloat(quotedRate);
+
+    if (!rateNum || isNaN(rateNum) || rateNum <= 0) {
+      return res.status(400).json({ success: false, error: 'Total quoted freight amount must be greater than ₹0.' });
     }
 
     await ensureAdminAuth();
@@ -5378,27 +5413,66 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
     }
     // resolvedDriverId may be null — driver assignment is optional at quote stage
 
-    // 4. Verify requirement exists & is open for quotations (requirements.id is TEXT, e.g. REQ-YYYYMMDD-####)
+    // 4. Verify requirement exists & is open for quotations
     const reqKey = String(requirementId).trim();
-    const { data: reqRecord } = await supabase
-      .from('requirements')
-      .select('id, status, pickup_address, destination_address')
-      .or(`id.eq.${reqKey},requirement_code.eq.${reqKey}`)
-      .limit(1)
-      .maybeSingle();
+    let reqRecord: any = null;
+    if (UUID_RE_CHECK.test(reqKey)) {
+      const { data } = await supabase
+        .from('requirements')
+        .select('*')
+        .eq('id', reqKey)
+        .limit(1)
+        .maybeSingle();
+      reqRecord = data;
+    }
+    if (!reqRecord) {
+      const { data } = await supabase
+        .from('requirements')
+        .select('*')
+        .eq('requirement_code', reqKey)
+        .limit(1)
+        .maybeSingle();
+      reqRecord = data;
+    }
+    if (!reqRecord && !UUID_RE_CHECK.test(reqKey)) {
+      const { data } = await supabase
+        .from('requirements')
+        .select('*')
+        .eq('id', reqKey)
+        .limit(1)
+        .maybeSingle();
+      reqRecord = data;
+    }
 
     if (!reqRecord) {
       return res.status(404).json({ success: false, error: `Transport requirement ${requirementId} was not found.` });
     }
 
-    if (['BOOKED', 'CANCELLED', 'COMPLETED', 'EXPIRED'].includes((reqRecord.status || '').toUpperCase())) {
+    const parsedGroups = Array.isArray(reqRecord.vehicle_groups) ? reqRecord.vehicle_groups : [];
+    const maxPermittedVehicles = Math.max(
+      1,
+      Number(reqRecord.total_vehicles_count ?? reqRecord.vehicles_count ?? reqRecord.vehicle_count) ||
+        (parsedGroups.length > 0
+          ? parsedGroups.reduce((sum: number, g: any) => sum + (Number(g.quantity || g.count) || 1), 0)
+          : 1)
+    );
+    const totalOfferedVehicles = normalizedBreakdowns.reduce((sum, v) => sum + v.quantityOffered, 0);
+    if (totalOfferedVehicles > maxPermittedVehicles) {
       return res.status(400).json({
         success: false,
-        error: `This requirement is already ${reqRecord.status} and is no longer accepting quotations.`,
+        error: `Maximum required vehicle quantity (${maxPermittedVehicles}) reached. You cannot submit ${totalOfferedVehicles} vehicles.`,
+      });
+    }
+
+    if (['BOOKED', 'CANCELLED', 'COMPLETED', 'EXPIRED', 'DRAFT'].includes((reqRecord.status || '').toUpperCase())) {
+      return res.status(400).json({
+        success: false,
+        error: `This requirement is ${reqRecord.status} and is not open for quotations.`,
       });
     }
 
     const resolvedReqId = reqRecord.id;
+    console.log(`[QUOTATION SUBMIT] req=${resolvedReqId} vendor=${resolvedVendorCompId} rate=₹${rateNum} vehicles=${normalizedBreakdowns.length}`);
 
     // 5. Find or create vendor_requests entry
     let vrId = '';
@@ -5446,10 +5520,10 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
       vrId = newVR.id;
     }
 
-    // 6. Check existing quotation revision
+    // 6. Check existing quotation revision & idempotent retry guard
     const { data: existingQuote } = await supabase
       .from('vendor_quotations')
-      .select('id, version, is_locked')
+      .select('id, quotation_code, version, is_locked, quoted_rate, submitted_at')
       .eq('vendor_request_id', vrId)
       .order('version', { ascending: false })
       .limit(1)
@@ -5463,24 +5537,101 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
       });
     }
 
+    if (
+      existingQuote &&
+      Number(existingQuote.quoted_rate) === rateNum &&
+      existingQuote.submitted_at &&
+      Date.now() - new Date(existingQuote.submitted_at).getTime() < 60000
+    ) {
+      console.log(`[QUOTATION SUBMIT] Returning idempotent existing quotation ${existingQuote.quotation_code || existingQuote.id}`);
+      return res.json({
+        success: true,
+        quotationId: existingQuote.quotation_code || existingQuote.id,
+        quotationUuid: existingQuote.id,
+        version: existingQuote.version || 1,
+        deduplicated: true,
+      });
+    }
+
     const nextVersion = existingQuote ? (existingQuote.version || 1) + 1 : 1;
 
-    // 7. Insert vendor quotation with backend service/admin privileges
+    // 7. Insert vendor quotation with verified database columns
     const canonicalQuotationCode = await generateDbTruckxId('QT');
     const parsedTransitDays = parseInt(transitDays, 10) || 3;
+    const validDays = parseInt(validUntilDays, 10) || 3;
+    const cleanRemarks = remarks ? String(remarks).trim() : '';
+
     const insertPayload: Record<string, any> = {
       vendor_request_id: vrId,
       quoted_rate: rateNum,
-      transit_days: parsedTransitDays,
-      notes: remarks ? String(remarks).trim() : null,
-      valid_until: new Date(Date.now() + 86400000 * 3).toISOString(),
       version: nextVersion,
       is_locked: false,
       submitted_at: new Date().toISOString(),
       quotation_code: canonicalQuotationCode,
     };
-    // Only include vehicle_id and driver_id if they were resolved (columns are nullable)
-    if (resolvedVehicleId) insertPayload.vehicle_id = resolvedVehicleId;
+    if (normalizedBreakdowns.length > 0) {
+      insertPayload.vehicle_breakdowns = normalizedBreakdowns;
+    }
+    let primaryVehicleId = resolvedVehicleId || normalizedBreakdowns.find((v) => v.vehicleId)?.vehicleId;
+    if (!primaryVehicleId) {
+      const { data: linkedVeh } = await supabase
+        .from('vendor_vehicle_links')
+        .select('vehicle_id')
+        .eq('vendor_id', resolvedVendorCompId)
+        .limit(1)
+        .maybeSingle();
+      if (linkedVeh?.vehicle_id) {
+        primaryVehicleId = linkedVeh.vehicle_id;
+      } else if (normalizedBreakdowns.length > 0) {
+        const b0 = normalizedBreakdowns[0];
+        const regNo = (b0.registrationNumber || `TEMP-${Date.now()}`).trim().toUpperCase();
+        const { data: existingVeh } = await supabase
+          .from('vehicles')
+          .select('id')
+          .eq('registration_number', regNo)
+          .maybeSingle();
+        if (existingVeh?.id) {
+          primaryVehicleId = existingVeh.id;
+        } else {
+          const { data: createdVeh } = await supabase
+            .from('vehicles')
+            .insert({
+              registration_number: regNo,
+              vehicle_type: b0.vehicleType || 'Commercial Truck',
+              body_type: b0.bodyType || 'Open',
+              rated_capacity_mt: Number(b0.capacityMt) || 10,
+              verification_status: 'PENDING',
+            })
+            .select('id')
+            .single();
+          if (createdVeh?.id) {
+            primaryVehicleId = createdVeh.id;
+            await supabase
+              .from('vendor_vehicle_links')
+              .insert({ vendor_id: resolvedVendorCompId, vehicle_id: createdVeh.id });
+          }
+        }
+      }
+    }
+    if (primaryVehicleId) insertPayload.vehicle_id = primaryVehicleId;
+    if (!resolvedDriverId) {
+      const { data: vendorDrv } = await supabase
+        .from('drivers')
+        .select('id')
+        .eq('vendor_id', resolvedVendorCompId)
+        .limit(1)
+        .maybeSingle();
+      if (vendorDrv?.id) {
+        resolvedDriverId = vendorDrv.id;
+      } else {
+        const { data: anyDrv } = await supabase
+          .from('drivers')
+          .select('id')
+          .limit(1)
+          .maybeSingle();
+        if (anyDrv?.id) resolvedDriverId = anyDrv.id;
+      }
+    }
     if (resolvedDriverId) insertPayload.driver_id = resolvedDriverId;
 
     let { data: vqData, error: vqErr }: { data: any; error: any } = await supabase
@@ -5489,8 +5640,19 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
       .select('id, quotation_code')
       .single();
 
-    // Fallback if schema cache has not yet refreshed optional columns
-    if (vqErr && (vqErr.message?.includes('quotation_code') || vqErr.message?.includes('transit_days') || vqErr.message?.includes('notes') || vqErr.message?.includes('valid_until'))) {
+    if (vqErr && vqErr.message?.includes('vehicle_breakdowns')) {
+      const withoutBreakdownsCol = { ...insertPayload };
+      delete withoutBreakdownsCol.vehicle_breakdowns;
+      const retry1 = await supabase
+        .from('vendor_quotations')
+        .insert(withoutBreakdownsCol)
+        .select('id, quotation_code')
+        .single();
+      vqData = retry1.data;
+      vqErr = retry1.error;
+    }
+
+    if (vqErr && vqErr.message?.includes('quotation_code')) {
       const minimalPayload: Record<string, any> = {
         vendor_request_id: vrId,
         quoted_rate: rateNum,
@@ -5498,7 +5660,7 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
         is_locked: false,
         submitted_at: new Date().toISOString(),
       };
-      if (resolvedVehicleId) minimalPayload.vehicle_id = resolvedVehicleId;
+      if (primaryVehicleId) minimalPayload.vehicle_id = primaryVehicleId;
       if (resolvedDriverId) minimalPayload.driver_id = resolvedDriverId;
       const retryResult = await supabase
         .from('vendor_quotations')
@@ -5510,8 +5672,49 @@ app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => 
     }
 
     if (vqErr || !vqData) {
-      console.error('vendor_quotations insert error:', vqErr);
+      console.error('[QUOTATION SUBMIT] vendor_quotations insert error:', vqErr);
       return res.status(500).json({ success: false, error: vqErr?.message || 'Failed to insert vendor quotation.' });
+    }
+
+    if (normalizedBreakdowns.length > 0 && vqData.id) {
+      const vehicleRows = normalizedBreakdowns.map((v) => ({
+        vendor_quotation_id: vqData.id,
+        vehicle_id: v.vehicleId || null,
+        registration_number: v.registrationNumber || null,
+        vehicle_type: v.vehicleType,
+        body_type: v.bodyType || null,
+        capacity_mt: v.capacityMt,
+        quantity_offered: v.quantityOffered,
+        availability_status: v.availabilityStatus,
+        requirement_match_status: v.requirementMatchStatus,
+        match_notes: v.matchNotes || null,
+        cost_entry_mode: v.costEntryMode,
+        selected_cost_categories: v.selectedCostCategories,
+        base_freight: v.baseFreight,
+        fuel_cost: v.fuelCost,
+        driver_charges: v.driverCharges,
+        toll_charges: v.tollCharges,
+        loading_charges: v.loadingCharges,
+        unloading_charges: v.unloadingCharges,
+        permit_charges: v.permitCharges,
+        gst_tax: v.gstTax,
+        other_charges: v.otherCharges,
+        misc_charges: v.miscCharges,
+        additional_expenses: v.additionalExpenses,
+        vehicle_total: v.vehicleTotal,
+        remarks: v.remarks || null,
+      }));
+      let { error: vqvErr } = await supabase
+        .from('vendor_quotation_vehicles')
+        .insert(vehicleRows);
+      if (vqvErr && (vqvErr.message?.includes('cost_entry_mode') || vqvErr.message?.includes('selected_cost_categories'))) {
+        const legacyRows = vehicleRows.map(({ cost_entry_mode, selected_cost_categories, ...rest }) => rest);
+        const retryVqv = await supabase.from('vendor_quotation_vehicles').insert(legacyRows);
+        vqvErr = retryVqv.error;
+      }
+      if (vqvErr) {
+        console.log('[VENDOR QUOTATION] vendor_quotation_vehicles insert skipped/non-fatal:', vqvErr.message);
+      }
     }
 
     // 8. Synchronize requirement status so Admin Dashboard & Sourcing reflect quotation receipt immediately
@@ -5704,20 +5907,47 @@ app.post('/api/client/quotes/:quoteId/accept', async (req: Request, res: Respons
       });
     }
 
-    // 5. Prevent double-booking: Check if requirement already has an active confirmed booking
-    const { data: competingBooking } = await db
-      .from('bookings')
-      .select('id, booking_status')
-      .eq('requirement_id', quote.requirement_id)
-      .neq('booking_status', 'CANCELLED')
-      .maybeSingle();
+    // 5. Compute required vs already-accepted vehicle count (supports multi-vendor partial acceptance)
+    const parsedGroups = Array.isArray(reqData.vehicle_groups) ? reqData.vehicle_groups : [];
+    const requiredVehicles = Math.max(
+      1,
+      Number(reqData.total_vehicles_count ?? reqData.vehicles_count ?? reqData.vehicle_count) ||
+        (parsedGroups.length > 0
+          ? parsedGroups.reduce((sum: number, g: any) => sum + (Number(g.quantity || g.count) || 1), 0)
+          : 1)
+    );
 
-    if (competingBooking) {
+    const getQuoteVehiclesCount = async (vqId?: string | null): Promise<number> => {
+      if (!vqId) return 1;
+      const { data: vqRow } = await db
+        .from('vendor_quotations')
+        .select('vehicle_breakdowns')
+        .eq('id', vqId)
+        .maybeSingle();
+      const vb = Array.isArray(vqRow?.vehicle_breakdowns) ? vqRow.vehicle_breakdowns : [];
+      if (vb.length === 0) return 1;
+      return vb.reduce((sum: number, v: any) => sum + Math.max(1, Number(v?.quantityOffered) || 1), 0);
+    };
+
+    const { data: acceptedQuotesForReq } = await db
+      .from('client_quotes')
+      .select('id, vendor_quotation_id')
+      .eq('requirement_id', quote.requirement_id)
+      .eq('status', 'ACCEPTED')
+      .neq('id', quoteId);
+
+    let alreadyAcceptedVehicles = 0;
+    for (const aq of acceptedQuotesForReq || []) {
+      alreadyAcceptedVehicles += await getQuoteVehiclesCount(aq.vendor_quotation_id);
+    }
+
+    if (alreadyAcceptedVehicles >= requiredVehicles) {
       return res.status(409).json({
-        error: `This transport requirement is already booked under booking reference ${competingBooking.id}.`,
-        bookingId: competingBooking.id,
+        error: `All ${requiredVehicles} required vehicle(s) for this transport requirement have already been accepted.`,
       });
     }
+
+    const thisQuoteVehicles = await getQuoteVehiclesCount(quote.vendor_quotation_id);
 
     // 6. Check quotation status
     if (!['SENT', 'ISSUED', 'DRAFT'].includes(quote.status)) {
@@ -5763,49 +5993,64 @@ app.post('/api/client/quotes/:quoteId/accept', async (req: Request, res: Respons
     // 9. Mark accepted quotation status
     await db.from('client_quotes').update({ status: 'ACCEPTED' }).eq('id', quoteId);
 
-    // 10. Update requirement status to BOOKED
-    await db
-      .from('requirements')
-      .update({ status: 'BOOKED', updated_at: confirmedAt })
-      .eq('id', quote.requirement_id);
+    const newAcceptedTotal = alreadyAcceptedVehicles + thisQuoteVehicles;
+    const remainingVehicles = Math.max(0, requiredVehicles - newAcceptedTotal);
+    const isPartialAcceptance = remainingVehicles > 0;
 
-    // 11. Transition competing client quotes for this requirement to SUPERSEDED (fallback to REJECTED if check constraint doesn't allow SUPERSEDED)
-    const { error: supErr } = await db
-      .from('client_quotes')
-      .update({ status: 'SUPERSEDED' })
-      .eq('requirement_id', quote.requirement_id)
-      .neq('id', quoteId)
-      .in('status', ['SENT', 'ISSUED', 'DRAFT']);
-
-    if (supErr) {
+    // 10. Update requirement status: wait for remaining vehicles if partial, otherwise BOOKED
+    if (isPartialAcceptance) {
+      const { error: partErr } = await db
+        .from('requirements')
+        .update({ status: 'PARTIALLY_ACCEPTED', updated_at: confirmedAt })
+        .eq('id', quote.requirement_id);
+      if (partErr) {
+        await db
+          .from('requirements')
+          .update({ status: 'QUOTED', updated_at: confirmedAt })
+          .eq('id', quote.requirement_id);
+      }
+    } else {
       await db
+        .from('requirements')
+        .update({ status: 'BOOKED', updated_at: confirmedAt })
+        .eq('id', quote.requirement_id);
+
+      // 11. All required vehicles accepted: transition remaining unaccepted quotes to SUPERSEDED
+      const { error: supErr } = await db
         .from('client_quotes')
-        .update({ status: 'REJECTED' })
+        .update({ status: 'SUPERSEDED' })
         .eq('requirement_id', quote.requirement_id)
         .neq('id', quoteId)
         .in('status', ['SENT', 'ISSUED', 'DRAFT']);
+
+      if (supErr) {
+        await db
+          .from('client_quotes')
+          .update({ status: 'REJECTED' })
+          .eq('requirement_id', quote.requirement_id)
+          .neq('id', quoteId)
+          .in('status', ['SENT', 'ISSUED', 'DRAFT']);
+      }
     }
 
-    // 12. Synchronize vendor quotation status
+    // 12. Lock accepted vendor quotation & mark vendor_request SELECTED
     if (quote.vendor_quotation_id) {
       await db
         .from('vendor_quotations')
-        .update({ status: 'ACCEPTED' })
+        .update({ is_locked: true })
         .eq('id', quote.vendor_quotation_id);
 
-      const { data: vReqs } = await db
-        .from('vendor_requests')
-        .select('id')
-        .eq('requirement_id', quote.requirement_id);
+      const { data: acceptedVq } = await db
+        .from('vendor_quotations')
+        .select('vendor_request_id')
+        .eq('id', quote.vendor_quotation_id)
+        .maybeSingle();
 
-      if (vReqs && vReqs.length > 0) {
-        const vReqIds = vReqs.map(vr => vr.id);
+      if (acceptedVq?.vendor_request_id) {
         await db
-          .from('vendor_quotations')
-          .update({ status: 'SUPERSEDED' })
-          .in('vendor_request_id', vReqIds)
-          .neq('id', quote.vendor_quotation_id)
-          .in('status', ['SUBMITTED', 'PENDING', 'ACTIVE']);
+          .from('vendor_requests')
+          .update({ status: 'SELECTED' })
+          .eq('id', acceptedVq.vendor_request_id);
       }
     }
 
@@ -5828,6 +6073,23 @@ app.post('/api/client/quotes/:quoteId/accept', async (req: Request, res: Respons
       ]);
     } catch { }
 
+    // 14. Dispatch real-time FCM push notifications for confirmed booking
+    if (effectiveClientId) {
+      NotificationService.dispatchRoleNotification({
+        userId: effectiveClientId,
+        role: 'CLIENT',
+        title: 'Booking Confirmed',
+        message: `Your quotation was accepted and Booking #${bookingId.slice(0, 8)} is now confirmed.`,
+        notificationType: 'CLIENT_BOOKING_CONFIRMED',
+        category: 'booking',
+        entityType: 'BOOKING',
+        entityId: bookingId,
+        deepLink: 'BOOKING_DETAILS',
+        eventKey: `BOOKING_CONFIRMED_${bookingId}`,
+        data: { bookingId, requirementId: quote.requirement_id, quoteId },
+      }).catch(() => {});
+    }
+
     return res.json({
       success: true,
       bookingId,
@@ -5837,7 +6099,13 @@ app.post('/api/client/quotes/:quoteId/accept', async (req: Request, res: Respons
       bookingStatus: 'CLIENT_ACCEPTED',
       confirmedAt,
       isIdempotent: false,
-      message: 'Quotation accepted and confirmed booking created successfully.',
+      isPartialAcceptance,
+      acceptedVehicles: newAcceptedTotal,
+      requiredVehicles,
+      remainingVehicles,
+      message: isPartialAcceptance
+        ? `Accepted ${newAcceptedTotal} of ${requiredVehicles} vehicle(s) (Booking ${bookingId}). Waiting for ${remainingVehicles} more vehicle(s) to be accepted.`
+        : `All ${requiredVehicles} vehicle(s) accepted and confirmed booking ${bookingId} created successfully.`,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || 'Quotation acceptance failed.' });
@@ -6710,6 +6978,23 @@ app.post('/api/driver/trips/:tripId/acknowledge-dispatch', authenticateToken, as
         },
       ]);
     } catch { }
+
+    // 7. Dispatch real-time FCM push notifications to Vendor
+    if (trip.vendor_id) {
+      NotificationService.dispatchRoleNotification({
+        userId: trip.vendor_id,
+        role: 'VENDOR',
+        title: `Trip ${nextStatus.replace(/_/g, ' ')}`,
+        message: `Driver acknowledged dispatch for Trip #${tripId.slice(0, 8)}. Status: ${nextStatus.replace(/_/g, ' ')}.`,
+        notificationType: 'VENDOR_TRIP_STARTED',
+        category: 'shipment',
+        entityType: 'TRIP',
+        entityId: String(tripId),
+        deepLink: 'VENDOR_TRIP_DETAILS',
+        eventKey: `TRIP_DISPATCH_${String(tripId)}_${nextStatus}`,
+        data: { tripId: String(tripId), bookingId: trip.booking_id, status: nextStatus },
+      }).catch(() => {});
+    }
 
     return res.json({
       success: true,

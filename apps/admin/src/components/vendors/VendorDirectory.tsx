@@ -963,15 +963,15 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
           </p>
         </div>
 
-        <div className="client-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+        <div className="client-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
           <div className="header-partner-badge">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F4510B" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="m11 17 2 2a1 1 0 0 0 1.4 0l4.3-4.3a1 1 0 0 0 0-1.4l-2-2" />
               <path d="m9 14-2-2a1 1 0 0 1 0-1.4l4.3-4.3a1 1 0 0 1 1.4 0l2 2" />
             </svg>
-            <div style={{ textAlign: 'left', lineHeight: '1.2' }}>
-              <div style={{ fontSize: '12px', fontWeight: 700, color: '#FFFFFF' }}>Reliable Partners</div>
-              <div style={{ fontSize: '11px', color: '#CBD5E1' }}>Stronger Deliveries</div>
+            <div style={{ textAlign: 'left', lineHeight: '1.25' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A' }}>Reliable Partners</div>
+              <div style={{ fontSize: '11px', color: '#64748B' }}>Stronger Deliveries</div>
             </div>
           </div>
 
@@ -986,7 +986,6 @@ export const VendorDirectory: React.FC<VendorDirectoryProps> = ({
               }
             }}
           >
-            <Plus size={16} strokeWidth={2.5} />
             <span>+ Add Vendor</span>
           </button>
         </div>

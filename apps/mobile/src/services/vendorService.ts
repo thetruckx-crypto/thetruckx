@@ -1884,14 +1884,9 @@ export const vendorService = {
       }
 
       const combined = [...targetedReqs, ...marketplaceReqs];
-      if (combined.length > 0) {
-        return combined;
-      }
-
-      // If database returned 0 requirements, return high-fidelity fallback items so screen is never blank
-      return STANDARD_FALLBACK_RFQS;
+      return combined;
     } catch {
-      return STANDARD_FALLBACK_RFQS;
+      return [];
     }
   },
 
@@ -2104,6 +2099,36 @@ export const vendorService = {
     quotedRate: number;
     transitDays?: number;
     remarks?: string;
+    estimatedPickupDate?: string;
+    estimatedDeliveryDate?: string;
+    validUntilDays?: number;
+    vehicleBreakdowns?: Array<{
+      vehicleId?: string;
+      registrationNumber?: string;
+      vehicleType: string;
+      bodyType?: string;
+      capacityMt: number;
+      quantityOffered: number;
+      availabilityStatus: 'IMMEDIATE' | 'AVAILABLE_ON_DATE' | 'STANDBY' | string;
+      requirementMatchStatus: 'MATCH' | 'PARTIAL_MATCH' | 'DOES_NOT_MATCH';
+      matchNotes?: string;
+      costEntryMode?: 'COMPLETE_COST' | 'COST_BREAKDOWN';
+      selectedCostCategories?: string[];
+      completeCost?: number;
+      baseFreight: number;
+      fuelCost: number;
+      driverCharges: number;
+      tollCharges: number;
+      loadingCharges: number;
+      unloadingCharges: number;
+      permitCharges: number;
+      gstTax: number;
+      otherCharges: number;
+      miscCharges: number;
+      additionalExpenses: number;
+      vehicleTotal: number;
+      remarks?: string;
+    }>;
   }): Promise<{ success: boolean; quotationId: string; error?: string; isNetworkError?: boolean }> {
     try {
       const session = await authService.getCurrentSession().catch(() => null);
@@ -2139,7 +2164,7 @@ export const vendorService = {
       const candidateUrls = getCandidateBackendUrls();
       const attemptPost = async (baseUrl: string) => {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
+        const timer = setTimeout(() => controller.abort(), 3500);
         try {
           const resp = await fetch(`${baseUrl}/vendor/submit-quotation`, {
             method: 'POST',
@@ -2192,12 +2217,397 @@ export const vendorService = {
           error: result.error || `Server rejected quotation (HTTP ${resp.status}). Please verify details and retry.`,
         };
       } catch (netErr: any) {
-        console.warn('[submitQuotation] Backend API unreachable across all candidate URLs:', netErr?.message || netErr);
+        console.log('[submitQuotation] Backend API unreachable, using direct Supabase fallback:', netErr?.message || netErr);
+        await ensureMobileSession().catch(() => {});
+
+        // Direct Supabase fallback when local Express backend is offline
+        const isUuid = (val?: string) => Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+
+        let resolvedVendorCompId = '';
+        if (isUuid(finalVendorId)) {
+          const { data: vcById } = await supabase
+            .from('vendor_companies')
+            .select('id')
+            .eq('id', finalVendorId)
+            .maybeSingle();
+          if (vcById?.id) {
+            resolvedVendorCompId = vcById.id;
+          } else {
+            const { data: vuById } = await supabase
+              .from('vendor_users')
+              .select('vendor_id')
+              .eq('id', finalVendorId)
+              .maybeSingle();
+            if (vuById?.vendor_id) resolvedVendorCompId = vuById.vendor_id;
+          }
+        }
+        if (!resolvedVendorCompId && finalVendorId) {
+          const { data: vc } = await supabase
+            .from('vendor_companies')
+            .select('id')
+            .eq('vendor_code', finalVendorId)
+            .maybeSingle();
+          if (vc?.id) resolvedVendorCompId = vc.id;
+        }
+        if (!resolvedVendorCompId && effectiveMobile) {
+          const clean10 = effectiveMobile.replace(/[^0-9]/g, '').slice(-10);
+          const { data: vc } = await supabase
+            .from('vendor_companies')
+            .select('id')
+            .or(`phone.eq.${clean10},phone.eq.+91${clean10}`)
+            .maybeSingle();
+          if (vc?.id) resolvedVendorCompId = vc.id;
+        }
+
+        if (!resolvedVendorCompId) {
+          return {
+            success: false,
+            quotationId: '',
+            error: 'Unable to resolve vendor company profile. Please reopen your dashboard and retry.',
+          };
+        }
+
+        const reqKey = String(input.requirementId || '').trim();
+        let resolvedReqId = '';
+        let reqRowFound: any = null;
+        let maxPermittedVehicles = 1;
+        let reqLookupErr: string | null = null;
+        if (reqKey) {
+          if (isUuid(reqKey)) {
+            const { data: reqByUuid, error: errUuid } = await supabase
+              .from('requirements')
+              .select('*')
+              .eq('id', reqKey)
+              .limit(1)
+              .maybeSingle();
+            if (errUuid) reqLookupErr = errUuid.message;
+            if (reqByUuid?.id) reqRowFound = reqByUuid;
+          }
+          if (!reqRowFound) {
+            const { data: reqByCode, error: errCode } = await supabase
+              .from('requirements')
+              .select('*')
+              .eq('requirement_code', reqKey)
+              .limit(1)
+              .maybeSingle();
+            if (errCode) reqLookupErr = errCode.message;
+            if (reqByCode?.id) reqRowFound = reqByCode;
+          }
+          if (!reqRowFound && !isUuid(reqKey)) {
+            const { data: reqById, error: errId } = await supabase
+              .from('requirements')
+              .select('*')
+              .eq('id', reqKey)
+              .limit(1)
+              .maybeSingle();
+            if (errId) reqLookupErr = errId.message;
+            if (reqById?.id) reqRowFound = reqById;
+          }
+        }
+        if (reqRowFound?.id) {
+          resolvedReqId = reqRowFound.id;
+          const parsedGroups = Array.isArray(reqRowFound.vehicle_groups) ? reqRowFound.vehicle_groups : [];
+          maxPermittedVehicles = Math.max(
+            1,
+            Number(reqRowFound.total_vehicles_count ?? reqRowFound.vehicles_count ?? reqRowFound.vehicle_count) ||
+              (parsedGroups.length > 0
+                ? parsedGroups.reduce((sum: number, g: any) => sum + (Number(g.quantity || g.count) || 1), 0)
+                : 1)
+          );
+          if (['BOOKED', 'CANCELLED', 'COMPLETED', 'EXPIRED', 'DRAFT'].includes(String(reqRowFound.status || '').toUpperCase())) {
+            return {
+              success: false,
+              quotationId: '',
+              error: `This requirement is ${reqRowFound.status} and is not open for quotations.`,
+            };
+          }
+        }
+        if (!resolvedReqId) {
+          return {
+            success: false,
+            quotationId: '',
+            error: reqLookupErr
+              ? `Requirement lookup failed: ${reqLookupErr}`
+              : `Requirement record not found.`,
+          };
+        }
+
+        const breakdowns = Array.isArray(input.vehicleBreakdowns) ? input.vehicleBreakdowns : [];
+        const totalOffered = breakdowns.reduce((sum, v) => sum + Math.max(1, Number(v.quantityOffered) || 1), 0);
+        if (breakdowns.length > 0 && totalOffered > maxPermittedVehicles) {
+          return {
+            success: false,
+            quotationId: '',
+            error: `Maximum required vehicle quantity (${maxPermittedVehicles}) reached. You cannot submit ${totalOffered} vehicles.`,
+          };
+        }
+
+        const { data: existingVR } = await supabase
+          .from('vendor_requests')
+          .select('id')
+          .eq('vendor_id', resolvedVendorCompId)
+          .eq('requirement_id', resolvedReqId)
+          .maybeSingle();
+
+        let vrId = existingVR?.id;
+        if (!vrId) {
+          let { data: newVR, error: vrErr } = await supabase
+            .from('vendor_requests')
+            .insert({
+              vendor_id: resolvedVendorCompId,
+              requirement_id: resolvedReqId,
+              status: 'QUOTED',
+              deadline_at: new Date(Date.now() + 86400000 * 3).toISOString(),
+            })
+            .select('id')
+            .single();
+          if (vrErr && vrErr.message?.includes('deadline_at')) {
+            const retryVr = await supabase
+              .from('vendor_requests')
+              .insert({
+                vendor_id: resolvedVendorCompId,
+                requirement_id: resolvedReqId,
+                status: 'QUOTED',
+              })
+              .select('id')
+              .single();
+            newVR = retryVr.data;
+            vrErr = retryVr.error;
+          }
+          if (vrErr || !newVR?.id) {
+            return {
+              success: false,
+              quotationId: '',
+              error: vrErr?.message || 'Failed to create vendor request.',
+            };
+          }
+          vrId = newVR.id;
+        } else {
+          await supabase
+            .from('vendor_requests')
+            .update({ status: 'QUOTED' })
+            .eq('id', vrId);
+        }
+
+        const { data: existingQuote } = await supabase
+          .from('vendor_quotations')
+          .select('id, quotation_code, version, is_locked, quoted_rate, submitted_at')
+          .eq('vendor_request_id', vrId)
+          .order('version', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (existingQuote?.is_locked) {
+          return {
+            success: false,
+            quotationId: existingQuote.id,
+            error: 'Quotation revision is locked while under client cost evaluation.',
+          };
+        }
+
+        const computedTotal = breakdowns.length > 0
+          ? breakdowns.reduce((acc, item) => acc + (Number(item.vehicleTotal) || 0), 0)
+          : Number(input.quotedRate) || 0;
+
+        if (
+          existingQuote &&
+          Number(existingQuote.quoted_rate) === computedTotal &&
+          existingQuote.submitted_at &&
+          Date.now() - new Date(existingQuote.submitted_at).getTime() < 60000
+        ) {
+          return {
+            success: true,
+            quotationId: existingQuote.quotation_code || existingQuote.id,
+          };
+        }
+
+        const nextVersion = existingQuote ? (existingQuote.version || 1) + 1 : 1;
+        const canonicalQuotationCode = await generateDbTruckxId('QT');
+
+        const insertPayload: Record<string, any> = {
+          vendor_request_id: vrId,
+          quoted_rate: computedTotal,
+          version: nextVersion,
+          is_locked: false,
+          submitted_at: new Date().toISOString(),
+          quotation_code: canonicalQuotationCode,
+        };
+        if (breakdowns.length > 0) {
+          insertPayload.vehicle_breakdowns = breakdowns;
+        }
+        let firstVehicleId = input.vehicleId || breakdowns.find((b) => isUuid(b.vehicleId))?.vehicleId;
+        if (isUuid(firstVehicleId)) {
+          const { data: vehCheck } = await supabase
+            .from('vehicles')
+            .select('id')
+            .eq('id', firstVehicleId)
+            .maybeSingle();
+          if (vehCheck?.id) {
+            insertPayload.vehicle_id = vehCheck.id;
+          } else {
+            firstVehicleId = undefined;
+          }
+        }
+        if (!insertPayload.vehicle_id) {
+          const { data: linkedVeh } = await supabase
+            .from('vendor_vehicle_links')
+            .select('vehicle_id')
+            .eq('vendor_id', resolvedVendorCompId)
+            .limit(1)
+            .maybeSingle();
+          if (linkedVeh?.vehicle_id) {
+            insertPayload.vehicle_id = linkedVeh.vehicle_id;
+          } else if (breakdowns.length > 0) {
+            const b0 = breakdowns[0];
+            const regNo = (b0.registrationNumber || `TEMP-${Date.now()}`).trim().toUpperCase();
+            const { data: existingVeh } = await supabase
+              .from('vehicles')
+              .select('id')
+              .eq('registration_number', regNo)
+              .maybeSingle();
+            if (existingVeh?.id) {
+              insertPayload.vehicle_id = existingVeh.id;
+            } else {
+              const { data: createdVeh } = await supabase
+                .from('vehicles')
+                .insert({
+                  registration_number: regNo,
+                  vehicle_type: b0.vehicleType || 'Commercial Truck',
+                  body_type: b0.bodyType || 'Open',
+                  rated_capacity_mt: Number(b0.capacityMt) || 10,
+                  verification_status: 'PENDING',
+                })
+                .select('id')
+                .single();
+              if (createdVeh?.id) {
+                insertPayload.vehicle_id = createdVeh.id;
+                await supabase
+                  .from('vendor_vehicle_links')
+                  .insert({ vendor_id: resolvedVendorCompId, vehicle_id: createdVeh.id });
+              }
+            }
+          }
+        }
+        if (isUuid(input.driverId)) {
+          const { data: drvCheck } = await supabase
+            .from('drivers')
+            .select('id')
+            .eq('id', input.driverId)
+            .maybeSingle();
+          if (drvCheck?.id) insertPayload.driver_id = drvCheck.id;
+        }
+        if (!insertPayload.driver_id) {
+          const { data: vendorDrv } = await supabase
+            .from('drivers')
+            .select('id')
+            .eq('vendor_id', resolvedVendorCompId)
+            .limit(1)
+            .maybeSingle();
+          if (vendorDrv?.id) {
+            insertPayload.driver_id = vendorDrv.id;
+          } else {
+            const { data: anyDrv } = await supabase
+              .from('drivers')
+              .select('id')
+              .limit(1)
+              .maybeSingle();
+            if (anyDrv?.id) insertPayload.driver_id = anyDrv.id;
+          }
+        }
+
+        let { data: vqData, error: vqErr }: { data: any; error: any } = await supabase
+          .from('vendor_quotations')
+          .insert(insertPayload)
+          .select('id, quotation_code')
+          .single();
+
+        if (vqErr && vqErr.message?.includes('vehicle_breakdowns')) {
+          const withoutBreakdownsCol = { ...insertPayload };
+          delete withoutBreakdownsCol.vehicle_breakdowns;
+          const retry1 = await supabase
+            .from('vendor_quotations')
+            .insert(withoutBreakdownsCol)
+            .select('id, quotation_code')
+            .single();
+          vqData = retry1.data;
+          vqErr = retry1.error;
+        }
+
+        if (vqErr && (vqErr.message?.includes('quotation_code') || vqErr.message?.includes('vehicle_id') || vqErr.message?.includes('driver_id'))) {
+          const barePayload: Record<string, any> = {
+            vendor_request_id: vrId,
+            quoted_rate: computedTotal,
+            version: nextVersion,
+            is_locked: false,
+            submitted_at: new Date().toISOString(),
+          };
+          const retry2 = await supabase
+            .from('vendor_quotations')
+            .insert(barePayload)
+            .select('id')
+            .single();
+          vqData = retry2.data;
+          vqErr = retry2.error;
+        }
+
+        if (vqErr || !vqData) {
+          return {
+            success: false,
+            quotationId: '',
+            error: vqErr?.message || 'Failed to save quotation to database.',
+          };
+        }
+
+        if (breakdowns.length > 0 && vqData.id) {
+          const vehicleRows = breakdowns.map((v) => ({
+            vendor_quotation_id: vqData.id,
+            vehicle_id: isUuid(v.vehicleId) ? v.vehicleId : null,
+            registration_number: v.registrationNumber || null,
+            vehicle_type: v.vehicleType,
+            body_type: v.bodyType || null,
+            capacity_mt: Number(v.capacityMt) || 0,
+            quantity_offered: Math.max(1, Number(v.quantityOffered) || 1),
+            availability_status: v.availabilityStatus || 'IMMEDIATE',
+            requirement_match_status: v.requirementMatchStatus || 'MATCH',
+            match_notes: v.matchNotes || null,
+            cost_entry_mode: v.costEntryMode || 'COMPLETE_COST',
+            selected_cost_categories: v.selectedCostCategories || [],
+            base_freight: Number(v.baseFreight) || 0,
+            fuel_cost: Number(v.fuelCost) || 0,
+            driver_charges: Number(v.driverCharges) || 0,
+            toll_charges: Number(v.tollCharges) || 0,
+            loading_charges: Number(v.loadingCharges) || 0,
+            unloading_charges: Number(v.unloadingCharges) || 0,
+            permit_charges: Number(v.permitCharges) || 0,
+            gst_tax: Number(v.gstTax) || 0,
+            other_charges: Number(v.otherCharges) || 0,
+            misc_charges: Number(v.miscCharges) || 0,
+            additional_expenses: Number(v.additionalExpenses) || 0,
+            vehicle_total: Number(v.vehicleTotal) || 0,
+            remarks: v.remarks || null,
+          }));
+          let { error: vqvErr } = await supabase
+            .from('vendor_quotation_vehicles')
+            .insert(vehicleRows);
+          if (vqvErr && (vqvErr.message?.includes('cost_entry_mode') || vqvErr.message?.includes('selected_cost_categories'))) {
+            const legacyRows = vehicleRows.map(({ cost_entry_mode, selected_cost_categories, ...rest }) => rest);
+            const retryVqv = await supabase.from('vendor_quotation_vehicles').insert(legacyRows);
+            vqvErr = retryVqv.error;
+          }
+          if (vqvErr) {
+            console.log('[submitQuotation] vendor_quotation_vehicles insert skipped/non-fatal:', vqvErr.message);
+          }
+        }
+
+        await supabase
+          .from('requirements')
+          .update({ status: 'QUOTED', updated_at: new Date().toISOString() })
+          .eq('id', resolvedReqId)
+          .in('status', ['NEW_REQUIREMENT', 'UNDER_REVIEW', 'ASSIGNED', 'RFQ_SENT', 'SOURCING', 'POSTED', 'OPEN_FOR_BIDDING', 'APPROVED']);
+
         return {
-          success: false,
-          quotationId: '',
-          isNetworkError: true,
-          error: 'Unable to reach the TRUCKX backend server. Please verify your network/USB connection and ensure the backend server is running, then tap Retry.',
+          success: true,
+          quotationId: vqData.quotation_code || canonicalQuotationCode || vqData.id,
         };
       }
     } catch (err: any) {
@@ -2461,43 +2871,58 @@ export const vendorService = {
   // ─── 8. Fleet & Vehicles ──────────────────────────────────────────────────
   async getVendorVehicles(vendorId: string): Promise<any[]> {
     try {
-      if (vendorId) {
-        const { data: links, error: lErr } = await supabase
-          .from('vendor_vehicle_links')
-          .select('*, vehicles(*)')
-          .eq('vendor_id', vendorId);
+      const session = await authService.getCurrentSession().catch(() => null);
+      const resolvedVendorUuid = await this.resolveVendorCompanyUuid(
+        vendorId || (session as any)?.vendorId || session?.userId || '',
+        session?.mobile
+      ).catch(() => undefined);
 
-        if (!lErr && links && links.length > 0) {
-          return links.map((l) => {
-            const v = l.vehicles;
-            const displayVehicleCode =
-              v?.vehicle_code && v.vehicle_code.startsWith('TRUCKX-VH-')
-                ? v.vehicle_code
-                : formatDisplayId('VH', v?.vehicle_code || v?.id || l.vehicle_id, v?.created_at);
+      const targetVendorId = resolvedVendorUuid || (
+        vendorId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorId)
+          ? vendorId
+          : ''
+      );
+      if (!targetVendorId) return [];
 
-            return {
-              id: v?.id || l.vehicle_id,
-              vehicleCode: displayVehicleCode,
-              registrationNumber: v?.registration_number || 'Unregistered',
-              vehicleType: v?.vehicle_type || 'Commercial Vehicle',
-              category: v?.vehicle_type || 'Lorry',
-              bodyType: v?.body_type || 'Open Body',
-              ratedCapacityMt: Number(v?.rated_capacity_mt) || 0,
-              minimumCapacityMt: Number(v?.minimum_capacity_mt) || 0,
-              rcNumber: v?.rc_number || '',
-              status: v?.status || 'ACTIVE',
-              verificationStatus: v?.verification_status || 'PENDING_DOCS',
-              rcVerificationStatus: v?.rc_verification_status || 'PENDING',
-              insuranceVerificationStatus: v?.insurance_verification_status || 'PENDING',
-              fitnessVerificationStatus: v?.fitness_verification_status || 'PENDING',
-              permitVerificationStatus: v?.permit_verification_status || 'PENDING',
-              isAvailable: true,
-            };
-          });
-        }
+      const { data: links, error: lErr } = await supabase
+        .from('vendor_vehicle_links')
+        .select('*, vehicles(*)')
+        .eq('vendor_id', targetVendorId)
+        .order('created_at', { ascending: false });
+
+      if (lErr) {
+        console.warn('getVendorVehicles query notice:', lErr.message);
+        return [];
       }
 
-      return [];
+      return (links || [])
+        .filter((l: any) => Boolean(l.vehicles))
+        .map((l: any) => {
+          const v = l.vehicles;
+          const displayVehicleCode =
+            v?.vehicle_code && v.vehicle_code.startsWith('TRUCKX-VH-')
+              ? v.vehicle_code
+              : formatDisplayId('VH', v?.vehicle_code || v?.id || l.vehicle_id, v?.created_at);
+
+          return {
+            id: v.id,
+            vehicleCode: displayVehicleCode,
+            registrationNumber: v?.registration_number || 'Unregistered',
+            vehicleType: v?.vehicle_type || 'Commercial Vehicle',
+            category: v?.vehicle_type || 'Lorry',
+            bodyType: v?.body_type || 'Open Body',
+            ratedCapacityMt: Number(v?.rated_capacity_mt) || 0,
+            minimumCapacityMt: Number(v?.minimum_capacity_mt) || 0,
+            rcNumber: v?.rc_number || '',
+            status: v?.status || 'ACTIVE',
+            verificationStatus: v?.verification_status || 'PENDING_DOCS',
+            rcVerificationStatus: v?.rc_verification_status || 'PENDING',
+            insuranceVerificationStatus: v?.insurance_verification_status || 'PENDING',
+            fitnessVerificationStatus: v?.fitness_verification_status || 'PENDING',
+            permitVerificationStatus: v?.permit_verification_status || 'PENDING',
+            isAvailable: true,
+          };
+        });
     } catch {
       return [];
     }
@@ -2524,9 +2949,22 @@ export const vendorService = {
         blob?: any;
       }>;
     }
-  ): Promise<{ success: boolean; vehicleId?: string }> {
+  ): Promise<{ success: boolean; vehicleId?: string; error?: string }> {
     try {
-      const regNum = vehicleData.registrationNumber.trim().toUpperCase();
+      const session = await authService.getCurrentSession().catch(() => null);
+      const resolvedVendorUuid = await this.resolveVendorCompanyUuid(
+        vendorId || (session as any)?.vendorId || session?.userId || '',
+        session?.mobile
+      ).catch(() => undefined);
+
+      if (!resolvedVendorUuid) {
+        return {
+          success: false,
+          error: 'Unable to resolve transporter company profile. Please reopen your dashboard and retry.',
+        };
+      }
+
+      const regNum = vehicleData.registrationNumber.trim().toUpperCase().replace(/\s+/g, '');
       const category = vehicleData.category || vehicleData.vehicleType || 'Lorry';
       const bodyType = vehicleData.bodyType || 'Open Body';
       const ratedCap = Number(vehicleData.ratedCapacityMt || vehicleData.capacityMt) || 20;
@@ -2554,23 +2992,31 @@ export const vendorService = {
           },
         ], { onConflict: 'registration_number' })
         .select('id')
-        .maybeSingle();
+        .single();
 
-      if (vErr) console.warn('Vehicle insertion notice:', vErr.message);
+      if (vErr || !newV?.id) {
+        console.warn('Vehicle insertion error:', vErr?.message);
+        return {
+          success: false,
+          error: vErr?.message || 'Failed to save vehicle to database.',
+        };
+      }
 
-      const vehicleId = newV?.id || `veh-${Date.now()}`;
+      const vehicleId = newV.id;
 
       // Associate vehicle with the authenticated vendor
-      if (vendorId) {
-        await supabase
-          .from('vendor_vehicle_links')
-          .upsert([
-            {
-              vendor_id: vendorId,
-              vehicle_id: vehicleId,
-              status: 'PENDING',
-            },
-          ], { onConflict: 'vendor_id,vehicle_id' });
+      const { error: linkErr } = await supabase
+        .from('vendor_vehicle_links')
+        .upsert([
+          {
+            vendor_id: resolvedVendorUuid,
+            vehicle_id: vehicleId,
+            status: 'ACTIVE',
+          },
+        ], { onConflict: 'vendor_id,vehicle_id' });
+
+      if (linkErr) {
+        console.warn('vendor_vehicle_links upsert notice:', linkErr.message);
       }
 
       // Upload and attach vehicle documents if provided
@@ -2597,7 +3043,7 @@ export const vendorService = {
                 file_size: doc.fileSize || null,
                 mime_type: doc.mimeType || 'image/jpeg',
                 verification_status: 'PENDING',
-                uploaded_by: vendorId || 'VENDOR',
+                uploaded_by: resolvedVendorUuid || 'VENDOR',
               },
             ]);
           } catch (dErr) {
@@ -2607,8 +3053,8 @@ export const vendorService = {
       }
 
       return { success: true, vehicleId };
-    } catch {
-      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to register vehicle in database.' };
     }
   },
 
@@ -2616,12 +3062,24 @@ export const vendorService = {
   // ─── 9. Driver Management ─────────────────────────────────────────────────
   async getVendorDrivers(vendorId: string): Promise<any[]> {
     try {
-      if (!vendorId) return [];
+      const session = await authService.getCurrentSession().catch(() => null);
+      const resolvedVendorUuid = await this.resolveVendorCompanyUuid(
+        vendorId || (session as any)?.vendorId || session?.userId || '',
+        session?.mobile
+      ).catch(() => undefined);
+
+      const targetVendorId = resolvedVendorUuid || (
+        vendorId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorId)
+          ? vendorId
+          : ''
+      );
+      if (!targetVendorId) return [];
 
       const { data, error } = await supabase
         .from('drivers')
         .select('*')
-        .eq('primary_vendor_id', vendorId);
+        .eq('primary_vendor_id', targetVendorId)
+        .order('created_at', { ascending: false });
 
       if (!error && data && data.length > 0) {
         return data.map((d) => {
@@ -2657,31 +3115,93 @@ export const vendorService = {
       licenceNumber: string;
       licenceExpiryDate: string;
     }
-  ): Promise<{ success: boolean; driverId?: string }> {
+  ): Promise<{ success: boolean; driverId?: string; error?: string }> {
     try {
+      const session = await authService.getCurrentSession().catch(() => null);
+      const resolvedVendorUuid = await this.resolveVendorCompanyUuid(
+        vendorId || (session as any)?.vendorId || session?.userId || '',
+        session?.mobile
+      ).catch(() => undefined);
+
+      if (!resolvedVendorUuid) {
+        return {
+          success: false,
+          error: 'Unable to resolve transporter company profile. Please reopen your dashboard and retry.',
+        };
+      }
+
       const cleanPhone = driverData.mobile.replace(/[^0-9]/g, '').slice(-10);
+      const cleanName = driverData.fullName.trim();
+      const cleanLicence = driverData.licenceNumber.trim().toUpperCase();
+
+      // Normalize DD/MM/YYYY or DD-MM-YYYY to YYYY-MM-DD for Postgres date column
+      let normalizedExpiry = (driverData.licenceExpiryDate || '2028-12-31').trim();
+      const ddmmyyyy = normalizedExpiry.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/);
+      if (ddmmyyyy) {
+        normalizedExpiry = `${ddmmyyyy[3]}-${ddmmyyyy[2]}-${ddmmyyyy[1]}`;
+      } else if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedExpiry)) {
+        normalizedExpiry = '2028-12-31';
+      }
+
+      // Check if driver with this mobile already exists
+      const { data: existingDriver } = await supabase
+        .from('drivers')
+        .select('id, primary_vendor_id, driver_code')
+        .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
+        .maybeSingle();
+
+      if (existingDriver?.id) {
+        if (existingDriver.primary_vendor_id && existingDriver.primary_vendor_id !== resolvedVendorUuid) {
+          return {
+            success: false,
+            error: 'This mobile number is already registered with another transporter.',
+          };
+        }
+
+        const { error: updErr } = await supabase
+          .from('drivers')
+          .update({
+            primary_vendor_id: resolvedVendorUuid,
+            full_name: cleanName,
+            mobile: cleanPhone,
+            licence_number: cleanLicence,
+            licence_expiry_date: normalizedExpiry,
+            status: 'APPROVED',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', existingDriver.id);
+
+        if (updErr) {
+          return { success: false, error: updErr.message };
+        }
+        return { success: true, driverId: existingDriver.id };
+      }
+
       const canonicalDriverCode = await generateDbTruckxId('DR');
       const { data: newD, error } = await supabase
         .from('drivers')
         .insert([
           {
             driver_code: canonicalDriverCode,
-            primary_vendor_id: vendorId && vendorId.includes('-') ? vendorId : null,
-            full_name: driverData.fullName.trim(),
+            primary_vendor_id: resolvedVendorUuid,
+            full_name: cleanName,
             mobile: cleanPhone,
-            licence_number: driverData.licenceNumber.trim().toUpperCase(),
-            licence_expiry_date: driverData.licenceExpiryDate || '2028-12-31',
+            licence_number: cleanLicence,
+            licence_expiry_date: normalizedExpiry,
             status: 'APPROVED',
           },
         ])
         .select('id')
         .single();
 
-      if (error) console.warn('Driver insertion notice:', error.message);
+      if (error) {
+        console.warn('Driver insertion error:', error.message);
+        return { success: false, error: error.message };
+      }
 
       return { success: true, driverId: newD?.id };
-    } catch {
-      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to save driver to database.' };
     }
   },
 
@@ -2694,12 +3214,19 @@ export const vendorService = {
     rate?: number;
   }): Promise<{ success: boolean; tripId: string; error?: string }> {
     try {
+      const session = await authService.getCurrentSession().catch(() => null);
+      const resolvedVendorUuid = await this.resolveVendorCompanyUuid(
+        input.vendorId || (session as any)?.vendorId || session?.userId || '',
+        session?.mobile
+      ).catch(() => undefined);
+      const effectiveVendorId = resolvedVendorUuid || input.vendorId;
+
       // 0. Enforce authorization: Transporter account must be approved to assign fleet
-      if (input.vendorId && input.vendorId.includes('-')) {
+      if (effectiveVendorId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(effectiveVendorId)) {
         const { data: vComp } = await supabase
           .from('vendor_companies')
           .select('status')
-          .eq('id', input.vendorId)
+          .eq('id', effectiveVendorId)
           .maybeSingle();
 
         if (vComp && vComp.status !== 'APPROVED') {
@@ -2744,15 +3271,16 @@ export const vendorService = {
       let targetTripId = '';
 
       if (existingTrip) {
-        await supabase
+        const { error: uErr } = await supabase
           .from('trips')
           .update({
             vehicle_id: input.vehicleId,
             driver_id: input.driverId,
-            vendor_id: input.vendorId,
+            vendor_id: effectiveVendorId,
             trip_status: 'LORRY_ASSIGNED',
           })
           .eq('id', existingTrip.id);
+        if (uErr) throw uErr;
 
         targetTripId = existingTrip.id;
       } else {
@@ -2764,7 +3292,7 @@ export const vendorService = {
               booking_id: input.bookingId,
               vehicle_id: input.vehicleId,
               driver_id: input.driverId,
-              vendor_id: input.vendorId,
+              vendor_id: effectiveVendorId,
               vendor_rate: input.rate || 0,
               trip_status: 'LORRY_ASSIGNED',
               started_at: new Date().toISOString(),
@@ -2773,17 +3301,30 @@ export const vendorService = {
           .select('id')
           .single();
 
-        if (tripErr) console.warn('Trip insert notice:', tripErr.message);
-        targetTripId = newTrip?.id || `trip-${Date.now()}`;
+        if (tripErr || !newTrip?.id) {
+          return { success: false, tripId: '', error: tripErr?.message || 'Failed to save trip assignment.' };
+        }
+        targetTripId = newTrip.id;
       }
 
-      // 3. Mark booking as confirmed
-      if (input.bookingId && input.bookingId.includes('-')) {
-        await supabase
-          .from('bookings')
-          .update({ booking_status: 'CONFIRMED' })
-          .eq('id', input.bookingId);
-      }
+      // Record pending admin verification in auth_audit_log
+      try {
+        await supabase.from('auth_audit_log').insert([
+          {
+            user_id: effectiveVendorId,
+            user_type: 'VENDOR',
+            event_type: 'VENDOR_FLEET_ASSIGNMENT_SUBMITTED',
+            details: {
+              bookingId: input.bookingId,
+              tripId: targetTripId,
+              vendorId: effectiveVendorId,
+              vehicleId: input.vehicleId,
+              driverId: input.driverId,
+              verificationStatus: 'PENDING_ADMIN_VERIFICATION',
+            },
+          },
+        ]);
+      } catch {}
 
       return { success: true, tripId: targetTripId };
     } catch (err: any) {

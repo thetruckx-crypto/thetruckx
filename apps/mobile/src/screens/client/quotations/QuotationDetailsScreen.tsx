@@ -87,7 +87,19 @@ export const QuotationDetailsScreen: React.FC<QuotationDetailsScreenProps> = ({
       );
 
       if (res.success) {
-        onBookingCreated(res.bookingId);
+        if (res.isPartialAcceptance) {
+          Alert.alert(
+            'Vehicle Accepted — Waiting for Remaining Vehicles',
+            res.message ||
+              `Accepted ${res.acceptedVehicles || 1} of ${res.requiredVehicles || 2} vehicle(s). Please accept quotation(s) for the remaining ${res.remainingVehicles || 1} vehicle(s).`,
+            [
+              { text: 'Accept More Vehicles', onPress: onBack },
+              { text: 'View Booking', onPress: () => onBookingCreated(res.bookingId) },
+            ]
+          );
+        } else {
+          onBookingCreated(res.bookingId);
+        }
       } else {
         Alert.alert('Notice', res.message || 'Unable to confirm booking. Please try again.');
       }
@@ -144,12 +156,12 @@ export const QuotationDetailsScreen: React.FC<QuotationDetailsScreenProps> = ({
         {/* Vendor Header Card */}
         <View style={styles.vendorCard}>
           <View style={styles.vendorHeader}>
-            <View>
+            <View style={{ flex: 1, marginRight: 10 }}>
               <View style={styles.vendorTitleRow}>
-                <Text style={styles.vendorName}>{quotation?.vendorName || 'Verified Carrier'}</Text>
+                <Text style={styles.vendorName} numberOfLines={2}>{quotation?.vendorName || 'Verified Carrier'}</Text>
                 <ShieldCheck size={16} color="#10B981" />
               </View>
-              <Text style={styles.quoteId}>Quotation: {displayQuoteId}</Text>
+              <Text style={styles.quoteId} numberOfLines={1}>Quotation: {displayQuoteId}</Text>
             </View>
 
             <View style={styles.validBadge}>
@@ -179,12 +191,6 @@ export const QuotationDetailsScreen: React.FC<QuotationDetailsScreenProps> = ({
           <View style={styles.divider} />
 
           <View style={styles.metaRow}>
-            <View style={styles.metaItem}>
-              <Star size={14} color="#F59E0B" fill="#F59E0B" />
-              <Text style={styles.metaItemVal}>{quotation?.rating || '4.8'}</Text>
-              <Text style={styles.metaItemLabel}>Rating</Text>
-            </View>
-            <View style={styles.metaItemDivider} />
             <View style={styles.metaItem}>
               <Truck size={14} color="#0A1931" />
               <Text style={styles.metaItemVal}>{quotation?.completedTrips || 140}</Text>
@@ -354,11 +360,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 8,
   },
   idStrip: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
@@ -366,6 +375,7 @@ const styles = StyleSheet.create({
   },
   idStripCol: {
     flex: 1,
+    minWidth: 120,
   },
   idStripDivider: {
     width: 1,
@@ -395,6 +405,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     color: '#0A1931',
+    flexShrink: 1,
   },
   quoteId: {
     fontSize: 11.5,
@@ -409,6 +420,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
+    flexShrink: 0,
   },
   validBadgeText: {
     fontSize: 11,

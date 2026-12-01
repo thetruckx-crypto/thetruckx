@@ -1,11 +1,15 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
-  Search, Filter, RefreshCw, ChevronRight, FileCheck, AlertCircle,
-  CheckCircle, Clock, X, Download, Eye, Upload, Calendar, Truck,
-  User, Package, FileText, Shield, ArrowUpDown, ChevronDown
+  Search, RefreshCw, FileCheck, AlertCircle,
+  CheckCircle, Clock, X, Download, Eye, Calendar, Truck,
+  User, Package, ArrowUpDown, ExternalLink, ShieldAlert
 } from "lucide-react";
 import { supabase } from "../../utils/supabase";
-import { formatDisplayId } from "../../utils/idGenerator";
+import {
+  fetchEvaluatedPreTripQueue,
+  EvaluatedPreTripItem,
+  MandatoryDocCategoryResult,
+} from "../../utils/preTripClearance";
 
 export interface Trip {
   id: string;
@@ -21,6 +25,9 @@ export interface Trip {
   created_at: string;
   updated_at: string;
   pre_trip_gate_completion: number; // 0-100 percentage
+  mandatoryDocs?: MandatoryDocCategoryResult[];
+  blockingReasons?: string[];
+  needsAction?: boolean;
 }
 
 interface DocumentClearanceModuleProps {
@@ -29,197 +36,157 @@ interface DocumentClearanceModuleProps {
 
 const ITEMS_PER_PAGE = 15;
 
-type StatusFilterType = "ALL" | "PENDING_DOCS" | "PARTIALLY_CLEARED" | "CLEARED";
+type StatusFilterType = "ALL" | "PENDING_DOCS" | "PARTIALLY_CLEARED" | "BLOCKED" | "CLEARED";
+type SortField =
+  | "trip_reference"
+  | "booking_reference"
+  | "vehicle_registration"
+  | "driver_name"
+  | "planned_departure_date"
+  | "pre_trip_gate_completion"
+  | "status";
 
 function getTripStatusBadge(status: string) {
   const statusMap: Record<string, { label: string; className: string }> = {
     PENDING_DOC_CLEARANCE: { label: "Pending Clearance", className: "status-pending" },
     PARTIALLY_CLEARED: { label: "Partially Cleared", className: "status-warning" },
+    BLOCKED: { label: "Blocked / Action Required", className: "status-blocked" },
     CLEARED_FOR_DISPATCH: { label: "Cleared", className: "status-success" },
   };
   return statusMap[status] || { label: status, className: "status-default" };
 }
 
 function getCompletionColor(percentage: number): string {
-  if (percentage === 0) return "#F45325"; // red
-  if (percentage < 50) return "#F45325"; // amber
-  if (percentage < 100) return "#F45325"; // blue
-  return "#F45325"; // green
+  if (percentage === 0) return "#EF4444";
+  if (percentage < 50) return "#F59E0B";
+  if (percentage < 100) return "#3B82F6";
+  return "#10B981";
 }
 
-function formatTripReference(id: string, createdAt: string, tripCode?: string): string {
-  if (tripCode && tripCode.startsWith("TRUCKX-TR-")) return tripCode;
-  if (!id) return formatDisplayId("TR", null, createdAt);
-  if (id.startsWith("TRUCKX-TR-")) return id;
-  return formatDisplayId("TR", id, createdAt);
-}
-
-function formatBookingReference(id: string, bookingCode?: string): string {
-  if (bookingCode && bookingCode.startsWith("TRUCKX-BK-")) return bookingCode;
-  if (!id) return formatDisplayId("BK", null);
-  if (id.startsWith("TRUCKX-BK-")) return id;
-  return formatDisplayId("BK", id);
+function getDocCategoryBadge(status: MandatoryDocCategoryResult["status"]) {
+  switch (status) {
+    case "APPROVED":
+      return { label: "APPROVED", bg: "#DCFCE7", color: "#15803D" };
+    case "PENDING":
+      return { label: "PENDING REVIEW", bg: "#FEF3C7", color: "#92400E" };
+    case "REJECTED":
+      return { label: "REJECTED", bg: "#FEE2E2", color: "#B91C1C" };
+    case "EXPIRED":
+      return { label: "EXPIRED", bg: "#FEE2E2", color: "#B91C1C" };
+    default:
+      return { label: "MISSING", bg: "#F1F5F9", color: "#475569" };
+  }
 }
 
 export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = ({
   onNavigateToTrip,
 }) => {
-  // State
-  const [trips, setTrips] = useState<Trip[]>([]);
+  const [allTrips, setAllTrips] = useState<EvaluatedPreTripItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilterType>("ALL");
+  const [sortField, setSortField] = useState<SortField>("planned_departure_date");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [selectedReviewTrip, setSelectedReviewTrip] = useState<Trip | null>(null);
+  const [selectedReviewTrip, setSelectedReviewTrip] = useState<EvaluatedPreTripItem | null>(null);
   const [reviewRejectionReason, setReviewRejectionReason] = useState("");
+  const [submittingAction, setSubmittingAction] = useState(false);
 
-  // KPI stats
-  const [kpis, setKpis] = useState({
-    total: 0,
-    pendingDocs: 0,
-    partiallyClear: 0,
-    cleared: 0,
-  });
-
-  // Fetch KPI statistics
-  const fetchKpiStats = useCallback(async () => {
-    try {
-      const { data: allTrips, error: err } = await supabase
-        .from("trips")
-        .select("id, trip_status");
-
-      if (err) throw err;
-
-      const total = allTrips?.length || 0;
-      const cleared = allTrips?.filter(t => t.trip_status === "DELIVERED" || t.trip_status === "COMPLETED").length || 0;
-      const inTransit = allTrips?.filter(t => t.trip_status === "IN_TRANSIT" || t.trip_status === "AT_LOADING" || t.trip_status === "AT_UNLOADING").length || 0;
-      const pendingDocs = allTrips?.filter(t => t.trip_status === "LORRY_ASSIGNED").length || 0;
-
-      setKpis({ total, pendingDocs, partiallyClear: inTransit, cleared });
-    } catch (err: any) {
-      console.error("Error fetching KPI stats:", err.message);
-    }
-  }, []);
-
-  // Fetch trips from database
-  const fetchTrips = useCallback(async () => {
+  const loadQueue = useCallback(async () => {
     setLoading(true);
     setError(null);
-
     try {
-      // 1. Fetch trips
-      const { data: rawTrips, error: tErr } = await supabase
-        .from("trips")
-        .select("id, booking_id, vehicle_id, driver_id, trip_status, started_at, completed_at, created_at")
-        .order("created_at", { ascending: false });
-
-      if (tErr) throw tErr;
-
-      if (!rawTrips || rawTrips.length === 0) {
-        setTrips([]);
-        return;
-      }
-
-      const bIds = [...new Set(rawTrips.map(t => t.booking_id))];
-      const vIds = [...new Set(rawTrips.map(t => t.vehicle_id).filter(Boolean))];
-      const dIds = [...new Set(rawTrips.map(t => t.driver_id).filter(Boolean))];
-
-      const [bRes, vRes, dRes, docRes] = await Promise.all([
-        supabase.from("bookings").select("id").in("id", bIds),
-        vIds.length > 0 ? supabase.from("vehicles").select("id, vehicle_number").in("id", vIds) : Promise.resolve({ data: [] }),
-        dIds.length > 0 ? supabase.from("drivers").select("id, full_name").in("id", dIds) : Promise.resolve({ data: [] }),
-        supabase.from("documents").select("id, reference_id, verification_status")
-      ]);
-
-      const vMap = new Map((vRes.data || []).map(v => [v.id, v.vehicle_number]));
-      const dMap = new Map((dRes.data || []).map(d => [d.id, d.full_name]));
-      const docs = docRes.data || [];
-
-      const enrichedTrips: Trip[] = rawTrips.map((t: any) => {
-        // Calculate pre_trip_gate_completion based on approved docs or status
-        const tripDocs = docs.filter(doc => doc.reference_id === t.id || doc.reference_id === t.vehicle_id || doc.reference_id === t.driver_id);
-        const approvedDocs = tripDocs.filter(d => d.verification_status === "APPROVED");
-        let completion = 0;
-        if (t.trip_status === "COMPLETED" || t.trip_status === "DELIVERED") {
-          completion = 100;
-        } else if (t.trip_status === "IN_TRANSIT" || t.trip_status === "AT_LOADING" || t.trip_status === "AT_UNLOADING") {
-          completion = 75;
-        } else if (approvedDocs.length > 0) {
-          completion = 50;
-        } else {
-          completion = 0;
-        }
-
-        const isCleared = completion === 100 || t.trip_status === "DELIVERED" || t.trip_status === "COMPLETED";
-
-        return {
-          id: t.id,
-          trip_reference: formatTripReference(t.id, t.created_at, (t as any).trip_code),
-          booking_id: t.booking_id,
-          booking_reference: formatBookingReference(t.booking_id, (t as any).bookings?.booking_code),
-          vehicle_id: t.vehicle_id,
-          vehicle_registration: vMap.get(t.vehicle_id) || "—",
-          driver_id: t.driver_id,
-          driver_name: dMap.get(t.driver_id) || "—",
-          status: isCleared ? "CLEARED_FOR_DISPATCH" : "PENDING_DOC_CLEARANCE",
-          planned_departure_date: t.started_at || t.created_at,
-          created_at: t.created_at,
-          updated_at: t.created_at,
-          pre_trip_gate_completion: completion,
-        };
-      });
-
-      // Apply search filter
-      let filtered = enrichedTrips;
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        filtered = filtered.filter(t =>
-          t.trip_reference.toLowerCase().includes(q) ||
-          t.booking_reference.toLowerCase().includes(q) ||
-          t.vehicle_registration.toLowerCase().includes(q) ||
-          t.driver_name.toLowerCase().includes(q)
-        );
-      }
-
-      setTrips(filtered);
+      const evaluated = await fetchEvaluatedPreTripQueue();
+      setAllTrips(evaluated);
+      setSelectedReviewTrip((prev) =>
+        prev ? evaluated.find((t) => t.id === prev.id) || null : null
+      );
+      window.dispatchEvent(new Event("necl:refresh-badges"));
     } catch (err: any) {
-      console.error("Database query error:", err);
-      setError(null);
-      setTrips([]);
+      console.error("Error loading pre-trip document clearance queue:", err);
+      setError(err?.message || "Failed to load pre-trip clearance records from database.");
+      setAllTrips([]);
     } finally {
       setLoading(false);
     }
-  }, [searchQuery]);
+  }, []);
 
-  // Initial load
   useEffect(() => {
-    fetchKpiStats();
-    fetchTrips();
-  }, [fetchKpiStats, fetchTrips]);
+    loadQueue();
 
-  // Filter trips based on status filter
+    const channel = supabase
+      .channel("doc_clearance_realtime")
+      .on("postgres_changes", { event: "*", schema: "public", table: "trips" }, () => loadQueue())
+      .on("postgres_changes", { event: "*", schema: "public", table: "bookings" }, () => loadQueue())
+      .on("postgres_changes", { event: "*", schema: "public", table: "documents" }, () => loadQueue())
+      .on("postgres_changes", { event: "*", schema: "public", table: "vehicles" }, () => loadQueue())
+      .on("postgres_changes", { event: "*", schema: "public", table: "drivers" }, () => loadQueue())
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadQueue]);
+
+  // Summary counts derived strictly from the same evaluated database queue
+  const kpis = useMemo(() => {
+    const total = allTrips.length;
+    const pendingDocs = allTrips.filter(
+      (t) => t.status === "PENDING_DOC_CLEARANCE" || t.status === "BLOCKED"
+    ).length;
+    const partiallyClear = allTrips.filter((t) => t.status === "PARTIALLY_CLEARED").length;
+    const blocked = allTrips.filter((t) => t.status === "BLOCKED").length;
+    const cleared = allTrips.filter((t) => t.status === "CLEARED_FOR_DISPATCH").length;
+    return { total, pendingDocs, partiallyClear, blocked, cleared };
+  }, [allTrips]);
+
+  // Search + Status Filter + Sorting
   const filteredTrips = useMemo(() => {
-    return trips.filter((trip) => {
+    const q = searchQuery.trim().toLowerCase();
+    const searched = q
+      ? allTrips.filter(
+          (t) =>
+            t.trip_reference.toLowerCase().includes(q) ||
+            t.booking_reference.toLowerCase().includes(q) ||
+            t.vehicle_registration.toLowerCase().includes(q) ||
+            t.driver_name.toLowerCase().includes(q)
+        )
+      : allTrips;
+
+    const statusMatched = searched.filter((trip) => {
       if (statusFilter === "PENDING_DOCS") {
-        return trip.status === "PENDING_DOC_CLEARANCE" && trip.pre_trip_gate_completion === 0;
+        return trip.status === "PENDING_DOC_CLEARANCE" || trip.status === "BLOCKED";
       }
       if (statusFilter === "PARTIALLY_CLEARED") {
-        return (
-          trip.status === "PENDING_DOC_CLEARANCE" &&
-          trip.pre_trip_gate_completion > 0 &&
-          trip.pre_trip_gate_completion < 100
-        );
+        return trip.status === "PARTIALLY_CLEARED";
+      }
+      if (statusFilter === "BLOCKED") {
+        return trip.status === "BLOCKED";
       }
       if (statusFilter === "CLEARED") {
-        return trip.status === "CLEARED_FOR_DISPATCH" || trip.pre_trip_gate_completion === 100;
+        return trip.status === "CLEARED_FOR_DISPATCH";
       }
-      return true; // ALL
+      return true;
     });
-  }, [trips, statusFilter]);
 
-  // Pagination
+    return [...statusMatched].sort((a, b) => {
+      let valA: any = a[sortField];
+      let valB: any = b[sortField];
+      if (sortField === "planned_departure_date") {
+        valA = new Date(valA).getTime() || 0;
+        valB = new Date(valB).getTime() || 0;
+      } else if (typeof valA === "string") {
+        valA = valA.toLowerCase();
+        valB = String(valB || "").toLowerCase();
+      }
+      if (valA < valB) return sortDirection === "asc" ? -1 : 1;
+      if (valA > valB) return sortDirection === "asc" ? 1 : -1;
+      return 0;
+    });
+  }, [allTrips, searchQuery, statusFilter, sortField, sortDirection]);
+
   const totalCount = filteredTrips.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / ITEMS_PER_PAGE));
   const paginatedTrips = useMemo(() => {
@@ -227,17 +194,24 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
     return filteredTrips.slice(from, from + ITEMS_PER_PAGE);
   }, [filteredTrips, page]);
 
-  // Handle refresh
-  const handleRefresh = () => {
-    fetchKpiStats();
-    fetchTrips();
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      setSortDirection("asc");
+    }
+    setPage(1);
+  };
+
+  const handleRefresh = async () => {
+    await loadQueue();
     setToastMessage("Refreshed document clearance queue from database.");
     setTimeout(() => setToastMessage(null), 2500);
   };
 
-  // Handle trip click
   const handleTripClick = (tripId: string) => {
-    const foundTrip = trips.find(t => t.id === tripId);
+    const foundTrip = allTrips.find((t) => t.id === tripId);
     if (foundTrip) {
       setSelectedReviewTrip(foundTrip);
       setReviewRejectionReason("");
@@ -246,7 +220,6 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
     }
   };
 
-  // Handle export
   const handleExportCSV = () => {
     if (filteredTrips.length === 0) {
       setToastMessage("No trips available to export.");
@@ -282,7 +255,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
     link.setAttribute("href", encodedUri);
     link.setAttribute(
       "download",
-      `NECL_Document_Clearance_Export_${new Date().toISOString().slice(0, 10)}.csv`
+      `TRUCKX_Document_Clearance_Export_${new Date().toISOString().slice(0, 10)}.csv`
     );
     document.body.appendChild(link);
     link.click();
@@ -292,9 +265,186 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  const handleRejectTripDocs = async () => {
+    if (!selectedReviewTrip) return;
+    if (!reviewRejectionReason.trim()) {
+      setToastMessage("Please select or enter a rejection reason first.");
+      setTimeout(() => setToastMessage(null), 2500);
+      return;
+    }
+
+    setSubmittingAction(true);
+    const tripRef = selectedReviewTrip.trip_reference;
+    const reason = reviewRejectionReason.trim();
+    const targetTripId = selectedReviewTrip.id;
+    const driverId = selectedReviewTrip.driver_id;
+    const docIds = selectedReviewTrip.mandatoryDocs
+      .map((d) => d.documentId)
+      .filter((id): id is string => Boolean(id));
+
+    try {
+      if (docIds.length > 0) {
+        await supabase
+          .from("documents")
+          .update({
+            verification_status: "REJECTED",
+            rejection_reason: reason,
+            verified_by: "ADMIN",
+          })
+          .in("id", docIds);
+      }
+
+      await supabase
+        .from("trips")
+        .update({
+          trip_status: "PENDING_DOC_CLEARANCE",
+        })
+        .eq("id", targetTripId);
+
+      await supabase.from("audit_logs").insert([
+        {
+          user_id: "ADMIN",
+          user_role: "ADMIN",
+          action: "PRE_TRIP_DOCS_REJECTED",
+          entity_type: "TRIP",
+          entity_id: targetTripId,
+          payload_after: {
+            trip_id: targetTripId,
+            trip_reference: tripRef,
+            rejection_reason: reason,
+          },
+        },
+      ]);
+
+      if (driverId) {
+        await fetch("/api/notifications/send-push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userId: driverId,
+            role: "DRIVER",
+            title: "Pre-Trip Document Flagged",
+            body: `Trip ${tripRef}: ${reason}. Please upload corrected documents.`,
+            data: {
+              entityType: "DOCUMENT_REJECTED",
+              entityId: targetTripId,
+              category: "document_correction",
+              rejectionReason: reason,
+            },
+          }),
+        }).catch(() => {});
+      }
+
+      await loadQueue();
+      setSelectedReviewTrip(null);
+      setToastMessage(`Trip ${tripRef} flagged: ${reason}.`);
+    } catch (err: any) {
+      setToastMessage(`Error updating trip: ${err?.message || "Failed"}`);
+    } finally {
+      setSubmittingAction(false);
+      setTimeout(() => setToastMessage(null), 3000);
+    }
+  };
+
+  const handleApproveAllDocs = async () => {
+    if (!selectedReviewTrip) return;
+
+    const missingAssignment =
+      !selectedReviewTrip.vehicle_id ||
+      selectedReviewTrip.vehicle_registration === "—" ||
+      !selectedReviewTrip.driver_id ||
+      selectedReviewTrip.driver_name === "—";
+
+    if (missingAssignment) {
+      setToastMessage("Cannot clear trip: Assigned Vehicle and Driver are mandatory.");
+      setTimeout(() => setToastMessage(null), 3500);
+      return;
+    }
+
+    const missingOrExpiredDocs = selectedReviewTrip.mandatoryDocs.filter(
+      (d) => d.status === "MISSING" || d.status === "EXPIRED"
+    );
+    if (missingOrExpiredDocs.length > 0) {
+      setToastMessage(
+        `Cannot clear trip: ${missingOrExpiredDocs.map((d) => d.label).join(", ")} missing or expired.`
+      );
+      setTimeout(() => setToastMessage(null), 3500);
+      return;
+    }
+
+    setSubmittingAction(true);
+    const tripRef = selectedReviewTrip.trip_reference;
+    const targetTripId = selectedReviewTrip.id;
+    const driverId = selectedReviewTrip.driver_id;
+    const docIds = selectedReviewTrip.mandatoryDocs
+      .map((d) => d.documentId)
+      .filter((id): id is string => Boolean(id));
+
+    try {
+      if (docIds.length > 0) {
+        await supabase
+          .from("documents")
+          .update({
+            verification_status: "APPROVED",
+            rejection_reason: null,
+            verified_by: "ADMIN",
+          })
+          .in("id", docIds);
+      }
+
+      await supabase
+        .from("trips")
+        .update({
+          trip_status: "CLEARED_FOR_DISPATCH",
+        })
+        .eq("id", targetTripId);
+
+      await supabase.from("audit_logs").insert([
+        {
+          user_id: "ADMIN",
+          user_role: "ADMIN",
+          action: "PRE_TRIP_GATE_CLEARED",
+          entity_type: "TRIP",
+          entity_id: targetTripId,
+          payload_after: {
+            trip_id: targetTripId,
+            trip_reference: tripRef,
+            cleared_by: "ADMIN",
+          },
+        },
+      ]);
+
+      if (driverId) {
+        await fetch("/api/notifications/send-push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userId: driverId,
+            role: "DRIVER",
+            title: "Gate Pass Issued",
+            body: `Trip ${tripRef} documents cleared! Gate pass generated.`,
+            data: {
+              entityType: "TRIP",
+              entityId: targetTripId,
+              category: "shipment",
+            },
+          }),
+        }).catch(() => {});
+      }
+
+      await loadQueue();
+      setSelectedReviewTrip(null);
+      setToastMessage(`Trip ${tripRef} cleared for dispatch! Gate pass generated.`);
+    } catch (err: any) {
+      setToastMessage(`Error clearing trip: ${err?.message || "Failed"}`);
+    } finally {
+      setSubmittingAction(false);
+      setTimeout(() => setToastMessage(null), 3000);
+    }
+  };
+
   return (
     <div className="doc-clearance-wrapper">
-      {/* Toast Notification */}
       {toastMessage && (
         <div className="toast-success">
           <CheckCircle size={16} />
@@ -302,14 +452,13 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
         </div>
       )}
 
-      {/* Error Banner */}
       {error && (
         <div
           className="alert-error-bar"
           style={{
             background: "var(--brand-soft)",
             border: "1px solid #FCA5A5",
-            color: "#F45325",
+            color: "#DC2626",
             padding: "12px 16px",
             borderRadius: "8px",
             display: "flex",
@@ -327,7 +476,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
               background: "none",
               border: "none",
               cursor: "pointer",
-              color: "#F45325",
+              color: "#DC2626",
             }}
           >
             <X size={14} />
@@ -335,43 +484,45 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
         </div>
       )}
 
-      {/* Breadcrumb */}
       <div className="page-breadcrumb">
-        <span className="breadcrumb-link" onClick={() => {}}>
-          Documents
-        </span>
+        <span className="breadcrumb-link">Documents</span>
         <span className="breadcrumb-sep">›</span>
         <span className="breadcrumb-current">Pre-Trip Document Clearance</span>
       </div>
 
-      {/* Page Header */}
       <div className="page-header-row">
         <div>
           <h1 className="page-title">Pre-Trip Document Clearance</h1>
           <p className="page-subtitle">
-            Review and approve mandatory documents before trip dispatch. All six document categories must be approved before clearance.
+            Review and approve mandatory documents before trip dispatch. All six document categories, assigned vehicle, and assigned driver must be verified before clearance.
           </p>
         </div>
       </div>
 
-      {/* KPI Cards */}
+      {/* KPI Summary Cards */}
       <div className="client-kpi-bar">
-        {/* Total Trips */}
-        <div className="kpi-stat-card">
-          <div className="kpi-stat-icon" style={{ background: "#FFFFFF" }}>
+        <div
+          className="kpi-stat-card"
+          style={{ cursor: "pointer" }}
+          onClick={() => { setStatusFilter("ALL"); setPage(1); }}
+        >
+          <div className="kpi-stat-icon" style={{ background: "var(--brand-soft)" }}>
             <FileCheck size={20} color="#F45325" />
           </div>
           <div>
             <div className="kpi-stat-label">Total Trips in Queue</div>
             <div className="kpi-stat-value">{kpis.total}</div>
             <div className="kpi-stat-trend positive">
-              <span>Awaiting Clearance</span>
+              <span>Active Dispatch Queue</span>
             </div>
           </div>
         </div>
 
-        {/* Pending Docs */}
-        <div className="kpi-stat-card">
+        <div
+          className="kpi-stat-card"
+          style={{ cursor: "pointer" }}
+          onClick={() => { setStatusFilter("PENDING_DOCS"); setPage(1); }}
+        >
           <div className="kpi-stat-icon" style={{ background: "var(--brand-soft)" }}>
             <Clock size={20} color="#F45325" />
           </div>
@@ -379,13 +530,16 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
             <div className="kpi-stat-label">Pending Documents</div>
             <div className="kpi-stat-value">{kpis.pendingDocs}</div>
             <div className="kpi-stat-trend negative">
-              <span>0% Complete</span>
+              <span>{kpis.blocked > 0 ? `${kpis.blocked} Blocked / Action Req.` : "Requires Verification"}</span>
             </div>
           </div>
         </div>
 
-        {/* Partially Cleared */}
-        <div className="kpi-stat-card">
+        <div
+          className="kpi-stat-card"
+          style={{ cursor: "pointer" }}
+          onClick={() => { setStatusFilter("PARTIALLY_CLEARED"); setPage(1); }}
+        >
           <div className="kpi-stat-icon" style={{ background: "var(--brand-soft)" }}>
             <AlertCircle size={20} color="#F45325" />
           </div>
@@ -398,16 +552,19 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
           </div>
         </div>
 
-        {/* Cleared */}
-        <div className="kpi-stat-card">
+        <div
+          className="kpi-stat-card"
+          style={{ cursor: "pointer" }}
+          onClick={() => { setStatusFilter("CLEARED"); setPage(1); }}
+        >
           <div className="kpi-stat-icon" style={{ background: "var(--brand-soft)" }}>
-            <CheckCircle size={20} color="#F45325" />
+            <CheckCircle size={20} color="#10B981" />
           </div>
           <div>
             <div className="kpi-stat-label">Cleared for Dispatch</div>
             <div className="kpi-stat-value">{kpis.cleared}</div>
             <div className="kpi-stat-trend positive">
-              <span>100% Complete</span>
+              <span>100% Verified</span>
             </div>
           </div>
         </div>
@@ -429,13 +586,12 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
             id="doc-clearance-search-input"
           />
           {searchQuery && (
-            <button className="clear-search-btn" onClick={() => setSearchQuery("")}>
+            <button className="clear-search-btn" onClick={() => { setSearchQuery(""); setPage(1); }}>
               <X size={14} />
             </button>
           )}
         </div>
 
-        {/* Status Filter */}
         <select
           className="filter-select"
           value={statusFilter}
@@ -445,12 +601,12 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
           }}
         >
           <option value="ALL">All Status</option>
-          <option value="PENDING_DOCS">Pending Documents</option>
+          <option value="PENDING_DOCS">Pending / Blocked</option>
           <option value="PARTIALLY_CLEARED">Partially Cleared</option>
+          <option value="BLOCKED">Blocked Only</option>
           <option value="CLEARED">Cleared</option>
         </select>
 
-        {/* Refresh */}
         <button
           className="btn-filter-more"
           onClick={handleRefresh}
@@ -460,12 +616,13 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
           <span>Refresh</span>
         </button>
 
-        {/* Reset */}
         <button
           className="btn-filter-reset"
           onClick={() => {
             setSearchQuery("");
             setStatusFilter("ALL");
+            setSortField("planned_departure_date");
+            setSortDirection("desc");
             setPage(1);
           }}
         >
@@ -478,37 +635,31 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
         <div className="status-tabs-list">
           <button
             className={`status-tab-btn ${statusFilter === "ALL" ? "active-tab" : ""}`}
-            onClick={() => {
-              setStatusFilter("ALL");
-              setPage(1);
-            }}
+            onClick={() => { setStatusFilter("ALL"); setPage(1); }}
           >
             All ({kpis.total})
           </button>
           <button
             className={`status-tab-btn ${statusFilter === "PENDING_DOCS" ? "active-tab" : ""}`}
-            onClick={() => {
-              setStatusFilter("PENDING_DOCS");
-              setPage(1);
-            }}
+            onClick={() => { setStatusFilter("PENDING_DOCS"); setPage(1); }}
           >
             Pending Docs ({kpis.pendingDocs})
           </button>
           <button
             className={`status-tab-btn ${statusFilter === "PARTIALLY_CLEARED" ? "active-tab" : ""}`}
-            onClick={() => {
-              setStatusFilter("PARTIALLY_CLEARED");
-              setPage(1);
-            }}
+            onClick={() => { setStatusFilter("PARTIALLY_CLEARED"); setPage(1); }}
           >
             Partially Cleared ({kpis.partiallyClear})
           </button>
           <button
+            className={`status-tab-btn ${statusFilter === "BLOCKED" ? "active-tab" : ""}`}
+            onClick={() => { setStatusFilter("BLOCKED"); setPage(1); }}
+          >
+            Blocked ({kpis.blocked})
+          </button>
+          <button
             className={`status-tab-btn ${statusFilter === "CLEARED" ? "active-tab" : ""}`}
-            onClick={() => {
-              setStatusFilter("CLEARED");
-              setPage(1);
-            }}
+            onClick={() => { setStatusFilter("CLEARED"); setPage(1); }}
           >
             Cleared ({kpis.cleared})
           </button>
@@ -527,46 +678,46 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
         <table className="client-table">
           <thead>
             <tr>
-              <th>
+              <th onClick={() => handleSort("trip_reference")} style={{ cursor: "pointer" }}>
                 <div className="th-sortable">
                   <span>Trip Reference</span>
-                  <ArrowUpDown size={12} color="#94A3B8" />
+                  <ArrowUpDown size={12} color={sortField === "trip_reference" ? "#F45325" : "#94A3B8"} />
                 </div>
               </th>
-              <th>
+              <th onClick={() => handleSort("booking_reference")} style={{ cursor: "pointer" }}>
                 <div className="th-sortable">
                   <span>Booking Reference</span>
-                  <ArrowUpDown size={12} color="#94A3B8" />
+                  <ArrowUpDown size={12} color={sortField === "booking_reference" ? "#F45325" : "#94A3B8"} />
                 </div>
               </th>
-              <th>
+              <th onClick={() => handleSort("vehicle_registration")} style={{ cursor: "pointer" }}>
                 <div className="th-sortable">
                   <span>Vehicle</span>
-                  <ArrowUpDown size={12} color="#94A3B8" />
+                  <ArrowUpDown size={12} color={sortField === "vehicle_registration" ? "#F45325" : "#94A3B8"} />
                 </div>
               </th>
-              <th>
+              <th onClick={() => handleSort("driver_name")} style={{ cursor: "pointer" }}>
                 <div className="th-sortable">
                   <span>Driver</span>
-                  <ArrowUpDown size={12} color="#94A3B8" />
+                  <ArrowUpDown size={12} color={sortField === "driver_name" ? "#F45325" : "#94A3B8"} />
                 </div>
               </th>
-              <th>
+              <th onClick={() => handleSort("planned_departure_date")} style={{ cursor: "pointer" }}>
                 <div className="th-sortable">
                   <span>Planned Departure</span>
-                  <ArrowUpDown size={12} color="#94A3B8" />
+                  <ArrowUpDown size={12} color={sortField === "planned_departure_date" ? "#F45325" : "#94A3B8"} />
                 </div>
               </th>
-              <th>
+              <th onClick={() => handleSort("pre_trip_gate_completion")} style={{ cursor: "pointer" }}>
                 <div className="th-sortable">
                   <span>Pre-Trip Gate Completion</span>
-                  <ArrowUpDown size={12} color="#94A3B8" />
+                  <ArrowUpDown size={12} color={sortField === "pre_trip_gate_completion" ? "#F45325" : "#94A3B8"} />
                 </div>
               </th>
-              <th>
+              <th onClick={() => handleSort("status")} style={{ cursor: "pointer" }}>
                 <div className="th-sortable">
                   <span>Status</span>
-                  <ArrowUpDown size={12} color="#94A3B8" />
+                  <ArrowUpDown size={12} color={sortField === "status" ? "#F45325" : "#94A3B8"} />
                 </div>
               </th>
               <th style={{ width: 110, textAlign: "center" }}>Actions</th>
@@ -578,7 +729,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
               Array.from({ length: 4 }).map((_, i) => (
                 <tr key={i}>
                   <td colSpan={8} style={{ padding: "16px 20px" }}>
-                    <div style={{ height: 28, background: "#FFFFFF", borderRadius: 6 }} />
+                    <div style={{ height: 28, background: "#F1F5F9", borderRadius: 6 }} />
                   </td>
                 </tr>
               ))
@@ -592,7 +743,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                   <p style={{ color: "#64748B", margin: 0, fontSize: 13 }}>
                     {searchQuery
                       ? "No trips matched your search query."
-                      : "All trips have been cleared or no trips are pending clearance."}
+                      : "All trips have been cleared or no trips match the selected filter."}
                   </p>
                 </td>
               </tr>
@@ -608,7 +759,6 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                     onClick={() => handleTripClick(trip.id)}
                     style={{ cursor: "pointer" }}
                   >
-                    {/* Trip Reference */}
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         <div
@@ -616,7 +766,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                             width: 32,
                             height: 32,
                             borderRadius: "6px",
-                            background: "#FFFFFF",
+                            background: "#FFF7ED",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
@@ -624,36 +774,39 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                         >
                           <Package size={16} color="#F45325" />
                         </div>
-                        <div>
-                          <div style={{ fontWeight: 600, color: "#111111" }}>
-                            {trip.trip_reference}
-                          </div>
+                        <div style={{ fontWeight: 600, color: "#111111" }}>
+                          {trip.trip_reference}
                         </div>
                       </div>
                     </td>
 
-                    {/* Booking Reference */}
                     <td>
                       <span className="mono-text">{trip.booking_reference}</span>
                     </td>
 
-                    {/* Vehicle */}
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <Truck size={14} color="#64748B" />
-                        <span style={{ fontWeight: 500 }}>{trip.vehicle_registration}</span>
+                        <Truck size={14} color={trip.vehicle_registration === "—" ? "#DC2626" : "#64748B"} />
+                        <span
+                          style={{
+                            fontWeight: 600,
+                            color: trip.vehicle_registration === "—" ? "#DC2626" : "#0F172A",
+                          }}
+                        >
+                          {trip.vehicle_registration}
+                        </span>
                       </div>
                     </td>
 
-                    {/* Driver */}
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <User size={14} color="#64748B" />
-                        <span>{trip.driver_name}</span>
+                        <User size={14} color={trip.driver_name === "—" ? "#DC2626" : "#64748B"} />
+                        <span style={{ color: trip.driver_name === "—" ? "#DC2626" : "#0F172A" }}>
+                          {trip.driver_name}
+                        </span>
                       </div>
                     </td>
 
-                    {/* Planned Departure */}
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                         <Calendar size={14} color="#64748B" />
@@ -667,14 +820,13 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                       </div>
                     </td>
 
-                    {/* Completion Percentage */}
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         <div
                           style={{
                             flex: 1,
                             height: 8,
-                            background: "rgba(244,83,37,0.25)",
+                            background: "#E2E8F0",
                             borderRadius: 4,
                             overflow: "hidden",
                           }}
@@ -690,8 +842,8 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                         </div>
                         <span
                           style={{
-                            fontWeight: 600,
-                            fontSize: "0.875rem",
+                            fontWeight: 700,
+                            fontSize: "0.85rem",
                             color: completionColor,
                             minWidth: "40px",
                             textAlign: "right",
@@ -702,14 +854,12 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                       </div>
                     </td>
 
-                    {/* Status */}
                     <td>
                       <span className={`type-badge ${statusBadge.className}`}>
                         {statusBadge.label}
                       </span>
                     </td>
 
-                    {/* Actions */}
                     <td onClick={(e) => e.stopPropagation()} style={{ textAlign: "center" }}>
                       <button
                         className="btn-icon-action"
@@ -726,7 +876,6 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
           </tbody>
         </table>
 
-        {/* Pagination */}
         {!loading && totalPages > 1 && (
           <div className="pagination-bar">
             <div className="pagination-info">
@@ -756,7 +905,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
         )}
       </div>
 
-      {/* In-App Document Review Lightbox Modal */}
+      {/* Real Database Document Review Lightbox Modal */}
       {selectedReviewTrip && (
         <div className="doc-lightbox-overlay" onClick={() => setSelectedReviewTrip(null)}>
           <div className="doc-lightbox-modal" onClick={(e) => e.stopPropagation()}>
@@ -778,35 +927,100 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
             </div>
 
             <div style={{ padding: "20px 24px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "16px" }}>
-              {/* 4 Compliance Cards Grid */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
-                {[
-                  { title: "Vehicle Registration (RC)", status: "APPROVED", date: "Valid till Nov 2027", code: selectedReviewTrip.vehicle_registration },
-                  { title: "Commercial Insurance", status: "APPROVED", date: "Valid till Aug 2027", code: "HDFC ERGO Commercial" },
-                  { title: "Driver Commercial DL", status: "APPROVED", date: "Valid till Mar 2029", code: `${selectedReviewTrip.driver_name} (HGV)` },
-                  { title: "E-Way Bill & Cargo Invoice", status: "PENDING_VERIFY", date: "Expires in 72 hrs", code: selectedReviewTrip.booking_reference }
-                ].map((doc, idx) => (
-                  <div key={idx} style={{
-                    padding: "14px", borderRadius: "8px", border: "1px solid #E2E8F0", background: "#F8FAFC",
-                    display: "flex", flexDirection: "column", gap: "4px"
-                  }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span style={{ fontSize: "12px", fontWeight: 700, color: "#0F172A" }}>{doc.title}</span>
-                      <span style={{
-                        fontSize: "11px", fontWeight: 700, padding: "2px 8px", borderRadius: "4px",
-                        background: doc.status === "APPROVED" ? "#DCFCE7" : "#FEF3C7",
-                        color: doc.status === "APPROVED" ? "#15803D" : "#92400E"
-                      }}>
-                        {doc.status === "APPROVED" ? "VERIFIED" : "CHECK REQUIRED"}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: "11.5px", color: "#64748B" }}>Ref: {doc.code}</div>
-                    <div style={{ fontSize: "11px", color: "#10B981", fontWeight: 600 }}>{doc.date}</div>
+              {selectedReviewTrip.blockingReasons.length > 0 && (
+                <div
+                  style={{
+                    background: "#FEF2F2",
+                    border: "1px solid #FCA5A5",
+                    borderRadius: "8px",
+                    padding: "10px 14px",
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: "10px",
+                    color: "#991B1B",
+                    fontSize: "12.5px",
+                  }}
+                >
+                  <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div>
+                    <strong>Action Required Before Clearance:</strong>{" "}
+                    {selectedReviewTrip.blockingReasons.join(" • ")}
                   </div>
-                ))}
+                </div>
+              )}
+
+              {/* 6 Mandatory Document Categories from Database */}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                {selectedReviewTrip.mandatoryDocs.map((doc) => {
+                  const badge = getDocCategoryBadge(doc.status);
+                  return (
+                    <div
+                      key={doc.key}
+                      style={{
+                        padding: "12px 14px",
+                        borderRadius: "8px",
+                        border: "1px solid #E2E8F0",
+                        background: "#F8FAFC",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "6px",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <span style={{ fontSize: "12px", fontWeight: 700, color: "#0F172A" }}>{doc.label}</span>
+                        <span
+                          style={{
+                            fontSize: "10.5px",
+                            fontWeight: 700,
+                            padding: "2px 8px",
+                            borderRadius: "4px",
+                            background: badge.bg,
+                            color: badge.color,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+
+                      {doc.expiryDate && (
+                        <div style={{ fontSize: "11px", color: doc.status === "EXPIRED" ? "#DC2626" : "#64748B" }}>
+                          Valid till: {new Date(doc.expiryDate).toLocaleDateString("en-IN")}
+                        </div>
+                      )}
+
+                      {doc.rejectionReason && (
+                        <div style={{ fontSize: "11px", color: "#DC2626" }}>
+                          Reason: {doc.rejectionReason}
+                        </div>
+                      )}
+
+                      {doc.fileUrl ? (
+                        <a
+                          href={doc.fileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            fontSize: "11.5px",
+                            fontWeight: 600,
+                            color: "#F4510B",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "4px",
+                            textDecoration: "none",
+                          }}
+                        >
+                          <span>View Uploaded File</span>
+                          <ExternalLink size={12} />
+                        </a>
+                      ) : (
+                        <span style={{ fontSize: "11px", color: "#94A3B8" }}>No file uploaded yet</span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
-              {/* Quick Rejection Chips */}
               <div>
                 <label style={{ fontSize: "12px", fontWeight: 700, color: "#0F172A", display: "block", marginBottom: "4px" }}>
                   Flag Issue or Rejection Reason
@@ -816,12 +1030,12 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                     "Blurry Document Photo",
                     "Expired Commercial Insurance",
                     "Chassis / Reg Number Mismatch",
-                    "Missing Driver Signature on Challan"
+                    "Missing Driver Signature on Challan",
                   ].map((chip) => (
                     <button
                       key={chip}
                       type="button"
-                      className={`rejection-chip ${reviewRejectionReason === chip ? 'active' : ''}`}
+                      className={`rejection-chip ${reviewRejectionReason === chip ? "active" : ""}`}
                       onClick={() => setReviewRejectionReason(chip)}
                     >
                       {chip}
@@ -840,200 +1054,35 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
 
             <div className="doc-lightbox-footer">
               <button
-                onClick={async () => {
-                  if (!reviewRejectionReason.trim()) {
-                    setToastMessage("Please select or enter a rejection reason first.");
-                    setTimeout(() => setToastMessage(null), 2500);
-                    return;
-                  }
-                  const tripRef = selectedReviewTrip.trip_reference;
-                  const reason = reviewRejectionReason.trim();
-                  const targetTripId = selectedReviewTrip.id;
-                  const driverId = selectedReviewTrip.driver_id;
-
-                  try {
-                    // Update documents for this trip
-                    await supabase
-                      .from("documents")
-                      .update({
-                        verification_status: "REJECTED",
-                        rejection_reason: reason,
-                        verified_by: "USR-ADM-002",
-                        updated_at: new Date().toISOString(),
-                      })
-                      .eq("reference_id", targetTripId);
-
-                    // Insert audit log
-                    await supabase.from("audit_logs").insert([
-                      {
-                        user_id: "USR-ADM-002",
-                        user_role: "ADMIN",
-                        action: "PRE_TRIP_DOCS_REJECTED",
-                        entity_type: "TRIP",
-                        entity_id: targetTripId,
-                        payload_after: {
-                          trip_id: targetTripId,
-                          trip_reference: tripRef,
-                          rejection_reason: reason,
-                        },
-                      },
-                    ]);
-
-                    // Dispatch push notifications to Driver and Vendor
-                    if (driverId) {
-                      await fetch("/api/notifications/send-push", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                          userId: driverId,
-                          role: "DRIVER",
-                          title: "Pre-Trip Document Flagged ⚠️",
-                          body: `Trip ${tripRef}: ${reason}. Please tap to upload corrected documents.`,
-                          data: {
-                            entityType: "DOCUMENT_REJECTED",
-                            entityId: targetTripId,
-                            category: "document_correction",
-                            rejectionReason: reason,
-                          },
-                        }),
-                      }).catch(() => {});
-                    }
-
-                    await fetch("/api/notifications/send-push", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        role: "VENDOR",
-                        title: "Pre-Trip Document Rejection ⚠️",
-                        body: `Trip ${tripRef} (Lorry: ${selectedReviewTrip.vehicle_registration}): ${reason}. Re-upload required.`,
-                        data: {
-                          entityType: "DOCUMENT_REJECTED",
-                          entityId: targetTripId,
-                          category: "document_correction",
-                          rejectionReason: reason,
-                        },
-                      }),
-                    }).catch(() => {});
-
-                    setTrips((prev) =>
-                      prev.map((t) =>
-                        t.id === targetTripId
-                          ? { ...t, pre_trip_gate_completion: 25, status: "PENDING_DOC_CLEARANCE" }
-                          : t
-                      )
-                    );
-                    setToastMessage(`Trip ${tripRef} flagged: ${reason}. Driver & Vendor notified.`);
-                  } catch (err: any) {
-                    setToastMessage(`Error updating trip: ${err?.message || "Failed"}`);
-                  }
-
-                  setSelectedReviewTrip(null);
-                  setTimeout(() => setToastMessage(null), 3000);
-                }}
+                disabled={submittingAction}
+                onClick={handleRejectTripDocs}
                 style={{
-                  padding: "9px 18px", background: "#FEF2F2", color: "#DC2626",
-                  border: "1px solid #FCA5A5", borderRadius: "8px", fontSize: "13px", fontWeight: 600, cursor: "pointer"
+                  padding: "9px 18px",
+                  background: "#FEF2F2",
+                  color: "#DC2626",
+                  border: "1px solid #FCA5A5",
+                  borderRadius: "8px",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  cursor: submittingAction ? "not-allowed" : "pointer",
                 }}
               >
                 Reject Documents & Request Re-upload
               </button>
 
               <button
-                onClick={async () => {
-                  const tripRef = selectedReviewTrip.trip_reference;
-                  const targetTripId = selectedReviewTrip.id;
-                  const driverId = selectedReviewTrip.driver_id;
-
-                  try {
-                    // Update documents to verified
-                    await supabase
-                      .from("documents")
-                      .update({
-                        verification_status: "APPROVED",
-                        verified_by: "USR-ADM-002",
-                        verified_at: new Date().toISOString(),
-                        updated_at: new Date().toISOString(),
-                      })
-                      .eq("reference_id", targetTripId);
-
-                    // Update trip status to CLEARED_FOR_DISPATCH
-                    await supabase
-                      .from("trips")
-                      .update({
-                        trip_status: "CLEARED_FOR_DISPATCH",
-                        updated_at: new Date().toISOString(),
-                      })
-                      .eq("id", targetTripId);
-
-                    // Audit log
-                    await supabase.from("audit_logs").insert([
-                      {
-                        user_id: "USR-ADM-002",
-                        user_role: "ADMIN",
-                        action: "PRE_TRIP_GATE_CLEARED",
-                        entity_type: "TRIP",
-                        entity_id: targetTripId,
-                        payload_after: {
-                          trip_id: targetTripId,
-                          trip_reference: tripRef,
-                          cleared_by: "USR-ADM-002",
-                        },
-                      },
-                    ]);
-
-                    // Dispatch notifications
-                    if (driverId) {
-                      await fetch("/api/notifications/send-push", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                          userId: driverId,
-                          role: "DRIVER",
-                          title: "Gate Pass Issued ✅",
-                          body: `Trip ${tripRef} documents cleared! Gate pass generated. Proceed with loading/dispatch.`,
-                          data: {
-                            entityType: "TRIP",
-                            entityId: targetTripId,
-                            category: "shipment",
-                          },
-                        }),
-                      }).catch(() => {});
-                    }
-
-                    await fetch("/api/notifications/send-push", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        role: "VENDOR",
-                        title: "Gate Pass Issued ✅",
-                        body: `Trip ${tripRef} (Lorry: ${selectedReviewTrip.vehicle_registration}) is cleared for dispatch!`,
-                        data: {
-                          entityType: "TRIP",
-                          entityId: targetTripId,
-                          category: "shipment",
-                        },
-                      }),
-                    }).catch(() => {});
-
-                    setTrips((prev) =>
-                      prev.map((t) =>
-                        t.id === targetTripId
-                          ? { ...t, pre_trip_gate_completion: 100, status: "CLEARED_FOR_DISPATCH" }
-                          : t
-                      )
-                    );
-                    setToastMessage(`Trip ${tripRef} cleared for dispatch! Gate pass generated.`);
-                  } catch (err: any) {
-                    setToastMessage(`Error clearing trip: ${err?.message || "Failed"}`);
-                  }
-
-                  setSelectedReviewTrip(null);
-                  setTimeout(() => setToastMessage(null), 3000);
-                }}
+                disabled={submittingAction}
+                onClick={handleApproveAllDocs}
                 style={{
-                  padding: "9px 20px", background: "#10B981", color: "#FFFFFF",
-                  border: "none", borderRadius: "8px", fontSize: "13px", fontWeight: 700, cursor: "pointer",
-                  boxShadow: "0 2px 8px rgba(16, 185, 129, 0.3)"
+                  padding: "9px 20px",
+                  background: "#10B981",
+                  color: "#FFFFFF",
+                  border: "none",
+                  borderRadius: "8px",
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  cursor: submittingAction ? "not-allowed" : "pointer",
+                  boxShadow: "0 2px 8px rgba(16, 185, 129, 0.3)",
                 }}
               >
                 ✓ Clear All Documents & Issue Gate Pass
@@ -1043,7 +1092,6 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
         </div>
       )}
 
-      {/* Inline Styles for Status Badges */}
       <style>{`
         .status-pending {
           background: #FEF3EE;
@@ -1061,6 +1109,14 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
           font-size: 0.75rem;
           font-weight: 600;
         }
+        .status-blocked {
+          background: #FEE2E2;
+          color: #B91C1C;
+          padding: 4px 10px;
+          border-radius: 6px;
+          font-size: 0.75rem;
+          font-weight: 600;
+        }
         .status-success {
           background: #DCFCE7;
           color: #166534;
@@ -1070,7 +1126,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
           font-weight: 600;
         }
         .status-default {
-          background: #FFFFFF;
+          background: #F1F5F9;
           color: #475569;
           padding: 4px 10px;
           border-radius: 6px;

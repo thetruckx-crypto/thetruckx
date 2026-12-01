@@ -1345,16 +1345,16 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
           </p>
         </div>
 
-        <div className="client-mgmt-header-actions">
+        <div className="client-mgmt-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
-            className="btn-header-secondary"
-            onClick={() => loadData(true)}
-            disabled={loading || refreshing}
-            title="Refresh driver verification queue"
-            id="btn-refresh-drivers"
+            id="btn-create-driver"
+            className="btn-header-primary-orange"
+            onClick={() => setIsCreateModalOpen(true)}
+            title="Create driver account"
+            style={{ height: 40, padding: '0 20px', fontWeight: 700, boxShadow: '0 2px 8px rgba(240, 90, 34, 0.25)' }}
           >
-            <RefreshCw size={15} className={loading || refreshing ? 'animate-spin' : ''} />
-            <span>Refresh Queue</span>
+            <Plus size={16} strokeWidth={2.5} />
+            <span>+ Create Driver Account</span>
           </button>
 
           <button
@@ -1362,19 +1362,22 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             onClick={handleExportCSV}
             title="Export drivers to CSV"
             id="btn-export-drivers"
+            style={{ height: 40 }}
           >
             <Download size={15} />
             <span>Export</span>
           </button>
 
           <button
-            id="btn-create-driver"
-            className="btn-header-primary-orange"
-            onClick={() => setIsCreateModalOpen(true)}
-            title="Create driver account"
+            className="btn-header-secondary"
+            onClick={() => loadData(true)}
+            disabled={loading || refreshing}
+            title="Refresh driver verification queue"
+            id="btn-refresh-drivers"
+            style={{ height: 40 }}
           >
-            <Plus size={16} />
-            <span>+ Create Driver Account</span>
+            <RefreshCw size={15} className={loading || refreshing ? 'animate-spin' : ''} />
+            <span>Refresh Queue</span>
           </button>
         </div>
       </div>
@@ -1851,13 +1854,14 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
         </div>
       )}
 
-      {/* 6. Sub-bar: Status Tabs, Column Preferences & Export */}
-      <div className="table-sub-bar">
+      {/* 6. Sub-bar: Status Tabs & Column Preferences */}
+      <div className="table-sub-bar" style={{ alignItems: 'center', gap: 12 }}>
         <div className="status-tabs-list" role="tablist">
           <button
             role="tab"
             aria-selected={activeTab === 'pending'}
             className={`status-tab-btn ${activeTab === 'pending' ? 'active-tab' : ''}`}
+            style={activeTab === 'pending' ? { background: '#D97706', color: '#FFFFFF', borderColor: '#D97706' } : undefined}
             onClick={() => {
               setActiveTab('pending');
               setCurrentPage(1);
@@ -1869,6 +1873,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             role="tab"
             aria-selected={activeTab === 'approved'}
             className={`status-tab-btn ${activeTab === 'approved' ? 'active-tab' : ''}`}
+            style={activeTab === 'approved' ? { background: '#059669', color: '#FFFFFF', borderColor: '#059669' } : undefined}
             onClick={() => {
               setActiveTab('approved');
               setCurrentPage(1);
@@ -1880,6 +1885,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             role="tab"
             aria-selected={activeTab === 'rejected'}
             className={`status-tab-btn ${activeTab === 'rejected' ? 'active-tab' : ''}`}
+            style={activeTab === 'rejected' ? { background: '#DC2626', color: '#FFFFFF', borderColor: '#DC2626' } : undefined}
             onClick={() => {
               setActiveTab('rejected');
               setCurrentPage(1);
@@ -1891,6 +1897,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             role="tab"
             aria-selected={activeTab === 'expired'}
             className={`status-tab-btn ${activeTab === 'expired' ? 'active-tab' : ''}`}
+            style={activeTab === 'expired' ? { background: '#EA580C', color: '#FFFFFF', borderColor: '#EA580C' } : undefined}
             onClick={() => {
               setActiveTab('expired');
               setCurrentPage(1);
@@ -1902,6 +1909,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             role="tab"
             aria-selected={activeTab === 'all'}
             className={`status-tab-btn ${activeTab === 'all' ? 'active-tab' : ''}`}
+            style={activeTab === 'all' ? { background: '#F05A22', color: '#FFFFFF', borderColor: '#F05A22' } : undefined}
             onClick={() => {
               setActiveTab('all');
               setCurrentPage(1);
@@ -1977,11 +1985,6 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
               </div>
             )}
           </div>
-
-          <button className="btn-action-outline" onClick={handleExportCSV} title="Export to CSV">
-            <Download size={14} />
-            <span>Export</span>
-          </button>
         </div>
       </div>
 
@@ -2080,24 +2083,41 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
               ) : paginatedDrivers.length === 0 ? (
                 <tr>
                   <td colSpan={12}>
-                    <div className="table-empty-state">
-                      <div className="empty-state-icon-box">
-                        <Users size={32} />
+                    <div className="table-empty-state" style={{ padding: '56px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
+                      <div style={{ width: 64, height: 64, borderRadius: 18, background: '#FFF7ED', border: '1px solid #FED7AA', color: '#F05A22', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 14 }}>
+                        <Users size={30} />
                       </div>
-                      <h4 className="empty-state-heading">No drivers found</h4>
-                      <p className="empty-state-text">
+                      <h4 className="empty-state-heading" style={{ fontSize: 18, fontWeight: 800, color: '#0F172A', marginBottom: 6 }}>
                         {searchQuery || statusFilter !== 'all' || vendorFilter !== 'all' || vehicleAssignmentFilter !== 'all' || transportStatusFilter !== 'all'
-                          ? 'No driver records match the selected filter criteria. Try resetting filters.'
-                          : 'No drivers found in the database. Click "+ Create Driver Account" above to register a commercial driver.'}
+                          ? 'No Drivers Match Your Filters'
+                          : 'No Drivers Registered Yet'}
+                      </h4>
+                      <p className="empty-state-text" style={{ maxWidth: 440, marginBottom: 18 }}>
+                        {searchQuery || statusFilter !== 'all' || vendorFilter !== 'all' || vehicleAssignmentFilter !== 'all' || transportStatusFilter !== 'all'
+                          ? 'No driver records match the selected filter criteria. Clear filters to view all drivers.'
+                          : 'Commercial drivers registered by vendors or added by operations appear here for licence verification and dispatch readiness.'}
                       </p>
-                      <button
-                        type="button"
-                        className="btn-filter-reset"
-                        style={{ marginTop: 12 }}
-                        onClick={handleResetFilters}
-                      >
-                        Reset Filters
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn-header-primary-orange"
+                          onClick={() => setIsCreateModalOpen(true)}
+                          style={{ height: 40, padding: '0 20px', fontWeight: 700 }}
+                        >
+                          <Plus size={16} strokeWidth={2.5} />
+                          <span>+ Create Driver Account</span>
+                        </button>
+                        {(searchQuery || statusFilter !== 'all' || vendorFilter !== 'all' || vehicleAssignmentFilter !== 'all' || transportStatusFilter !== 'all') && (
+                          <button
+                            type="button"
+                            className="btn-filter-reset"
+                            onClick={handleResetFilters}
+                            style={{ height: 40 }}
+                          >
+                            Reset Filters
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </td>
                 </tr>

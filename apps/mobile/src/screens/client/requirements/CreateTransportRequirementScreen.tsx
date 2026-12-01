@@ -723,6 +723,10 @@ export const CreateTransportRequirementScreen: React.FC<
 
     if (Object.keys(errors).length > 0) {
       setInlineErrors(errors);
+      const firstErrorMsg = Object.values(errors)[0];
+      if (firstErrorMsg) {
+        Alert.alert('Required Details', firstErrorMsg);
+      }
       return;
     }
 
@@ -755,7 +759,8 @@ export const CreateTransportRequirementScreen: React.FC<
       customHandlingRequirement: firstGroup.customHandlingRequirement?.trim() || undefined,
     };
 
-    await autoSaveDraft(updatePayload);
+    // Fire-and-forget draft persistence so offline/slow backend never blocks Step 2 navigation
+    void autoSaveDraft(updatePayload);
     onNext(updatePayload);
   };
 

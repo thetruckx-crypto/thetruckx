@@ -251,13 +251,13 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
               <View style={[styles.idChip, sunlightMode && styles.idChipSunlight]}>
                 <Text style={styles.idChipLabel}>DRIVER ID</Text>
                 <Text style={styles.idChipValue}>
-                  {driverProfile?.driverCode || formatDisplayId('DR', driverProfile?.createdAt, driverProfile?.id || driverId)}
+                  {driverProfile?.driverCode || formatDisplayId('DR', driverProfile?.id || driverId, driverProfile?.createdAt)}
                 </Text>
               </View>
               <View style={[styles.idChip, sunlightMode && styles.idChipSunlight]}>
                 <Text style={styles.idChipLabel}>ACCOUNT ID</Text>
                 <Text style={styles.idChipValue}>
-                  {driverProfile?.accountId || formatDisplayId('AC', driverProfile?.createdAt, driverProfile?.id || driverId)}
+                  {driverProfile?.accountId || formatDisplayId('AC', driverProfile?.id || driverId, driverProfile?.createdAt)}
                 </Text>
               </View>
             </View>

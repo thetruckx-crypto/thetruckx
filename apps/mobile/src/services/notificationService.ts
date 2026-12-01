@@ -3,6 +3,7 @@ import { Platform, PermissionsAndroid, Alert, NativeModules } from 'react-native
 // Native Firebase messaging module will be safely obtained dynamically without crashing if not linked
 import { MobileRole, AppNotificationItem } from '../types';
 import { authService, getBackendApiUrl } from './authService';
+import { supabase } from '../supabase';
 import {
   NotificationEventType,
   NotificationTemplate,
@@ -236,10 +237,30 @@ class MobileNotificationService {
         await AsyncStorage.setItem(STORAGE_KEYS.PENDING_SYNC_TOKEN, JSON.stringify(params)).catch(() => {});
       }
       return data;
-    } catch (err: any) {
-      // Offline / local development resilience: cache pending sync payload without noisy unhandled warnings
+    } catch {
+      // Fallback: persist FCM token directly to Supabase user_device_tokens when local backend is offline
+      if (params.userId && params.role) {
+        try {
+          const { error: dbErr } = await supabase.from('user_device_tokens').upsert(
+            {
+              user_id: String(params.userId),
+              user_role: params.role,
+              push_token: params.pushToken,
+              platform: Platform.OS === 'ios' ? 'ios' : 'android',
+              is_active: true,
+              last_active_at: new Date().toISOString(),
+            },
+            { onConflict: 'push_token' }
+          );
+          if (!dbErr) {
+            await AsyncStorage.removeItem(STORAGE_KEYS.PENDING_SYNC_TOKEN).catch(() => {});
+            return { success: true, message: 'FCM token synced directly to database.' };
+          }
+        } catch {
+          // Table may not exist yet
+        }
+      }
       await AsyncStorage.setItem(STORAGE_KEYS.PENDING_SYNC_TOKEN, JSON.stringify(params)).catch(() => {});
-      console.log(`[NotificationService] Backend API offline/unreachable (${err?.message || 'Network request failed'}), token safely cached for background sync.`);
       return { success: true, message: 'Token cached locally for background sync.' };
     }
   }
@@ -261,6 +282,24 @@ class MobileNotificationService {
       }
     } catch {
       // Quiet background recovery
+    }
+  }
+
+  /**
+   * Unregister device token on logout so user no longer receives pushes for this account
+   */
+  async unregisterTokenOnLogout(): Promise<void> {
+    try {
+      const token = await this.getStoredToken();
+      await AsyncStorage.removeItem(STORAGE_KEYS.PENDING_SYNC_TOKEN).catch(() => {});
+      if (!token) return;
+      await fetch(`${getApiBaseUrl()}/notifications/unregister-token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pushToken: token }),
+      }).catch(() => {});
+    } catch {
+      // Best-effort cleanup on logout
     }
   }
 

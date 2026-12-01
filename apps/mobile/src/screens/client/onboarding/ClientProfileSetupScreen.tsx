@@ -279,7 +279,7 @@ export const ClientProfileSetupScreen: React.FC<ClientProfileSetupScreenProps> =
             {departmentError ? <Text style={styles.errorText}>{departmentError}</Text> : null}
 
             {/* Designation */}
-            <Text style={styles.fieldLabel}>Designation *</Text>
+            <Text style={styles.fieldLabel}>Designation in Company *</Text>
             <View style={[styles.inputContainer, designationError ? styles.inputError : null]}>
               <Briefcase size={16} color={designationError ? '#DC2626' : '#94A3B8'} style={styles.leadingIcon} />
               <TextInput

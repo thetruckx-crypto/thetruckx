@@ -138,28 +138,26 @@ export const QuotationsListScreen: React.FC<QuotationsListScreenProps> = ({
 
               const vendorCode = q.vendor_code && q.vendor_code.startsWith('TRUCKX-VE-')
                 ? q.vendor_code
-                : formatDisplayId('VE', q.vendor_id || q.vendorId, q.created_at);
+                : formatDisplayId('VD', q.vendor_id || q.vendorId, q.created_at);
 
               return (
                 <View key={q.id || idx} style={styles.quoteCard}>
                   {/* Canonical Identification Header */}
                   <View style={styles.canonicalIdHeader}>
-                    <Text style={styles.canonicalQuoteId} selectable>{quoteCode}</Text>
-                    <Text style={styles.canonicalVendorId} selectable>Carrier: {vendorCode}</Text>
+                    <Text style={styles.canonicalQuoteId} selectable numberOfLines={1}>{quoteCode}</Text>
+                    <Text style={styles.canonicalVendorId} selectable numberOfLines={1}>Carrier: {vendorCode}</Text>
                   </View>
 
-                  {/* Card Top: Vendor & Rating */}
+                  {/* Card Top: Vendor */}
                   <View style={styles.vendorRow}>
-                    <View style={{ flex: 1 }}>
+                    <View style={{ flex: 1, marginRight: 10 }}>
                       <View style={styles.vendorNameRow}>
-                        <Text style={styles.vendorName}>{q.vendorName}</Text>
+                        <Text style={styles.vendorName} numberOfLines={2}>{q.vendorName}</Text>
                         <ShieldCheck size={16} color="#10B981" />
                       </View>
-                      <View style={styles.ratingRow}>
-                        <Star size={13} color="#F59E0B" fill="#F59E0B" />
-                        <Text style={styles.ratingText}>{q.rating || '4.8'}</Text>
-                        <Text style={styles.tripsText}>• {q.completedTrips || 120} Trips</Text>
-                      </View>
+                      {q.completedTrips ? (
+                        <Text style={styles.tripsText}>{q.completedTrips} Verified Trips</Text>
+                      ) : null}
                     </View>
 
                     {/* Rate Display */}
@@ -423,8 +421,10 @@ const styles = StyleSheet.create({
   },
   canonicalIdHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
     paddingBottom: 8,
     marginBottom: 10,
     borderBottomWidth: 1,
@@ -435,16 +435,19 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#0F172A',
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    flexShrink: 1,
   },
   canonicalVendorId: {
     fontSize: 10.5,
     fontWeight: '700',
     color: '#64748B',
+    flexShrink: 1,
   },
   vendorRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 8,
     marginBottom: 12,
   },
   vendorNameRow: {
@@ -456,24 +459,16 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#0A1931',
-  },
-  ratingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 4,
-  },
-  ratingText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0A1931',
+    flexShrink: 1,
   },
   tripsText: {
     fontSize: 11.5,
     color: '#64748B',
+    marginTop: 4,
   },
   rateBox: {
     alignItems: 'flex-end',
+    flexShrink: 0,
   },
   rateCurrency: {
     fontSize: 10,
@@ -492,6 +487,7 @@ const styles = StyleSheet.create({
   },
   specsWrap: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     marginBottom: 12,
   },
@@ -535,12 +531,15 @@ const styles = StyleSheet.create({
   },
   detailsBtn: {
     flex: 1,
-    height: 44,
+    minHeight: 44,
+    paddingHorizontal: 10,
     borderRadius: 10,
     borderWidth: 1.5,
     borderColor: '#CBD5E1',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
     backgroundColor: '#FFFFFF',
   },
   detailsBtnText: {
@@ -587,16 +586,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
     paddingVertical: 3.5,
   },
   breakdownLabel: {
     fontSize: 12,
     color: '#475569',
+    flexShrink: 1,
   },
   breakdownValue: {
     fontSize: 12,
     fontWeight: '600',
     color: '#0F172A',
+    flexShrink: 0,
   },
   breakdownValueGreen: {
     fontSize: 12,

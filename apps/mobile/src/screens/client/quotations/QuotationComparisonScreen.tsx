@@ -150,15 +150,11 @@ export const QuotationComparisonScreen: React.FC<QuotationComparisonScreenProps>
             {activeQuote && (
               <View style={styles.comparisonCard}>
                 <View style={styles.cardHeader}>
-                  <View>
-                    <Text style={styles.activeVendorName}>{activeQuote.displayName}</Text>
-                    <View style={styles.starsRow}>
-                      <Star size={13} color="#F59E0B" fill="#F59E0B" />
-                      <Text style={styles.starText}>{activeQuote.rating || '4.9'}</Text>
-                      <Text style={styles.tripsCount}>
-                        ({activeQuote.completedTrips || 150}+ verified trips)
-                      </Text>
-                    </View>
+                  <View style={{ flex: 1, marginRight: 10 }}>
+                    <Text style={styles.activeVendorName} numberOfLines={2}>{activeQuote.displayName}</Text>
+                    <Text style={styles.tripsCount}>
+                      {activeQuote.completedTrips || 150}+ verified trips
+                    </Text>
                   </View>
 
                   <View style={styles.pricePill}>
@@ -377,6 +373,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 8,
     marginBottom: 16,
     paddingBottom: 12,
     borderBottomWidth: 1,
@@ -386,24 +383,16 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     color: '#0A1931',
-  },
-  starsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 4,
-  },
-  starText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0A1931',
+    flexShrink: 1,
   },
   tripsCount: {
     fontSize: 11,
     color: '#64748B',
+    marginTop: 4,
   },
   pricePill: {
     alignItems: 'flex-end',
+    flexShrink: 0,
   },
   priceVal: {
     fontSize: 20,
@@ -422,6 +411,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
     paddingVertical: 11,
     borderBottomWidth: 1,
     borderBottomColor: '#F8FAFC',

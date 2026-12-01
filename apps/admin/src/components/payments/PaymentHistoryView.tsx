@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   IndianRupee, Calendar, FileText, ArrowLeft, Download,
-  Search, RefreshCw, CheckCircle2, Clock, AlertCircle,
-  ExternalLink, Copy, Check, ChevronRight, Filter, Receipt
+  Search, RefreshCw, CheckCircle2, Clock,
+  ExternalLink, Copy, Check, ChevronRight, Filter, Printer
 } from "lucide-react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase, ensureAdminSession } from "../../utils/supabase";
@@ -146,6 +146,54 @@ export const PaymentHistoryView: React.FC = () => {
     : (bookingId ? formatDisplayId('BK', bookingId, bookingInfo?.created_at) : "TRUCKX-BK-00001");
   const clientName = bookingInfo?.client_companies?.company_name || "Enterprise Client";
 
+  const handlePrintStatement = () => {
+    const printWin = window.open("", "_blank", "width=820,height=700");
+    if (!printWin) return;
+    const rowsHtml = filteredPayments
+      .map(
+        p => `
+        <tr>
+          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;">${p.payment_date || "-"}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-family:monospace;">${p.transaction_reference || "—"}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;">${p.payment_mode || "NEFT"}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;">${fmt(Number(p.amount_collected) || 0)}</td>
+        </tr>`
+      )
+      .join("");
+    printWin.document.write(`
+      <html>
+        <head><title>Payment Statement - ${displayRef}</title></head>
+        <body style="font-family:Inter,Arial,sans-serif;padding:32px;color:#0f172a;">
+          <div style="display:flex;justify-content:space-between;border-bottom:2px solid #f05a22;padding-bottom:16px;margin-bottom:20px;">
+            <div>
+              <h1 style="margin:0;font-size:20px;color:#f05a22;">THETRUCKX LOGISTICS</h1>
+              <p style="margin:4px 0 0;font-size:12px;color:#64748B;">Payment Ledger &amp; Receipt Statement</p>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:14px;font-weight:700;">${displayRef}</div>
+              <div style="font-size:12px;color:#64748B;">Client: ${clientName}</div>
+            </div>
+          </div>
+          <p style="font-size:13px;"><strong>Total Billed:</strong> ${fmt(grandTotal)} &nbsp;|&nbsp; <strong>Collected:</strong> ${fmt(totalReceived)} &nbsp;|&nbsp; <strong>Balance Due:</strong> ${fmt(balanceDue)}</p>
+          <table style="width:100%;border-collapse:collapse;font-size:12.5px;margin-top:16px;">
+            <thead>
+              <tr style="background:#f8fafc;text-align:left;">
+                <th style="padding:8px 10px;border-bottom:1px solid #cbd5e1;">Date</th>
+                <th style="padding:8px 10px;border-bottom:1px solid #cbd5e1;">UTR / Reference</th>
+                <th style="padding:8px 10px;border-bottom:1px solid #cbd5e1;">Mode</th>
+                <th style="padding:8px 10px;border-bottom:1px solid #cbd5e1;text-align:right;">Amount</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </body>
+      </html>
+    `);
+    printWin.document.close();
+    printWin.focus();
+    printWin.print();
+  };
+
   return (
     <div className="cli-dir-wrapper" style={{ minHeight: "100%", padding: "24px 32px", background: "#F8FAFC" }}>
       {/* Breadcrumb Navigation */}
@@ -223,26 +271,48 @@ export const PaymentHistoryView: React.FC = () => {
           </button>
 
           {payments.length > 0 && (
-            <button
-              onClick={handleExportCSV}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "9px 14px",
-                background: "#FFFFFF",
-                border: "1px solid #CBD5E1",
-                borderRadius: "8px",
-                cursor: "pointer",
-                fontSize: "13px",
-                fontWeight: 600,
-                color: "#475569"
-              }}
-              title="Download CSV Statement"
-            >
-              <Download size={15} />
-              <span>Export CSV</span>
-            </button>
+            <>
+              <button
+                onClick={handlePrintStatement}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "9px 14px",
+                  background: "#FFFFFF",
+                  border: "1px solid #CBD5E1",
+                  borderRadius: "8px",
+                  cursor: "pointer",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  color: "#475569"
+                }}
+                title="Print Payment Statement"
+              >
+                <Printer size={15} />
+                <span>Print Receipt</span>
+              </button>
+              <button
+                onClick={handleExportCSV}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "9px 14px",
+                  background: "#FFFFFF",
+                  border: "1px solid #CBD5E1",
+                  borderRadius: "8px",
+                  cursor: "pointer",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  color: "#475569"
+                }}
+                title="Download CSV Statement"
+              >
+                <Download size={15} />
+                <span>Export CSV</span>
+              </button>
+            </>
           )}
 
           <button

@@ -24,6 +24,7 @@ import {
   AlertTriangle,
   Sparkles,
   RefreshCw,
+  Trash2,
 } from 'lucide-react-native';
 import { AppNotificationItem, MobileRole } from '../../../types';
 import { authService } from '../../../services/authService';
@@ -56,6 +57,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
 }) => {
   const [currentRole, setCurrentRole] = useState<MobileRole>(propRole || 'CLIENT');
   const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [displayLimit, setDisplayLimit] = useState(20);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -144,9 +146,23 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     }
   };
 
+  const filteredNotifications = useMemo(() => {
+    if (selectedCategory === 'ALL') return notifications;
+    return notifications.filter((n) => (n.category || '').toLowerCase() === selectedCategory.toLowerCase());
+  }, [notifications, selectedCategory]);
+
   const visibleNotifications = useMemo(() => {
-    return notifications.slice(0, displayLimit);
-  }, [notifications, displayLimit]);
+    return filteredNotifications.slice(0, displayLimit);
+  }, [filteredNotifications, displayLimit]);
+
+  const handleDeleteNotification = async (id: string) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    try {
+      await supabase.from('notifications').update({ is_deleted: true }).eq('id', id);
+    } catch {
+      // Local removal remains if not a DB UUID row
+    }
+  };
 
   const unreadCount = useMemo(() => {
     return notifications.filter((n) => !n.isRead && !n.read).length;
@@ -165,126 +181,57 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     const targetRef = item.entityId || item.refId;
     const entityType = item.entityType;
 
-    // If client, verify record availability & ownership before navigating
-    if (currentRole === 'CLIENT' && targetRef) {
-      try {
-        setIsActionPending(true);
-
-        if (entityType === 'REQUIREMENT' || targetRef.startsWith('REQ') || targetRef.startsWith('TR-')) {
-          const { data: reqRec } = await supabase
-            .from('requirements')
-            .select('id')
-            .eq('id', targetRef)
-            .maybeSingle();
-
-          if (!reqRec) {
-            Alert.alert(
-              'Record Unavailable',
-              'The requested transport requirement is no longer available or has been updated.'
-            );
-            setIsActionPending(false);
-            return;
-          }
-
-          setIsActionPending(false);
-          if (onNavigateToRequirement) {
-            onNavigateToRequirement(reqRec.id);
-            return;
-          }
-        } else if (entityType === 'QUOTATION' || item.category === 'quotation') {
-          const { data: reqRec } = await supabase
-            .from('requirements')
-            .select('id')
-            .eq('id', targetRef)
-            .maybeSingle();
-
-          if (!reqRec) {
-            Alert.alert(
-              'Record Unavailable',
-              'Quotations for this transport requirement are no longer available.'
-            );
-            setIsActionPending(false);
-            return;
-          }
-
-          setIsActionPending(false);
-          if (onNavigateToQuotations) {
-            onNavigateToQuotations(reqRec.id);
-            return;
-          }
-        } else if (entityType === 'BOOKING' || targetRef.startsWith('BOK') || targetRef.startsWith('BK')) {
-          const { data: bRec } = await supabase
-            .from('bookings')
-            .select('id')
-            .or(`id.eq.${targetRef},booking_number.eq.${targetRef}`)
-            .maybeSingle();
-
-          if (!bRec) {
-            Alert.alert('Record Unavailable', 'The requested booking details could not be found.');
-            setIsActionPending(false);
-            return;
-          }
-
-          setIsActionPending(false);
-          if (onNavigateToBooking) {
-            onNavigateToBooking(bRec.id);
-            return;
-          }
-        } else if (
-          entityType === 'TRIP' ||
-          targetRef.startsWith('TRP') ||
-          targetRef.startsWith('NEC') ||
-          targetRef.startsWith('SHP') ||
-          item.category === 'shipment'
-        ) {
-          const { data: tRec } = await supabase
-            .from('trips')
-            .select('id, booking_id')
-            .or(`id.eq.${targetRef},booking_id.eq.${targetRef}`)
-            .maybeSingle();
-
-          if (!tRec) {
-            Alert.alert('Record Unavailable', 'Shipment tracking information is currently unavailable.');
-            setIsActionPending(false);
-            return;
-          }
-
-          setIsActionPending(false);
-          if (onNavigateToTracking) {
-            onNavigateToTracking(tRec.booking_id || tRec.id);
-            return;
-          }
-        } else if (
-          entityType === 'DOCUMENT_REJECTED' ||
-          item.category === 'document_correction' ||
-          item.title?.toLowerCase().includes('reject') ||
-          item.subtitle?.toLowerCase().includes('reject')
-        ) {
-          setIsActionPending(false);
-          if (onNavigateToDocumentCorrection) {
-            onNavigateToDocumentCorrection();
-            return;
-          }
-        } else if (entityType === 'POD' || item.category === 'document') {
-          setIsActionPending(false);
-          if (onNavigateToPOD) {
-            onNavigateToPOD(targetRef);
-            return;
-          }
-        } else if (entityType === 'INVOICE' || item.category === 'payment') {
-          setIsActionPending(false);
-          if (onNavigateToInvoices) {
-            onNavigateToInvoices(targetRef);
-            return;
-          } else if (onNavigateToBooking) {
-            onNavigateToBooking(targetRef);
-            return;
-          }
+    // Deep-link navigation for CLIENT, VENDOR, and DRIVER
+    if (targetRef) {
+      if (entityType === 'REQUIREMENT' || targetRef.startsWith('REQ') || targetRef.startsWith('TR-')) {
+        if (onNavigateToRequirement) {
+          onNavigateToRequirement(targetRef);
+          return;
         }
-      } catch (checkErr) {
-        console.warn('[NotificationsScreen] Verification notice:', checkErr);
-      } finally {
-        setIsActionPending(false);
+      } else if (entityType === 'QUOTATION' || item.category === 'quotation') {
+        if (onNavigateToQuotations) {
+          onNavigateToQuotations(targetRef);
+          return;
+        }
+      } else if (entityType === 'BOOKING' || targetRef.startsWith('BOK') || targetRef.startsWith('BK')) {
+        if (onNavigateToBooking) {
+          onNavigateToBooking(targetRef);
+          return;
+        }
+      } else if (
+        entityType === 'TRIP' ||
+        targetRef.startsWith('TRP') ||
+        targetRef.startsWith('NEC') ||
+        targetRef.startsWith('SHP') ||
+        item.category === 'shipment'
+      ) {
+        if (onNavigateToTracking) {
+          onNavigateToTracking(targetRef);
+          return;
+        }
+      } else if (
+        entityType === 'DOCUMENT_REJECTED' ||
+        item.category === 'document_correction' ||
+        item.title?.toLowerCase().includes('reject') ||
+        item.subtitle?.toLowerCase().includes('reject')
+      ) {
+        if (onNavigateToDocumentCorrection) {
+          onNavigateToDocumentCorrection();
+          return;
+        }
+      } else if (entityType === 'POD' || item.category === 'document') {
+        if (onNavigateToPOD) {
+          onNavigateToPOD(targetRef);
+          return;
+        }
+      } else if (entityType === 'INVOICE' || item.category === 'payment') {
+        if (onNavigateToInvoices) {
+          onNavigateToInvoices(targetRef);
+          return;
+        } else if (onNavigateToBooking) {
+          onNavigateToBooking(targetRef);
+          return;
+        }
       }
     }
 
@@ -377,6 +324,36 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
             <Text style={styles.markReadText}>Mark all read</Text>
           </TouchableOpacity>
         )}
+      </View>
+
+      {/* Category Filter Bar */}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#F1F5F9' }}>
+        {[
+          { key: 'ALL', label: 'All' },
+          { key: 'booking', label: 'Bookings' },
+          { key: 'shipment', label: 'Trips' },
+          { key: 'quotation', label: 'Quotes' },
+          { key: 'payment', label: 'Payments' },
+          { key: 'document', label: 'Docs' },
+        ].map((cat) => {
+          const active = selectedCategory === cat.key;
+          return (
+            <TouchableOpacity
+              key={cat.key}
+              onPress={() => setSelectedCategory(cat.key)}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 14,
+                backgroundColor: active ? '#F15A24' : '#F1F5F9',
+              }}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: active ? '#FFFFFF' : '#475569' }}>
+                {cat.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       {/* Main Content: Unified Chronological List */}
@@ -478,7 +455,16 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
                   </View>
                 </View>
 
-                <ChevronRight size={16} color={isUnread ? '#F15A24' : '#CBD5E1'} />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <TouchableOpacity
+                    onPress={() => handleDeleteNotification(item.id)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel="Delete notification"
+                  >
+                    <Trash2 size={15} color="#94A3B8" />
+                  </TouchableOpacity>
+                  <ChevronRight size={16} color={isUnread ? '#F15A24' : '#CBD5E1'} />
+                </View>
               </TouchableOpacity>
             );
           }}

@@ -1911,44 +1911,45 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
         </div>
       )}
 
-      {/* ── Transport Requirements Hero Banner (Clean White Enterprise SaaS Header) ── */}
+      {/* ── Transport Requirements Compact Header ── */}
       <div
         style={{
           background: "#FFFFFF",
-          borderRadius: "14px",
-          padding: "24px 28px",
-          marginBottom: "20px",
+          borderRadius: "12px",
+          padding: "16px 22px",
+          marginBottom: "16px",
           position: "relative",
-          overflow: "hidden",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: "14px",
           boxShadow: "0 1px 3px rgba(17, 24, 39, 0.05)",
           border: "1px solid #E5EAF1",
         }}
       >
         {/* Content on left */}
-        <div style={{ position: "relative", zIndex: 1, display: "flex", alignItems: "center", gap: "16px", maxWidth: "60%" }}>
+        <div style={{ position: "relative", zIndex: 1, display: "flex", alignItems: "center", gap: "14px", flex: "1 1 320px" }}>
           <div
             style={{
-              width: "48px",
-              height: "48px",
+              width: "42px",
+              height: "42px",
               borderRadius: "10px",
               background: "#FFF3EC",
-              border: "1px solid #FFE8DF",
+              border: "1px solid #FED7AA",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               flexShrink: 0,
             }}
           >
-            <Package size={26} color="#F4510B" />
+            <Package size={22} color="#F05A22" />
           </div>
           <div>
-            <h1 style={{ fontSize: "24px", fontWeight: 800, color: "#111827", margin: "0 0 4px 0", letterSpacing: "-0.01em" }}>
+            <h1 style={{ fontSize: "20px", fontWeight: 800, color: "#0F172A", margin: "0 0 2px 0", letterSpacing: "-0.01em" }}>
               Transport Requirements
             </h1>
-            <p style={{ fontSize: "13.5px", color: "#64748B", margin: 0 }}>
+            <p style={{ fontSize: "13px", color: "#64748B", margin: 0 }}>
               Review client freight requirements, manage vendor sourcing and track quotation progress.
             </p>
           </div>
@@ -2115,13 +2116,13 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
         </div>
       </div>
 
-      {/* ── 4 KPI Summary Cards (Mockup Grid) ── */}
+      {/* ── 4 KPI Summary Cards ── */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
-          gap: "16px",
-          marginBottom: "20px"
+          gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+          gap: "12px",
+          marginBottom: "16px"
         }}
       >
         {[
@@ -2129,35 +2130,41 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
             id: "total",
             title: "Total Requirements",
             value: statusCounts.ALL || requirements.length,
-            icon: <FileText size={22} color="#2563EB" />,
+            icon: <FileText size={20} color="#2563EB" />,
             iconBg: "#EFF6FF",
+            activeColor: "#2563EB",
             filterTab: "ALL"
           },
           {
             id: "review",
             title: "Under Review",
             value: (statusCounts.UNDER_REVIEW || 0) + (statusCounts.NEW_REQUIREMENT || 0),
-            icon: <Clock size={22} color="#EA580C" />,
+            icon: <Clock size={20} color="#EA580C" />,
             iconBg: "#FFF7ED",
+            activeColor: "#EA580C",
             filterTab: "UNDER_REVIEW"
           },
           {
             id: "sourcing",
             title: "Awaiting Vendor Responses",
             value: (statusCounts.RFQ_SENT || 0) + (statusCounts.ASSIGNED || 0),
-            icon: <Users size={22} color="#4F46E5" />,
+            icon: <Users size={20} color="#4F46E5" />,
             iconBg: "#EEF2FF",
+            activeColor: "#4F46E5",
             filterTab: "RFQ_SENT"
           },
           {
             id: "booked",
             title: "Booked",
             value: statusCounts.BOOKED || 0,
-            icon: <CheckCircle size={22} color="#16A34A" />,
+            icon: <CheckCircle size={20} color="#16A34A" />,
             iconBg: "#F0FDF4",
+            activeColor: "#16A34A",
             filterTab: "BOOKED"
           }
-        ].map((kpi) => (
+        ].map((kpi) => {
+          const isKpiActive = statusTab === kpi.filterTab;
+          return (
           <div
             key={kpi.id}
             onClick={() => {
@@ -2166,32 +2173,22 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
             }}
             style={{
               background: "#FFFFFF",
-              borderRadius: "12px",
-              border: "1px solid #E2E8F0",
-              padding: "16px 20px",
+              borderRadius: "10px",
+              border: isKpiActive ? `2px solid ${kpi.activeColor}` : "1px solid #E2E8F0",
+              padding: "14px 16px",
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
               cursor: "pointer",
-              boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
+              boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
               transition: "all 0.15s ease"
             }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = "#CBD5E1";
-              e.currentTarget.style.transform = "translateY(-1px)";
-              e.currentTarget.style.boxShadow = "0 4px 12px rgba(0,0,0,0.06)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = "#E2E8F0";
-              e.currentTarget.style.transform = "translateY(0)";
-              e.currentTarget.style.boxShadow = "0 1px 3px rgba(0,0,0,0.05)";
-            }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
               <div
                 style={{
-                  width: "44px",
-                  height: "44px",
+                  width: "40px",
+                  height: "40px",
                   borderRadius: "10px",
                   background: kpi.iconBg,
                   display: "flex",
@@ -2206,14 +2203,15 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                 <div style={{ fontSize: "12px", fontWeight: 600, color: "#64748B", marginBottom: "2px" }}>
                   {kpi.title}
                 </div>
-                <div style={{ fontSize: "26px", fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>
+                <div style={{ fontSize: "22px", fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>
                   {kpi.value}
                 </div>
               </div>
             </div>
-            <ChevronRight size={18} color="#94A3B8" />
+            <ChevronRight size={16} color="#94A3B8" />
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* ── Status Tabs (Mockup Style with Count in Tab) ── */}
@@ -2773,7 +2771,6 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
           className="client-table req-enterprise-table"
           style={{
             width: "100%",
-            minWidth: "1080px",
             borderCollapse: "collapse",
             fontSize: "13px"
           }}
@@ -2794,8 +2791,8 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
               <th
                 onClick={() => handleSort("id")}
                 style={{
-                  padding: "12px 12px",
-                  minWidth: "165px",
+                  padding: "12px 10px",
+                  minWidth: "135px",
                   textAlign: "left",
                   color: "#64748B",
                   fontWeight: 700,
@@ -2820,8 +2817,8 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
               <th
                 onClick={() => handleSort("client_name")}
                 style={{
-                  padding: "12px 12px",
-                  minWidth: "200px",
+                  padding: "12px 10px",
+                  minWidth: "155px",
                   textAlign: "left",
                   color: "#64748B",
                   fontWeight: 700,
@@ -2843,12 +2840,12 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
               </th>
 
               {/* 4. Pickup & Delivery Locations */}
-              <th style={{ padding: "12px 12px", minWidth: "300px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11px", letterSpacing: "0.04em", textTransform: "uppercase" }}>
+              <th style={{ padding: "12px 10px", minWidth: "220px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11px", letterSpacing: "0.04em", textTransform: "uppercase" }}>
                 Pickup &amp; Delivery Locations
               </th>
 
               {/* 5. Cargo & Vehicle */}
-              <th style={{ padding: "12px 12px", minWidth: "175px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11px", letterSpacing: "0.04em", textTransform: "uppercase" }}>
+              <th style={{ padding: "12px 10px", minWidth: "145px", textAlign: "left", color: "#64748B", fontWeight: 700, fontSize: "11px", letterSpacing: "0.04em", textTransform: "uppercase" }}>
                 Cargo &amp; Vehicle
               </th>
 
@@ -2857,7 +2854,7 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                 onClick={() => handleSort("required_date")}
                 style={{
                   padding: "12px 10px",
-                  minWidth: "115px",
+                  minWidth: "100px",
                   textAlign: "left",
                   color: "#64748B",
                   fontWeight: 700,
@@ -2955,34 +2952,65 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
               ))
             ) : paginatedRequirements.length === 0 ? (
               <tr>
-                <td colSpan={9} style={{ textAlign: "center", padding: "60px 20px" }}>
-                  <Package size={44} color="#CBD5E1" style={{ marginBottom: "14px" }} />
-                  <h3 style={{ color: "#0F172A", margin: "0 0 6px", fontSize: "17px", fontWeight: 700 }}>
-                    No transport requirements found
-                  </h3>
-                  <p style={{ color: "#64748B", margin: 0, fontSize: "13.5px" }}>
-                    {searchQuery || clientFilter !== "ALL" || vehicleTypeFilter !== "ALL" || statusTab !== "ALL"
-                      ? "No records matched your active search or filter criteria. Try resetting filters."
-                      : "No client transport requirements recorded in the system yet."}
-                  </p>
-                  {(searchQuery || clientFilter !== "ALL" || vehicleTypeFilter !== "ALL" || statusTab !== "ALL") && (
-                    <button
-                      onClick={handleResetFilters}
-                      style={{
-                        marginTop: "16px",
-                        padding: "8px 16px",
-                        background: "#F45325",
-                        color: "#FFF",
-                        border: "none",
-                        borderRadius: "6px",
-                        fontSize: "13px",
-                        fontWeight: 700,
-                        cursor: "pointer"
-                      }}
-                    >
-                      Reset All Filters
-                    </button>
-                  )}
+                <td colSpan={9} style={{ padding: "64px 24px" }}>
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center" }}>
+                    <div style={{ width: 64, height: 64, borderRadius: 18, background: "#FFF7ED", border: "1px solid #FED7AA", color: "#F05A22", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 14 }}>
+                      <Package size={30} />
+                    </div>
+                    <h3 style={{ color: "#0F172A", margin: "0 0 6px", fontSize: "17px", fontWeight: 800 }}>
+                      No transport requirements found
+                    </h3>
+                    <p style={{ color: "#64748B", margin: "0 0 18px", fontSize: "13.5px", maxWidth: 440, lineHeight: 1.5 }}>
+                      {searchQuery || clientFilter !== "ALL" || vehicleTypeFilter !== "ALL" || statusTab !== "ALL"
+                        ? "No records matched your active search or filter criteria. Try resetting filters."
+                        : "No client transport requirements recorded in the system yet."}
+                    </p>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
+                      {onNavigateToCreate && (
+                        <button
+                          type="button"
+                          onClick={onNavigateToCreate}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 8,
+                            height: 40,
+                            padding: "0 20px",
+                            background: "#F05A22",
+                            color: "#FFFFFF",
+                            border: "none",
+                            borderRadius: "8px",
+                            fontSize: "13.5px",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            boxShadow: "0 2px 8px rgba(240, 90, 34, 0.25)"
+                          }}
+                        >
+                          <Plus size={16} strokeWidth={2.5} />
+                          <span>New Requirement</span>
+                        </button>
+                      )}
+                      {(searchQuery || clientFilter !== "ALL" || vehicleTypeFilter !== "ALL" || statusTab !== "ALL") && (
+                        <button
+                          type="button"
+                          onClick={handleResetFilters}
+                          style={{
+                            height: 40,
+                            padding: "0 16px",
+                            background: "#F1F5F9",
+                            color: "#334155",
+                            border: "1px solid #CBD5E1",
+                            borderRadius: "8px",
+                            fontSize: "13px",
+                            fontWeight: 700,
+                            cursor: "pointer"
+                          }}
+                        >
+                          Reset All Filters
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </td>
               </tr>
             ) : (

@@ -116,9 +116,9 @@ export const VendorDriverManagementScreen: React.FC<VendorDriverManagementScreen
         setMobile('');
         setLicenceNumber('');
         setExpiryDate('2028-12-31');
-        loadDrivers();
+        await loadDrivers();
       } else {
-        Alert.alert('Notice', 'Could not register driver. Please verify details and retry.');
+        Alert.alert('Notice', res.error || 'Could not register driver. Please verify details and retry.');
       }
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Could not add driver.');

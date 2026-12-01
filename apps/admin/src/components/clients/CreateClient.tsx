@@ -76,9 +76,6 @@ interface FormData {
   department: string;
   email: string;
   mobile: string;
-
-  // 5. Credit & Payment Terms
-  credit_window_days: string;
 }
 
 const INITIAL_FORM: FormData = {
@@ -97,22 +94,15 @@ const INITIAL_FORM: FormData = {
   department: "Logistics",
   email: "",
   mobile: "",
-  credit_window_days: "30",
 };
 
 const CLIENT_TYPES = [
   "Private Limited",
   "Public Limited",
   "Partnership",
-  "Proprietorship",
+  "Sole Proprietorship",
   "LLP",
-  "Manufacturer",
-  "Trader",
-  "Distributor",
-  "Exporter",
-  "Importer",
-  "Government",
-  "Other",
+  "MSME / PSU",
 ];
 
 const INDUSTRY_TYPES = [
@@ -354,6 +344,7 @@ export const CreateClient: React.FC<CreateClientProps> = ({ onBack, onCreated, d
 
   const section3Complete = Boolean(
     form.contact_name.trim().length >= 2 &&
+    form.department.trim().length >= 2 &&
     form.email.trim().includes("@") &&
     form.mobile.trim().length === 10
   );
@@ -368,12 +359,6 @@ export const CreateClient: React.FC<CreateClientProps> = ({ onBack, onCreated, d
       return true; // Client upload is deferred
     });
   }, [docResponsibilities, docFiles]);
-
-  const section5Complete = Boolean(
-    form.credit_window_days &&
-    !isNaN(Number(form.credit_window_days)) &&
-    Number(form.credit_window_days) >= 0
-  );
 
   const updateField = (key: keyof FormData, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -525,9 +510,18 @@ export const CreateClient: React.FC<CreateClientProps> = ({ onBack, onCreated, d
       newErrors.pincode = "PIN code must be exactly 6 digits";
     }
 
+    // 1. Company Info + Designation
+    if (!form.designation.trim()) {
+      newErrors.designation = "Designation of person in company is required";
+    }
+
     // 3. Primary Contact Person
     if (!form.contact_name.trim()) {
       newErrors.contact_name = "Contact person name is required";
+    }
+
+    if (!form.department.trim() || form.department.trim().length < 2) {
+      newErrors.department = "Department is required";
     }
 
     const emailClean = form.email.trim();
@@ -553,16 +547,6 @@ export const CreateClient: React.FC<CreateClientProps> = ({ onBack, onCreated, d
       setGlobalError(
         `Please attach local files for: ${missingAdminUploads.map((d) => d.label).join(", ")} or switch them to "Client Upload".`
       );
-    }
-
-    // 5. Payment Terms
-    if (
-      !form.credit_window_days ||
-      isNaN(Number(form.credit_window_days)) ||
-      Number(form.credit_window_days) < 0 ||
-      Number(form.credit_window_days) > 180
-    ) {
-      newErrors.credit_window_days = "Enter a valid credit period between 0 and 180 days";
     }
 
     setErrors(newErrors);
@@ -964,18 +948,11 @@ export const CreateClient: React.FC<CreateClientProps> = ({ onBack, onCreated, d
           </div>
           <span className="stepper-title">Compliance Docs</span>
         </div>
-
-        <div className={`stepper-step ${section5Complete ? "completed" : section4Complete ? "active" : ""}`}>
-          <div className="stepper-circle">
-            {section5Complete ? <Check size={16} /> : "5"}
-          </div>
-          <span className="stepper-title">Credit Terms</span>
-        </div>
       </div>
 
       {/* ── 2. Two-Column Responsive Layout ── */}
       <form onSubmit={handleSaveAndProvision} className="create-client-layout" noValidate>
-        {/* LEFT COLUMN: 5 Numbered Form Section Cards */}
+        {/* LEFT COLUMN: 4 Numbered Form Section Cards */}
         <div className="create-form-column">
           {/* ================================================================
               SECTION 1: COMPANY INFORMATION
@@ -1089,8 +1066,8 @@ export const CreateClient: React.FC<CreateClientProps> = ({ onBack, onCreated, d
                 )}
               </div>
 
-              {/* Row 3: Industry Type */}
-              <div className="form-field-unit" style={{ gridColumn: "span 2" }}>
+              {/* Row 3, Col 1: Industry Type */}
+              <div className="form-field-unit">
                 <label className="form-field-label" htmlFor="select-industry-type">
                   <span>Industry Type <span style={{ color: "#94A3B8", fontWeight: 500 }}>(Optional)</span></span>
                 </label>
@@ -1105,6 +1082,28 @@ export const CreateClient: React.FC<CreateClientProps> = ({ onBack, onCreated, d
                     <option key={ind} value={ind}>{ind}</option>
                   ))}
                 </select>
+              </div>
+
+              {/* Row 3, Col 2: Designation of Person in Client Company */}
+              <div className="form-field-unit">
+                <label className="form-field-label" htmlFor="input-step1-designation">
+                  <span>Designation of Person in Company <span className="req">*</span></span>
+                </label>
+                <input
+                  type="text"
+                  id="input-step1-designation"
+                  className="form-text-input"
+                  placeholder="e.g. Logistics Head / Supply Chain Manager"
+                  value={form.designation}
+                  onChange={(e) => updateField("designation", e.target.value)}
+                  style={errors.designation ? { borderColor: "#DC2626" } : {}}
+                  required
+                />
+                {errors.designation && (
+                  <span className="form-field-error">
+                    <AlertCircle size={12} /> {errors.designation}
+                  </span>
+                )}
               </div>
             </div>
           </section>
@@ -1295,39 +1294,51 @@ export const CreateClient: React.FC<CreateClientProps> = ({ onBack, onCreated, d
                 )}
               </div>
 
-              {/* Row 1, Col 2: Designation */}
-              <div className="form-field-unit">
-                <label className="form-field-label" htmlFor="input-designation">
-                  <span>Designation <span style={{ color: "#94A3B8", fontWeight: 500 }}>(Optional)</span></span>
-                </label>
-                <input
-                  type="text"
-                  id="input-designation"
-                  className="form-text-input"
-                  placeholder="e.g. Logistics Head / Supply Chain Manager"
-                  value={form.designation}
-                  onChange={(e) => updateField("designation", e.target.value)}
-                />
-              </div>
-
               {/* Department */}
               <div className="form-field-unit">
                 <label className="form-field-label" htmlFor="input-department">
-                  <span>Department <span style={{ color: "#94A3B8", fontWeight: 500 }}>(Optional)</span></span>
+                  <span>Department <span className="req">*</span></span>
                 </label>
                 <select
                   id="input-department"
-                  className="form-text-input"
-                  value={form.department}
-                  onChange={(e) => updateField("department", e.target.value)}
+                  className="form-select-input"
+                  value={
+                    ["Logistics", "Supply Chain", "Procurement", "Operations", "Dispatch"].includes(form.department)
+                      ? form.department
+                      : "__CUSTOM__"
+                  }
+                  onChange={(e) => {
+                    if (e.target.value === "__CUSTOM__") {
+                      updateField("department", "");
+                    } else {
+                      updateField("department", e.target.value);
+                    }
+                  }}
+                  style={errors.department ? { borderColor: "#DC2626" } : {}}
+                  required
                 >
                   <option value="Logistics">Logistics</option>
                   <option value="Supply Chain">Supply Chain</option>
                   <option value="Procurement">Procurement</option>
                   <option value="Operations">Operations</option>
                   <option value="Dispatch">Dispatch</option>
-                  <option value="Corporate Management">Corporate Management</option>
+                  <option value="__CUSTOM__">+ Other / Custom</option>
                 </select>
+                {!["Logistics", "Supply Chain", "Procurement", "Operations", "Dispatch"].includes(form.department) && (
+                  <input
+                    type="text"
+                    className="form-text-input"
+                    style={{ marginTop: 8, ...(errors.department ? { borderColor: "#DC2626" } : {}) }}
+                    placeholder="Enter custom department (e.g. Plant Logistics)"
+                    value={form.department}
+                    onChange={(e) => updateField("department", e.target.value)}
+                  />
+                )}
+                {errors.department && (
+                  <span className="form-field-error">
+                    <AlertCircle size={12} /> {errors.department}
+                  </span>
+                )}
               </div>
 
               {/* Row 2, Col 1: Official Email Address */}
@@ -1531,53 +1542,6 @@ export const CreateClient: React.FC<CreateClientProps> = ({ onBack, onCreated, d
                   </div>
                 );
               })}
-            </div>
-          </section>
-
-          {/* ================================================================
-              SECTION 5: CREDIT & PAYMENT TERMS
-              ================================================================ */}
-          <section className="create-section-card" aria-labelledby="section-payment-terms">
-            <div className="create-section-header">
-              <div className="step-num-circle">5</div>
-              <div>
-                <h2 id="section-payment-terms" className="create-section-title">
-                  Credit & Payment Terms
-                </h2>
-                <p className="create-section-subtitle">
-                  Configure commercial credit period and billing terms for this account.
-                </p>
-              </div>
-            </div>
-
-            <div style={{ maxWidth: 380 }}>
-              <div className="form-field-unit">
-                <label className="form-field-label" htmlFor="input-credit-terms">
-                  <span>Credit Terms / Payment Window (Days) <span className="req">*</span></span>
-                </label>
-                <div className="form-input-with-icon">
-                  <Calendar size={16} className="input-icon" />
-                  <input
-                    type="number"
-                    id="input-credit-terms"
-                    className="form-text-input"
-                    min="0"
-                    max="180"
-                    value={form.credit_window_days}
-                    onChange={(e) => updateField("credit_window_days", e.target.value)}
-                    style={errors.credit_window_days ? { borderColor: "#DC2626" } : {}}
-                    required
-                  />
-                </div>
-                <div className="form-field-hint">
-                  Number of days allowed for client invoice settlement. Standard window is 30 days.
-                </div>
-                {errors.credit_window_days && (
-                  <span className="form-field-error">
-                    <AlertCircle size={12} /> {errors.credit_window_days}
-                  </span>
-                )}
-              </div>
             </div>
           </section>
         </div>

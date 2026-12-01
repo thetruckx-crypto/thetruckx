@@ -1,21 +1,38 @@
 /**
- * Push Notification & Device Token Registry Service
- * Integrates with Expo Push API to dispatch real notifications to iOS and Android devices
- * Stores token registrations in server/data/device_tokens.json
+ * Centralized FCM Push Notification & Device Token Registry Service
+ * Uses Firebase Cloud Messaging (FCM HTTP v1 via firebase-admin) ONLY.
+ * Persists device tokens, notifications, and delivery logs to Supabase with local file fallback.
  */
 
 import fs from 'fs';
 import path from 'path';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
+import { supabase } from '../supabase';
+
+export type NotificationRole = 'CLIENT' | 'VENDOR' | 'DRIVER' | 'ADMIN';
 
 export interface DeviceTokenRecord {
   pushToken: string;
   userId?: string;
-  role?: 'CLIENT' | 'VENDOR' | 'DRIVER' | 'ADMIN';
+  role?: NotificationRole;
   platform?: 'android' | 'ios' | 'web';
   registeredAt: string;
   lastActiveAt: string;
+}
+
+export interface RoleNotificationPayload {
+  userId: string;
+  role: NotificationRole;
+  title: string;
+  message: string;
+  notificationType: string;
+  category?: string;
+  entityType?: string;
+  entityId?: string;
+  deepLink?: string;
+  eventKey?: string;
+  data?: Record<string, any>;
 }
 
 const TOKENS_FILE = path.join(__dirname, '..', '..', 'data', 'device_tokens.json');
@@ -56,7 +73,7 @@ export class NotificationService {
         const parsed = JSON.parse(raw);
         this.tokens = Array.isArray(parsed) ? parsed : [];
       }
-    } catch (e) {
+    } catch {
       this.tokens = [];
     }
     this.initialized = true;
@@ -74,10 +91,12 @@ export class NotificationService {
     }
   }
 
-  private static isFakeToken(token: string): boolean {
+  private static isFakeOrNonFcmToken(token: string): boolean {
     const t = token.trim();
     return (
       !t ||
+      t.startsWith('ExponentPushToken') ||
+      t.startsWith('ExpoPushToken') ||
       t.startsWith('mock_') ||
       t.startsWith('fcm_device_') ||
       t.startsWith('fcm_client_demo_') ||
@@ -88,14 +107,14 @@ export class NotificationService {
   }
 
   /**
-   * Register or update a real device push token
+   * Register or update a real FCM device push token (supports multiple devices per user)
    */
-  static registerToken(data: {
+  static async registerToken(data: {
     pushToken: string;
     userId?: string;
-    role?: 'CLIENT' | 'VENDOR' | 'DRIVER' | 'ADMIN';
+    role?: NotificationRole;
     platform?: 'android' | 'ios' | 'web';
-  }): { success: boolean; registered: boolean } {
+  }): Promise<{ success: boolean; registered: boolean }> {
     this.init();
 
     if (!data.pushToken || typeof data.pushToken !== 'string') {
@@ -103,12 +122,11 @@ export class NotificationService {
     }
 
     const trimmedToken = data.pushToken.trim();
-    if (this.isFakeToken(trimmedToken)) {
+    if (this.isFakeOrNonFcmToken(trimmedToken)) {
       return { success: false, registered: false };
     }
 
     const existingIndex = this.tokens.findIndex((t) => t.pushToken === trimmedToken);
-
     const now = new Date().toISOString();
 
     if (existingIndex >= 0) {
@@ -131,27 +149,56 @@ export class NotificationService {
     }
 
     this.persist();
+
+    // Sync to Supabase user_device_tokens table if available
+    if (data.userId && data.role) {
+      try {
+        await supabase.from('user_device_tokens').upsert(
+          {
+            user_id: String(data.userId),
+            user_role: data.role,
+            push_token: trimmedToken,
+            platform: data.platform || 'android',
+            is_active: true,
+            last_active_at: now,
+          },
+          { onConflict: 'push_token' }
+        );
+      } catch {
+        // Table may not be migrated yet; local registry remains active
+      }
+    }
+
     return { success: true, registered: true };
   }
 
   /**
-   * Remove an invalid or expired device token
+   * Remove or deactivate an invalid, expired, or logged-out device token
    */
-  static removeToken(pushToken: string): void {
+  static async removeToken(pushToken: string): Promise<void> {
     this.init();
     const prevLen = this.tokens.length;
     this.tokens = this.tokens.filter((t) => t.pushToken !== pushToken);
     if (this.tokens.length !== prevLen) {
       this.persist();
     }
+
+    try {
+      await supabase
+        .from('user_device_tokens')
+        .update({ is_active: false, last_active_at: new Date().toISOString() })
+        .eq('push_token', pushToken);
+    } catch {
+      // Ignore if table not present
+    }
   }
 
   /**
-   * Retrieve active real tokens for a specific user ID or role
+   * Retrieve active real FCM tokens for a specific user ID and/or role (supports multiple devices)
    */
   static getTokens(filter?: { userId?: string; role?: string }): string[] {
     this.init();
-    let matches = this.tokens.filter((t) => !this.isFakeToken(t.pushToken));
+    let matches = this.tokens.filter((t) => !this.isFakeOrNonFcmToken(t.pushToken));
 
     if (filter?.userId) {
       matches = matches.filter((t) => t.userId === filter.userId);
@@ -160,70 +207,177 @@ export class NotificationService {
       matches = matches.filter((t) => t.role === filter.role);
     }
 
-    return matches.map((t) => t.pushToken);
+    return Array.from(new Set(matches.map((t) => t.pushToken)));
   }
 
   /**
-   * Dispatch push notifications via Expo Push API
-   * Supports both single token or array of tokens
+   * Retrieve active real FCM tokens from Supabase + local cache
    */
-  static async sendExpoPush(payload: {
-    to: string | string[];
-    title: string;
-    body: string;
-    data?: Record<string, any>;
-    sound?: 'default' | null;
-    channelId?: string;
-  }): Promise<{ success: boolean; dispatchedCount: number; tickets: any[] }> {
-    const rawTokens = Array.isArray(payload.to) ? payload.to : [payload.to];
-    // Filter to valid tokens
-    const validTokens = rawTokens.filter((token) => Boolean(token && token.trim()));
-
-    if (validTokens.length === 0) {
-      return { success: false, dispatchedCount: 0, tickets: [] };
-    }
-
-    const messages = validTokens.map((token) => ({
-      to: token,
-      sound: payload.sound || 'default',
-      title: payload.title,
-      body: payload.body,
-      data: payload.data || {},
-      channelId: payload.channelId || 'default',
-    }));
-
+  static async getTokensAsync(filter?: { userId?: string; role?: string }): Promise<string[]> {
+    const localTokens = this.getTokens(filter);
     try {
-      const response = await fetch('https://exp.host/--/api/v2/push/send', {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Accept-encoding': 'gzip, deflate',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(messages),
-      });
+      let query = supabase
+        .from('user_device_tokens')
+        .select('push_token')
+        .eq('is_active', true);
 
-      const result = (await response.json()) as any;
-      console.log(`[NotificationService] Dispatched ${validTokens.length} push notification(s):`, result);
+      if (filter?.userId) {
+        query = query.eq('user_id', filter.userId);
+      }
+      if (filter?.role) {
+        query = query.eq('user_role', filter.role);
+      }
 
-      return {
-        success: response.ok,
-        dispatchedCount: validTokens.length,
-        tickets: result?.data || [],
-      };
-    } catch (err: any) {
-      console.error('[NotificationService] Expo push API dispatch error:', err.message);
-      return {
-        success: false,
-        dispatchedCount: 0,
-        tickets: [{ status: 'error', message: err.message }],
-      };
+      const { data } = await query;
+      const dbTokens = (data || [])
+        .map((r: any) => r.push_token)
+        .filter((t: string) => Boolean(t && !this.isFakeOrNonFcmToken(t)));
+
+      return Array.from(new Set([...localTokens, ...dbTokens]));
+    } catch {
+      return localTokens;
     }
   }
 
   /**
-   * Unified Push Notification Dispatcher
-   * Routes tokens between Expo Push API and Firebase Cloud Messaging (FCM)
+   * Record delivery attempt to notification_delivery_logs
+   */
+  private static async logDelivery(entry: {
+    notificationId?: string | null;
+    userId?: string;
+    userRole?: string;
+    deviceTokenSnippet?: string;
+    status: 'SENT' | 'FAILED' | 'SKIPPED_NO_TOKEN' | 'SUPPRESSED_DUPLICATE' | 'TOKEN_INVALIDATED';
+    fcmMessageId?: string;
+    errorCode?: string;
+    errorMessage?: string;
+  }): Promise<void> {
+    try {
+      await supabase.from('notification_delivery_logs').insert([
+        {
+          notification_id: entry.notificationId || null,
+          user_id: entry.userId || null,
+          user_role: entry.userRole || null,
+          device_token_snippet: entry.deviceTokenSnippet || null,
+          status: entry.status,
+          fcm_message_id: entry.fcmMessageId || null,
+          error_code: entry.errorCode || null,
+          error_message: entry.errorMessage || null,
+        },
+      ]);
+    } catch {
+      // Non-fatal if migration hasn't been applied yet
+    }
+  }
+
+  /**
+   * Centralized business-event notification dispatcher:
+   * 1. Deduplicates within cooldown window
+   * 2. Persists real notification into Supabase `notifications`
+   * 3. Dispatches FCM push to all active devices for the target user & role
+   * 4. Logs delivery results & cleans up invalid tokens
+   */
+  static async dispatchRoleNotification(payload: RoleNotificationPayload): Promise<{
+    success: boolean;
+    notificationId?: string;
+    dispatchedCount: number;
+  }> {
+    const eventSignature = payload.eventKey || `${payload.role}:${payload.userId}:${payload.notificationType}:${payload.entityId || payload.title}`;
+    const now = Date.now();
+    const lastSent = this.recentDispatches.get(eventSignature);
+    if (lastSent && now - lastSent < this.DEDUP_WINDOW_MS) {
+      await this.logDelivery({
+        userId: payload.userId,
+        userRole: payload.role,
+        status: 'SUPPRESSED_DUPLICATE',
+        errorMessage: `Duplicate suppressed for ${eventSignature}`,
+      });
+      return { success: true, dispatchedCount: 0 };
+    }
+    this.recentDispatches.set(eventSignature, now);
+
+    // Persist notification record in Supabase
+    let notificationId: string | undefined;
+    try {
+      const { data: inserted } = await supabase
+        .from('notifications')
+        .insert([
+          {
+            user_id: String(payload.userId),
+            user_role: payload.role,
+            title: payload.title,
+            message: payload.message,
+            notification_type: payload.notificationType,
+            category: payload.category || 'general',
+            related_entity_type: payload.entityType || null,
+            related_entity_id: payload.entityId || null,
+            deep_link: payload.deepLink || null,
+            event_key: eventSignature,
+            is_read: false,
+            delivery_status: 'PENDING',
+            metadata: payload.data || {},
+          },
+        ])
+        .select('id')
+        .single();
+      notificationId = inserted?.id;
+    } catch {
+      // Continue dispatching FCM even if table isn't migrated yet
+    }
+
+    const tokens = await this.getTokensAsync({ userId: payload.userId, role: payload.role });
+    if (tokens.length === 0) {
+      await this.logDelivery({
+        notificationId,
+        userId: payload.userId,
+        userRole: payload.role,
+        status: 'SKIPPED_NO_TOKEN',
+        errorMessage: 'No active FCM device tokens registered for recipient',
+      });
+      return { success: false, notificationId, dispatchedCount: 0 };
+    }
+
+    const pushRes = await this.sendPush({
+      to: tokens,
+      title: payload.title,
+      body: payload.message,
+      data: {
+        ...(payload.data || {}),
+        notificationId: notificationId || '',
+        notificationType: payload.notificationType,
+        role: payload.role,
+        entityType: payload.entityType || '',
+        entityId: payload.entityId || '',
+        deepLink: payload.deepLink || '',
+        eventId: eventSignature,
+      },
+      notificationId,
+      userId: payload.userId,
+      userRole: payload.role,
+    });
+
+    if (notificationId) {
+      try {
+        await supabase
+          .from('notifications')
+          .update({
+            delivery_status: pushRes.dispatchedCount > 0 ? 'DELIVERED' : 'FAILED',
+          })
+          .eq('id', notificationId);
+      } catch {
+        // Ignore if table not migrated
+      }
+    }
+
+    return {
+      success: pushRes.dispatchedCount > 0,
+      notificationId,
+      dispatchedCount: pushRes.dispatchedCount,
+    };
+  }
+
+  /**
+   * FCM-only Push Notification Dispatcher (Firebase Cloud Messaging HTTP v1)
    */
   static async sendPush(payload: {
     to: string | string[];
@@ -232,16 +386,18 @@ export class NotificationService {
     data?: Record<string, any>;
     sound?: 'default' | null;
     channelId?: string;
+    notificationId?: string;
+    userId?: string;
+    userRole?: string;
   }): Promise<{ success: boolean; dispatchedCount: number; tickets: any[] }> {
     const rawTokens = Array.isArray(payload.to) ? payload.to : [payload.to];
-    const validTokens = rawTokens.filter((token) => Boolean(token && token.trim()));
+    const validTokens = rawTokens.filter((token) => Boolean(token && !this.isFakeOrNonFcmToken(token)));
 
     if (validTokens.length === 0) {
       return { success: false, dispatchedCount: 0, tickets: [] };
     }
 
     const now = Date.now();
-    // Prune stale deduplication entries periodically
     if (this.recentDispatches.size > 500) {
       for (const [key, timestamp] of this.recentDispatches.entries()) {
         if (now - timestamp > 300000) {
@@ -250,7 +406,6 @@ export class NotificationService {
       }
     }
 
-    // Filter out duplicate dispatches for the same recipient & event within cooldown window
     const nonDuplicateTokens = validTokens.filter((token) => {
       const eventKey =
         payload.data?.eventId ||
@@ -261,9 +416,6 @@ export class NotificationService {
       const dispatchSignature = `${token}:${eventKey}`;
       const lastDispatch = this.recentDispatches.get(dispatchSignature);
       if (lastDispatch && now - lastDispatch < this.DEDUP_WINDOW_MS) {
-        console.log(
-          `[NotificationService] Suppressed duplicate push for token ${token.substring(0, 15)}... event: "${eventKey}"`
-        );
         return false;
       }
       this.recentDispatches.set(dispatchSignature, now);
@@ -271,111 +423,111 @@ export class NotificationService {
     });
 
     if (nonDuplicateTokens.length === 0) {
-      console.log(
-        '[NotificationService] All recipients already notified for this event within cooldown window. Suppressing duplicate dispatch.'
-      );
       return {
         success: true,
         dispatchedCount: 0,
-        tickets: [
-          {
-            status: 'suppressed_duplicate',
-            message: 'Notification already dispatched to recipient for this event.',
-          },
-        ],
+        tickets: [{ status: 'suppressed_duplicate', message: 'Duplicate push suppressed within cooldown window.' }],
       };
     }
 
-    const expoTokens = nonDuplicateTokens.filter((t) => t.startsWith('ExponentPushToken') || t.startsWith('ExpoPushToken'));
-    const fcmTokens = nonDuplicateTokens.filter((t) => !t.startsWith('ExponentPushToken') && !t.startsWith('ExpoPushToken'));
-
     const allTickets: any[] = [];
     let totalDispatched = 0;
+    const hasAdmin = initFirebaseAdmin();
 
-    // 1. Dispatch Expo push tokens if any
-    if (expoTokens.length > 0) {
-      const expoRes = await this.sendExpoPush({
-        ...payload,
-        to: expoTokens,
-      });
-      totalDispatched += expoRes.dispatchedCount;
-      allTickets.push(...expoRes.tickets);
-    }
+    for (const token of nonDuplicateTokens) {
+      const tokenSnippet = token.substring(0, 15) + '...';
 
-    // 2. Dispatch FCM push tokens (Web & Native Android)
-    if (fcmTokens.length > 0) {
-      const hasAdmin = initFirebaseAdmin();
+      if (!hasAdmin) {
+        await this.logDelivery({
+          notificationId: payload.notificationId,
+          userId: payload.userId,
+          userRole: payload.userRole || payload.data?.role,
+          deviceTokenSnippet: tokenSnippet,
+          status: 'FAILED',
+          errorCode: 'FIREBASE_ADMIN_NOT_INITIALIZED',
+          errorMessage: 'Firebase Admin SDK not initialized (missing service-account.json)',
+        });
+        allTickets.push({
+          status: 'error',
+          platform: 'fcm_v1',
+          tokenSnippet,
+          message: 'Firebase Admin SDK not initialized',
+        });
+        continue;
+      }
 
-      for (const token of fcmTokens) {
-        console.log(`[NotificationService] FCM Push targeted token: ${token.substring(0, 18)}... | "${payload.title}"`);
-        
-        let sentWithAdmin = false;
-        if (hasAdmin && !token.startsWith('mock_') && !token.startsWith('fcm_device_')) {
-          try {
-            const message = {
-              token: token,
-              notification: {
-                title: payload.title,
-                body: payload.body,
-              },
-              android: {
-                priority: 'high' as const,
-                notification: {
-                  icon: payload.data?.icon || 'notification_icon',
-                  color: '#FA5700',
-                  sound: payload.sound || 'default',
-                  channelId:
-                    payload.channelId ||
-                    (String(payload.data?.role || '').toUpperCase() === 'CLIENT'
-                      ? 'thetruckx_client_alerts'
-                      : String(payload.data?.role || '').toUpperCase() === 'VENDOR'
-                      ? 'thetruckx_vendor_alerts'
-                      : String(payload.data?.role || '').toUpperCase() === 'DRIVER'
+      try {
+        const message = {
+          token,
+          notification: {
+            title: payload.title,
+            body: payload.body,
+          },
+          android: {
+            priority: 'high' as const,
+            notification: {
+              icon: payload.data?.icon || 'notification_icon',
+              color: '#FA5700',
+              sound: payload.sound || 'default',
+              channelId:
+                payload.channelId ||
+                (String(payload.data?.role || '').toUpperCase() === 'CLIENT'
+                  ? 'thetruckx_client_alerts'
+                  : String(payload.data?.role || '').toUpperCase() === 'VENDOR'
+                    ? 'thetruckx_vendor_alerts'
+                    : String(payload.data?.role || '').toUpperCase() === 'DRIVER'
                       ? 'thetruckx_driver_alerts'
                       : 'thetruckx_alerts'),
-                },
-              },
-              data: Object.fromEntries(
-                Object.entries(payload.data || {}).map(([k, v]) => [k, String(v)])
-              ),
-            };
+            },
+          },
+          data: Object.fromEntries(
+            Object.entries(payload.data || {}).map(([k, v]) => [k, String(v)])
+          ),
+        };
 
-            const response = await getMessaging().send(message as any);
-            console.log('[NotificationService] Firebase Admin successfully dispatched push message ID:', response);
-            allTickets.push({
-              status: 'ok',
-              id: response,
-              platform: 'fcm_v1',
-              tokenSnippet: token.substring(0, 15) + '...',
-              icon: payload.data?.icon || 'notification_icon',
-              message: 'FCM HTTP v1 push dispatched successfully',
-            });
-            totalDispatched++;
-            sentWithAdmin = true;
-          } catch (fcmErr: any) {
-            const errCode = fcmErr?.code || fcmErr?.errorInfo?.code || '';
-            console.error('[NotificationService] Firebase Admin send error:', errCode, fcmErr?.message);
-            if (
-              errCode === 'messaging/registration-token-not-registered' ||
-              errCode === 'messaging/invalid-registration-token'
-            ) {
-              this.removeToken(token);
-            }
-            allTickets.push({
-              status: 'error',
-              platform: 'fcm_v1',
-              tokenSnippet: token.substring(0, 15) + '...',
-              message: fcmErr?.message || 'FCM dispatch failed',
-            });
-          }
-        } else {
-          allTickets.push({
-            status: 'error',
-            platform: 'fcm_v1',
-            tokenSnippet: token.substring(0, 15) + '...',
-            message: hasAdmin ? 'Invalid/non-FCM token rejected' : 'Firebase Admin SDK not initialized',
-          });
+        const response = await getMessaging().send(message as any);
+        await this.logDelivery({
+          notificationId: payload.notificationId,
+          userId: payload.userId,
+          userRole: payload.userRole || payload.data?.role,
+          deviceTokenSnippet: tokenSnippet,
+          status: 'SENT',
+          fcmMessageId: response,
+        });
+        allTickets.push({
+          status: 'ok',
+          id: response,
+          platform: 'fcm_v1',
+          tokenSnippet,
+          message: 'FCM HTTP v1 push dispatched successfully',
+        });
+        totalDispatched++;
+      } catch (fcmErr: any) {
+        const errCode = fcmErr?.code || fcmErr?.errorInfo?.code || '';
+        const isInvalidToken =
+          errCode === 'messaging/registration-token-not-registered' ||
+          errCode === 'messaging/invalid-registration-token';
+
+        if (isInvalidToken) {
+          await this.removeToken(token);
         }
+
+        await this.logDelivery({
+          notificationId: payload.notificationId,
+          userId: payload.userId,
+          userRole: payload.userRole || payload.data?.role,
+          deviceTokenSnippet: tokenSnippet,
+          status: isInvalidToken ? 'TOKEN_INVALIDATED' : 'FAILED',
+          errorCode: errCode || 'FCM_SEND_ERROR',
+          errorMessage: fcmErr?.message || 'FCM dispatch failed',
+        });
+
+        allTickets.push({
+          status: 'error',
+          platform: 'fcm_v1',
+          tokenSnippet,
+          message: fcmErr?.message || 'FCM dispatch failed',
+        });
       }
     }
 

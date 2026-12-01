@@ -121,7 +121,61 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   // Real Data Lists
   const [activeTrips, setActiveTrips] = useState<TripItem[]>([]);
   const [recentActivities, setRecentActivities] = useState<ActivityItem[]>([]);
+  const [allActivities, setAllActivities] = useState<ActivityItem[]>([]);
   const [upcomingDeadlines, setUpcomingDeadlines] = useState<DeadlineItem[]>([]);
+  const [allDeadlines, setAllDeadlines] = useState<DeadlineItem[]>([]);
+
+  const [fullListView, setFullListView] = useState<'activities' | 'deadlines' | null>(null);
+  const [fullListSearch, setFullListSearch] = useState('');
+
+  const getClearedIds = (storageKey: string): Set<string> => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      return raw ? new Set(JSON.parse(raw)) : new Set();
+    } catch {
+      return new Set();
+    }
+  };
+
+  const markItemCleared = (storageKey: string, id: string) => {
+    const next = getClearedIds(storageKey);
+    next.add(id);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(Array.from(next).slice(-300)));
+    } catch { }
+    return next;
+  };
+
+  const handleOpenActivity = (activity: ActivityItem) => {
+    markItemCleared('truckx_cleared_activities_v1', activity.id);
+    setAllActivities(prev => prev.filter(a => a.id !== activity.id));
+    setRecentActivities(prev => prev.filter(a => a.id !== activity.id));
+    setFullListView(null);
+    onNavigateSection(activity.nav);
+  };
+
+  const handleClearAllActivities = () => {
+    const next = getClearedIds('truckx_cleared_activities_v1');
+    allActivities.forEach(a => next.add(a.id));
+    try {
+      localStorage.setItem('truckx_cleared_activities_v1', JSON.stringify(Array.from(next).slice(-300)));
+    } catch { }
+    setAllActivities([]);
+    setRecentActivities([]);
+    showToast('All completed activities cleared.');
+  };
+
+  const handleOpenDeadline = (deadline: DeadlineItem) => {
+    setFullListView(null);
+    onNavigateSection(deadline.nav);
+  };
+
+  const handleClearDeadline = (id: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    markItemCleared('truckx_cleared_deadlines_v1', id);
+    setAllDeadlines(prev => prev.filter(d => d.id !== id));
+    setUpcomingDeadlines(prev => prev.filter(d => d.id !== id));
+  };
 
 
 
@@ -147,7 +201,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       let vendorsQuery = supabase.from('vendor_companies').select('id, vendor_name, status, created_at');
       let driversQuery = supabase.from('drivers').select('id, status, full_name, licence_expiry_date, verification_status, created_at');
       let docsQuery = supabase.from('documents').select('id, verification_status, category, document_type, validity_expiry_date, created_at');
-      let auditLogsQuery = supabase.from('auth_audit_log').select('id, event_type, details, event_details, created_at, role, user_type').order('created_at', { ascending: false }).limit(15);
+      let auditLogsQuery = supabase.from('auth_audit_log').select('id, event_type, details, event_details, created_at, role, user_type').order('created_at', { ascending: false }).limit(50);
 
       if (!isAllTime) {
         reqsQuery = reqsQuery.gte('created_at', startIso).lte('created_at', endIso);
@@ -196,8 +250,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       const formattedRevenue = totalRevenue >= 10000000
         ? `₹${(totalRevenue / 10000000).toFixed(2)}Cr`
         : totalRevenue >= 100000
-        ? `₹${(totalRevenue / 100000).toFixed(1)}L`
-        : `₹${totalRevenue.toLocaleString('en-IN')}`;
+          ? `₹${(totalRevenue / 100000).toFixed(1)}L`
+          : `₹${totalRevenue.toLocaleString('en-IN')}`;
 
       const pendingClients = clients.filter(c => ['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(c.status)).length;
       const pendingVendors = vendors.filter(v => ['PENDING', 'PENDING_APPROVAL', 'SUBMITTED'].includes(v.status)).length;
@@ -285,7 +339,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           iconColor = 'navy';
           title = `Document Verified (${log.details?.documentType || 'KYC'})`;
           subtitle = log.details?.fileName || 'Compliance verified';
-          nav = 'documents';
+          const docType = String(log.details?.documentType || '').toUpperCase();
+          nav = ['EWAY_BILL', 'DIGITAL_LR', 'TRIP'].includes(docType) ? 'documents' : 'vendors/document-approvals';
         } else if (log.event_type?.includes('QUOTE') || log.event_type?.includes('BOOKING')) {
           icon = 'payment';
           iconColor = 'green';
@@ -339,15 +394,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         });
       });
 
-      // Deduplicate activities and take top 6
-      const uniqueActivities = activities.slice(0, 6);
-      setRecentActivities(uniqueActivities);
+      const clearedActIds = getClearedIds('truckx_cleared_activities_v1');
+      const activeActivities = activities.filter(a => !clearedActIds.has(a.id));
+      setAllActivities(activeActivities);
+      setRecentActivities(activeActivities.slice(0, 6));
 
-      // Build real deadlines and pending actions
+      // Build real deadlines and pending actions (auto-clears when DB status is approved/completed)
       const deadlines: DeadlineItem[] = [];
 
       requirements.forEach(r => {
-        if (['UNDER_REVIEW', 'NEW_REQUIREMENT', 'PENDING'].includes(r.status)) {
+        const rStatus = String(r.status || '').toUpperCase();
+        if (['UNDER_REVIEW', 'NEW_REQUIREMENT', 'PENDING'].includes(rStatus)) {
           deadlines.push({
             id: `req-${r.id}`,
             title: 'Requirement Review Pending',
@@ -356,7 +413,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             priority: 'high',
             nav: 'requirements',
           });
-        } else if (r.loading_datetime) {
+        } else if (r.loading_datetime && !['COMPLETED', 'CANCELLED', 'DELIVERED', 'CLOSED'].includes(rStatus)) {
           const loadDate = new Date(r.loading_datetime);
           const hoursUntil = (loadDate.getTime() - Date.now()) / (1000 * 3600);
           if (hoursUntil > 0 && hoursUntil < 72) {
@@ -373,6 +430,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       });
 
       docs.forEach((doc: any) => {
+        const docCategory = String(doc.category || '').toUpperCase();
+        const docType = String(doc.document_type || '').toUpperCase();
+        const docNav = docCategory === 'TRIP' || ['EWAY_BILL', 'DIGITAL_LR', 'LR'].includes(docType)
+          ? 'documents'
+          : docCategory === 'DRIVER' || docType.includes('DL') || docType.includes('LICENCE')
+            ? 'drivers'
+            : docCategory === 'CLIENT'
+              ? 'clients'
+              : 'vendors/document-approvals';
+
         if (['PENDING', 'SUBMITTED'].includes(doc.verification_status)) {
           deadlines.push({
             id: `doc-${doc.id}`,
@@ -380,7 +447,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             reference: `Doc #${doc.id.substring(0, 12)}`,
             dueDate: 'Action Required',
             priority: 'high',
-            nav: 'documents',
+            nav: docNav,
           });
         } else if (doc.validity_expiry_date) {
           const expDate = new Date(doc.validity_expiry_date);
@@ -392,7 +459,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               reference: `Doc #${doc.id.substring(0, 12)}`,
               dueDate: `${daysLeft} days`,
               priority: daysLeft < 7 ? 'high' : 'medium',
-              nav: 'documents',
+              nav: docNav,
             });
           }
         }
@@ -453,7 +520,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         }
       });
 
-      setUpcomingDeadlines(deadlines.slice(0, 8));
+      const clearedDeadlineIds = getClearedIds('truckx_cleared_deadlines_v1');
+      const activeDeadlines = deadlines.filter(d => !clearedDeadlineIds.has(d.id));
+      setAllDeadlines(activeDeadlines);
+      setUpcomingDeadlines(activeDeadlines.slice(0, 8));
 
     } catch (err) {
       console.warn('Dashboard data fetch notification:', err);
@@ -838,8 +908,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               <FileText size={18} className="panel-header-icon navy" />
               <h3 className="panel-title">Recent Activities</h3>
             </div>
-            <button className="panel-view-all-link" onClick={() => onNavigateSection('superadmin/audit-logs')}>
-              <span>View All</span>
+            <button
+              className="panel-view-all-link"
+              onClick={() => { setFullListSearch(''); setFullListView('activities'); }}
+            >
+              <span>View All ({allActivities.length})</span>
               <ArrowRight size={13} />
             </button>
           </div>
@@ -858,18 +931,21 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     <FileText size={34} className="empty-doc-icon" />
                   </div>
                 </div>
-                <h4 className="empty-state-title">No recent activities</h4>
+                <h4 className="empty-state-title">All caught up</h4>
                 <p className="empty-state-subtitle">
-                  System activities, bookings, payments and important updates will appear here.
+                  No pending activities. New bookings, registrations, and approvals will appear here.
                 </p>
-                <button className="empty-state-action-btn" onClick={() => onNavigateSection('superadmin/audit-logs')}>
-                  View All Activities →
-                </button>
               </div>
             ) : (
               <div className="activities-line-list">
                 {recentActivities.map((activity) => (
-                  <div key={activity.id} className="activity-line-item" onClick={() => onNavigateSection(activity.nav)}>
+                  <div
+                    key={activity.id}
+                    className="activity-line-item"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => handleOpenActivity(activity)}
+                    title="Open page & clear activity"
+                  >
                     <div className={`activity-icon icon-${activity.iconColor}`}>
                       {activity.icon === 'booking' && <FileText size={16} />}
                       {activity.icon === 'payment' && <IndianRupee size={16} />}
@@ -895,8 +971,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               <Clock size={18} className="panel-header-icon orange" />
               <h3 className="panel-title">Upcoming Deadlines</h3>
             </div>
-            <button className="panel-view-all-link" onClick={() => onNavigateSection('requirements')}>
-              <span>View All</span>
+            <button
+              className="panel-view-all-link"
+              onClick={() => { setFullListSearch(''); setFullListView('deadlines'); }}
+            >
+              <span>View All ({allDeadlines.length})</span>
               <ArrowRight size={13} />
             </button>
           </div>
@@ -917,16 +996,19 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 </div>
                 <h4 className="empty-state-title">No upcoming deadlines</h4>
                 <p className="empty-state-subtitle">
-                  Document renewals, compliance deadlines and important actions will be shown here.
+                  Document renewals, compliance deadlines and pending approvals are all cleared.
                 </p>
-                <button className="empty-state-action-btn" onClick={() => onNavigateSection('requirements')}>
-                  View All Deadlines →
-                </button>
               </div>
             ) : (
               <div className="deadlines-line-list">
                 {upcomingDeadlines.map((deadline) => (
-                  <div key={deadline.id} className="deadline-line-item" onClick={() => onNavigateSection(deadline.nav)}>
+                  <div
+                    key={deadline.id}
+                    className="deadline-line-item"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => handleOpenDeadline(deadline)}
+                    title="Open action page"
+                  >
                     <div className={`deadline-icon priority-${deadline.priority}`}>
                       <Clock size={16} />
                     </div>
@@ -1052,6 +1134,205 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
         </div>
       </section>
+
+      {/* ── Complete View All Modal for Recent Activities & Upcoming Deadlines ── */}
+      {fullListView && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            zIndex: 9999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+          }}
+          onClick={() => setFullListView(null)}
+        >
+          <div
+            style={{
+              background: '#FFFFFF',
+              borderRadius: '16px',
+              width: '100%',
+              maxWidth: '820px',
+              maxHeight: '85vh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                padding: '18px 24px',
+                borderBottom: '1px solid #E2E8F0',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+              }}
+            >
+              <div>
+                <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>
+                  {fullListView === 'activities' ? 'All Recent Activities' : 'All Upcoming Deadlines'}
+                </h2>
+                <p style={{ margin: '2px 0 0', fontSize: '12.5px', color: '#64748B' }}>
+                  {fullListView === 'activities'
+                    ? 'Click any activity to open its page and clear it from the list.'
+                    : 'Click any deadline to open its action page. Completed items clear automatically.'}
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {fullListView === 'activities' && allActivities.length > 0 && (
+                  <button
+                    onClick={handleClearAllActivities}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid #E2E8F0',
+                      background: '#F8FAFC',
+                      color: '#475569',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Clear All
+                  </button>
+                )}
+                <button
+                  onClick={() => setFullListView(null)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: '#64748B',
+                    padding: '4px',
+                  }}
+                  aria-label="Close modal"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+
+            <div style={{ padding: '12px 24px', borderBottom: '1px solid #F1F5F9', background: '#F8FAFC' }}>
+              <input
+                type="text"
+                placeholder={fullListView === 'activities' ? 'Search activities...' : 'Search deadlines...'}
+                value={fullListSearch}
+                onChange={(e) => setFullListSearch(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '9px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid #CBD5E1',
+                  fontSize: '13px',
+                  background: '#FFFFFF',
+                }}
+              />
+            </div>
+
+            <div style={{ padding: '16px 24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {fullListView === 'activities' ? (
+                (() => {
+                  const q = fullListSearch.trim().toLowerCase();
+                  const list = q
+                    ? allActivities.filter(
+                        (a) => a.title.toLowerCase().includes(q) || a.subtitle.toLowerCase().includes(q)
+                      )
+                    : allActivities;
+                  if (list.length === 0) {
+                    return (
+                      <div style={{ textAlign: 'center', padding: '40px 16px', color: '#64748B', fontSize: '13.5px' }}>
+                        All activities cleared or no matching activities found.
+                      </div>
+                    );
+                  }
+                  return list.map((activity) => (
+                    <div
+                      key={activity.id}
+                      className="activity-line-item"
+                      style={{ cursor: 'pointer', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '12px 14px' }}
+                      onClick={() => handleOpenActivity(activity)}
+                    >
+                      <div className={`activity-icon icon-${activity.iconColor}`}>
+                        {activity.icon === 'booking' && <FileText size={16} />}
+                        {activity.icon === 'payment' && <IndianRupee size={16} />}
+                        {activity.icon === 'vehicle' && <Truck size={16} />}
+                        {activity.icon === 'driver' && <User size={16} />}
+                      </div>
+                      <div className="activity-content">
+                        <div className="activity-title">{activity.title}</div>
+                        <div className="activity-subtitle">{activity.subtitle}</div>
+                        <div className="activity-time">{activity.timestamp}</div>
+                      </div>
+                      <ArrowRight size={15} color="#F4510B" />
+                    </div>
+                  ));
+                })()
+              ) : (
+                (() => {
+                  const q = fullListSearch.trim().toLowerCase();
+                  const list = q
+                    ? allDeadlines.filter(
+                        (d) => d.title.toLowerCase().includes(q) || d.reference.toLowerCase().includes(q)
+                      )
+                    : allDeadlines;
+                  if (list.length === 0) {
+                    return (
+                      <div style={{ textAlign: 'center', padding: '40px 16px', color: '#64748B', fontSize: '13.5px' }}>
+                        No pending deadlines found.
+                      </div>
+                    );
+                  }
+                  return list.map((deadline) => (
+                    <div
+                      key={deadline.id}
+                      className="deadline-line-item"
+                      style={{ cursor: 'pointer', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '12px 14px' }}
+                      onClick={() => handleOpenDeadline(deadline)}
+                    >
+                      <div className={`deadline-icon priority-${deadline.priority}`}>
+                        <Clock size={16} />
+                      </div>
+                      <div className="deadline-content">
+                        <div className="deadline-title">{deadline.title}</div>
+                        <div className="deadline-reference">{deadline.reference}</div>
+                      </div>
+                      <div className="deadline-due-info">
+                        <span className={`deadline-due priority-${deadline.priority}`}>Due {deadline.dueDate}</span>
+                        <span className={`deadline-priority priority-${deadline.priority}`}>
+                          {deadline.priority === 'high' ? '● Urgent' : deadline.priority === 'medium' ? '● Upcoming' : '● Pending'}
+                        </span>
+                      </div>
+                      <button
+                        onClick={(e) => handleClearDeadline(deadline.id, e)}
+                        title="Dismiss deadline"
+                        style={{
+                          marginLeft: '8px',
+                          background: '#F1F5F9',
+                          border: 'none',
+                          borderRadius: '6px',
+                          padding: '4px 8px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          color: '#475569',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  ));
+                })()
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

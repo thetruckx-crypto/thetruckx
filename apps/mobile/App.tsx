@@ -533,7 +533,47 @@ export default function App() {
     ).catch(() => {});
 
     const unsubscribeOpened = mobileNotificationService.setupNotificationOpenedHandler((data) => {
-      if (session) {
+      if (!session) return;
+      const role = String(data?.role || session.role || 'CLIENT').toUpperCase();
+      const deepLink = String(data?.deepLink || '').toUpperCase();
+      const entityType = String(data?.entityType || data?.type || '').toUpperCase();
+      const entityId = String(
+        data?.entityId || data?.bookingId || data?.tripId || data?.requirementId || data?.refId || ''
+      );
+
+      if (entityType.includes('BOOKING') || deepLink === 'BOOKING_DETAILS' || deepLink === 'VENDOR_BOOKING_DETAILS') {
+        if (entityId) setActiveBookingId(entityId);
+        setCurrentScreen(role === 'VENDOR' ? 'VENDOR_BOOKING_DETAILS' : 'BOOKING_DETAILS');
+      } else if (entityType.includes('QUOTATION') || deepLink === 'QUOTATIONS_LIST') {
+        if (data?.requirementId || entityId) setActiveRequirementId(String(data?.requirementId || entityId));
+        setCurrentScreen(role === 'VENDOR' ? 'VENDOR_MY_QUOTATIONS' : 'QUOTATIONS_LIST');
+      } else if (entityType.includes('REQUIREMENT') || deepLink === 'REQUIREMENT_DETAILS' || deepLink === 'VENDOR_REQUIREMENT_DETAILS') {
+        if (entityId) setActiveRequirementId(entityId);
+        setCurrentScreen(role === 'VENDOR' ? 'VENDOR_REQUIREMENT_DETAILS' : 'REQUIREMENT_DETAILS');
+      } else if (entityType.includes('POD') || deepLink === 'PROOF_OF_DELIVERY' || deepLink === 'DRIVER_POD_UPLOAD') {
+        if (entityId) {
+          setActiveTrackingId(entityId);
+          setActiveBookingId(entityId);
+        }
+        setCurrentScreen(
+          role === 'DRIVER' ? 'DRIVER_POD_UPLOAD' : role === 'VENDOR' ? 'VENDOR_TRIP_DOCUMENTS' : 'PROOF_OF_DELIVERY'
+        );
+      } else if (entityType.includes('TRIP') || deepLink === 'SHIPMENT_TRACKING' || deepLink === 'VENDOR_TRIP_DETAILS' || deepLink === 'VENDOR_TRIP_DISPATCH' || deepLink === 'DRIVER_TRIP_DETAILS') {
+        if (entityId) {
+          setActiveTrackingId(entityId);
+          setActiveBookingId(entityId);
+        }
+        setCurrentScreen(
+          role === 'DRIVER' ? 'DRIVER_TRIP_DETAILS' : role === 'VENDOR' ? 'VENDOR_TRIP_DETAILS' : 'SHIPMENT_TRACKING'
+        );
+      } else if (entityType.includes('DOCUMENT') || deepLink.includes('DOC')) {
+        setCurrentScreen(
+          role === 'DRIVER' ? 'DRIVER_DOC_CORRECTION' : role === 'VENDOR' ? 'VENDOR_DOC_CORRECTION' : 'CLIENT_DOC_UPLOAD'
+        );
+      } else if (entityType.includes('PAYMENT') || entityType.includes('INVOICE')) {
+        if (entityId) setActiveBookingId(entityId);
+        setCurrentScreen(role === 'VENDOR' ? 'VENDOR_BOOKING_DETAILS' : 'BOOKING_DETAILS');
+      } else {
         setCurrentScreen('NOTIFICATIONS');
       }
     });
@@ -619,6 +659,14 @@ export default function App() {
       }
       const checkPhone = (mobileNumber || session?.mobile || '').replace(/[^0-9]/g, '').slice(-10);
       (async () => {
+        if (
+          session?.accountStatus === 'APPROVED' ||
+          (session as any)?.accountStatus === 'ACTIVE' ||
+          (checkPhone && verifiedClientPhoneRef.current === checkPhone)
+        ) {
+          if (checkPhone) verifiedClientPhoneRef.current = checkPhone;
+          return;
+        }
         if (!checkPhone) {
           if (session?.role === 'CLIENT' && session.userId && session.accountStatus === 'APPROVED') {
             return;
@@ -627,7 +675,25 @@ export default function App() {
           return;
         }
         const statusRes = await clientService.getClientAccountStatus(checkPhone, true);
-        if (statusRes.status !== 'APPROVED') {
+        const normStatus = String(statusRes.status || '').toUpperCase();
+        if (normStatus === 'APPROVED' || normStatus === 'ACTIVE') {
+          verifiedClientPhoneRef.current = checkPhone;
+          const updatedSession: AuthSessionData = {
+            ...session,
+            userId: statusRes.clientCode || statusRes.companyId || session.userId,
+            clientId: statusRes.companyId || session.clientId,
+            clientCode: statusRes.clientCode || session.clientCode,
+            companyName: statusRes.companyName || session.companyName,
+            accountStatus: 'APPROVED',
+          };
+          setSession(updatedSession);
+          await authService.saveSession(updatedSession);
+          return;
+        }
+        if (normStatus !== 'APPROVED' && normStatus !== 'ACTIVE') {
+          if (normStatus === 'NOT_FOUND' || normStatus === 'NEW_USER') {
+            return;
+          }
           verifiedClientPhoneRef.current = '';
           if (session && session.accountStatus === 'APPROVED') {
             setSession((prev) => prev ? { ...prev, accountStatus: statusRes.status as any } : prev);
@@ -713,7 +779,14 @@ export default function App() {
       }
     });
 
+    const pollInterval = setInterval(() => {
+      if (currentScreen === 'CLIENT_REG_CONFIRM' || currentScreen === 'REGISTRATION_STATUS') {
+        handleClientApprovalCheck();
+      }
+    }, 2000);
+
     return () => {
+      clearInterval(pollInterval);
       supabase.removeChannel(channel);
       supabase.removeChannel(bcChannel);
       appStateSub.remove();
@@ -779,12 +852,77 @@ export default function App() {
       }
     });
 
+    const pollInterval = setInterval(() => {
+      if (currentScreen === 'VENDOR_VERIFICATION_STATUS' || currentScreen === 'VENDOR_SUBMISSION_CONFIRM') {
+        handleVendorApprovalCheck();
+      }
+    }, 2000);
+
     return () => {
+      clearInterval(pollInterval);
       supabase.removeChannel(channel);
       supabase.removeChannel(bcChannel);
       appStateSub.remove();
     };
   }, [selectedRole, mobileNumber, session, effectiveVendorId, currentScreen]);
+
+  // Global Realtime Approval Listener for Driver: Instantly transitions driver app to dashboard when approved
+  useEffect(() => {
+    if (selectedRole !== 'DRIVER') return;
+    const driverPhone = (mobileNumber || session?.mobile || '').replace(/[^0-9]/g, '').slice(-10);
+    const dId = effectiveDriverId;
+    if (!dId && !driverPhone) return;
+
+    const handleDriverApprovalCheck = async () => {
+      if (currentScreen !== 'DRIVER_VERIFICATION_STATUS' && currentScreen !== 'DRIVER_SUBMISSION_CONFIRM') return;
+      const profile = await driverService.getDriverProfile(dId, driverPhone);
+      if (profile && (profile.status === 'APPROVED' || (profile as any).verificationStatus === 'APPROVED')) {
+        const targetDriverId = profile.id || dId;
+        const updatedSession: AuthSessionData = {
+          ...(session || {
+            mobile: driverPhone,
+            role: 'DRIVER',
+            token: 'auth-session-approved-' + Date.now(),
+            createdAt: new Date().toISOString(),
+          }),
+          userId: targetDriverId,
+          driverId: targetDriverId,
+          mobile: driverPhone || session?.mobile || '',
+          role: 'DRIVER',
+          fullName: profile.fullName || session?.fullName || 'Driver',
+          accountStatus: 'APPROVED',
+        };
+        if (targetDriverId) setRegisteredDriverId(targetDriverId);
+        setSession(updatedSession);
+        await authService.saveSession(updatedSession);
+        setCurrentScreen('DRIVER_DASHBOARD');
+      }
+    };
+
+    const cleanKey = (dId || driverPhone || 'sync').replace(/[^a-zA-Z0-9]/g, '').slice(-16);
+    const channel = supabase
+      .channel(`global-driver-approval-${cleanKey}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, handleDriverApprovalCheck)
+      .subscribe();
+
+    const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        handleDriverApprovalCheck();
+      }
+    });
+
+    const pollInterval = setInterval(() => {
+      if (currentScreen === 'DRIVER_VERIFICATION_STATUS' || currentScreen === 'DRIVER_SUBMISSION_CONFIRM') {
+        handleDriverApprovalCheck();
+      }
+    }, 2000);
+
+    return () => {
+      clearInterval(pollInterval);
+      supabase.removeChannel(channel);
+      appStateSub.remove();
+    };
+  }, [selectedRole, mobileNumber, session, effectiveDriverId, currentScreen]);
 
   // Guard Vendor Dashboard: Unapproved vendors must NOT access dashboard
   useEffect(() => {
@@ -2992,6 +3130,11 @@ export default function App() {
           vendorId={effectiveVendorId}
           onBackToDashboard={() => setCurrentScreen('VENDOR_DASHBOARD')}
           onViewMyQuotations={() => setCurrentScreen('VENDOR_HUB_QUOTATIONS')}
+          onSubmitQuotation={(req) => {
+            setVendorQuoteReturnScreen('VENDOR_HUB_LOADS');
+            setSelectedVendorRequirement(req);
+            setCurrentScreen('VENDOR_SUBMIT_QUOTATION');
+          }}
           onSelectNavTab={(tab) => {
             if (tab === 'HOME') setCurrentScreen('VENDOR_DASHBOARD');
             else if (tab === 'LOADS') setCurrentScreen('VENDOR_HUB_LOADS');
