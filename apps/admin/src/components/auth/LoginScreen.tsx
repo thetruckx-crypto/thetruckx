@@ -24,9 +24,10 @@ interface LoginScreenProps {
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequire2FA }) => {
+  const isDevOrTestEnv = Boolean((import.meta as any).env?.DEV || (import.meta as any).env?.MODE !== 'production');
   const [selectedRole, setSelectedRole] = useState<'ADMIN' | 'SUPER_ADMIN'>('ADMIN');
-  const [email, setEmail] = useState<string>('superadmin@necl.com');
-  const [password, setPassword] = useState<string>('admin123');
+  const [email, setEmail] = useState<string>(isDevOrTestEnv ? 'superadmin@necl.com' : '');
+  const [password, setPassword] = useState<string>(isDevOrTestEnv ? 'admin123' : '');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
@@ -45,6 +46,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequ
   const handleRoleSelect = (role: 'ADMIN' | 'SUPER_ADMIN') => {
     setSelectedRole(role);
     setErrorMessage('');
+    if (!isDevOrTestEnv) return;
     if (role === 'SUPER_ADMIN') {
       if (!email || email === 'admin@necl.com') {
         setEmail('superadmin@necl.com');

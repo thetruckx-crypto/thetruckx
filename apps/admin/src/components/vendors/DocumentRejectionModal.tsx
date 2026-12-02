@@ -9,6 +9,7 @@ import {
   Info
 } from 'lucide-react';
 import { supabase } from '../../utils/supabase';
+import { apiFetch } from '../../utils/api';
 import { useToast } from '../../context/ToastContext';
 
 interface DocumentRejectionModalProps {
@@ -120,9 +121,8 @@ export const DocumentRejectionModal: React.FC<DocumentRejectionModalProps> = ({
       // 3. Dispatch push notification to Vendor with exact rejection reason
       if (notifyVendor) {
         try {
-          await fetch('/api/notifications/send-push', {
+          await apiFetch('/notifications/send-push', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               userId: vendor.id,
               role: 'VENDOR',

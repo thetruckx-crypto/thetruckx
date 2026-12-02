@@ -564,7 +564,7 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
     // TIER 2: Backend API Gateway
     if (!resolvedQuotes || resolvedQuotes.length === 0) {
       try {
-        const res = await apiFetch('/database/client-quotes');
+        const res = await apiFetch('/database/client-quotes?limit=250');
         if (res.ok) {
           const apiQuotes = await res.json();
           if (Array.isArray(apiQuotes) && apiQuotes.length > 0) {

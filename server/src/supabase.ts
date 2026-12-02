@@ -11,17 +11,19 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
   },
 });
 
-// Auto-authenticate backend service session for database operations
-supabase.auth.signInWithPassword({
-  email: 'admin@necl.com',
-  password: 'admin123',
-}).then(({ error }) => {
-  if (error) {
-    console.warn('[SUPABASE] Server admin auto-auth note:', error.message);
-  } else {
-    console.log('[SUPABASE] Server authenticated session established.');
-  }
-}).catch(() => {});
+// Auto-authenticate backend service session ONLY in non-production when serviceRoleKey is absent
+if (process.env.NODE_ENV !== 'production' && !config.supabase.serviceRoleKey) {
+  supabase.auth.signInWithPassword({
+    email: 'admin@necl.com',
+    password: 'admin123',
+  }).then(({ error }) => {
+    if (error) {
+      console.warn('[SUPABASE] Server admin auto-auth note:', error.message);
+    } else {
+      console.log('[SUPABASE] Server authenticated session established (dev mode).');
+    }
+  }).catch(() => {});
+}
 
 export function getSupabaseClient(authHeader?: string) {
   const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;

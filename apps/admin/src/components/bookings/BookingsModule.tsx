@@ -453,7 +453,7 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
 
     // TIER 1: Backend API Gateway (full service-role joins across bookings, clients, requirements, trips, vehicles, drivers)
     try {
-      const res = await apiFetch('/database/bookings');
+      const res = await apiFetch('/database/bookings?limit=250');
       if (res.ok) {
         const apiData = await res.json();
         if (Array.isArray(apiData) && apiData.length > 0) {

@@ -19,6 +19,9 @@ import {
   saveFileDrafts,
 } from './utils/fileStorage';
 import { idempotencyMiddleware } from './middleware/idempotency';
+import { createRateLimiter } from './middleware/rateLimit';
+import { hubsRouter, DEFAULT_REGIONAL_HUBS } from './routes/hubsRoutes';
+import { createDatabaseRouter } from './routes/databaseRoutes';
 import {
   AuthenticatedRequest,
   authenticateToken,
@@ -27,6 +30,37 @@ import {
   requireSuperAdmin,
   requireAdminPermission,
 } from './middleware/auth';
+
+const authLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyPrefix: 'admin-login',
+  message: 'Too many login attempts. Please wait 15 minutes before retrying.',
+});
+
+const sendOtpLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyPrefix: 'send-otp',
+  keyGenerator: (req) => {
+    const mobile = String(req.body?.mobile || '').replace(/[^0-9]/g, '').slice(-10);
+    return `${req.ip || 'unknown'}:${mobile || 'anon'}`;
+  },
+  message: 'Too many OTP requests. Please wait before requesting another code.',
+});
+
+const verifyOtpLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  keyPrefix: 'verify-otp',
+  keyGenerator: (req) => {
+    const mobile = String(req.body?.mobile || '').replace(/[^0-9]/g, '').slice(-10);
+    return `${req.ip || 'unknown'}:${mobile || 'anon'}`;
+  },
+  message: 'Too many OTP verification attempts. Please try again later.',
+});
+
+export { DEFAULT_REGIONAL_HUBS };
 
 export {
   ServerUserRecord,
@@ -530,7 +564,7 @@ let recentSearches: string[] = [];
 // ==========================================
 
 // 2a-0. Admin & Super Admin Login (Supports mock testing credentials & real verification)
-app.post('/api/auth/admin-login', async (req: Request, res: Response) => {
+app.post('/api/auth/admin-login', authLoginLimiter, async (req: Request, res: Response) => {
   const { email, password, otp } = req.body;
   const cleanEmail = (email || '').trim().toLowerCase();
   const enteredPassword = (password || '').trim();
@@ -540,7 +574,8 @@ app.post('/api/auth/admin-login', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Email and password are required' });
   }
 
-  // 1. Mock Testing Credentials for Super Admin and Regular Admin
+  // 1. Mock Testing Credentials for Super Admin and Regular Admin (strictly disabled in production)
+  const isNonProdAuth = process.env.NODE_ENV !== 'production';
   const isMockSuperAdmin = (
     (cleanEmail === 'superadmin@necl.com' || cleanEmail === 'superadmin.demo@necl.com') &&
     (enteredPassword === 'SuperAdmin@123' || enteredPassword === 'admin123' || enteredPassword === 'superadmin123')
@@ -550,7 +585,7 @@ app.post('/api/auth/admin-login', async (req: Request, res: Response) => {
     (enteredPassword === 'Admin@123' || enteredPassword === 'admin123' || enteredPassword === 'admin')
   );
 
-  if (isMockSuperAdmin || isMockAdmin) {
+  if (isNonProdAuth && (isMockSuperAdmin || isMockAdmin)) {
     if (isMockSuperAdmin && enteredOtp && enteredOtp !== '12345' && (config.mockOtpCode && enteredOtp !== config.mockOtpCode)) {
       return res.status(401).json({ error: 'INVALID_2FA', message: 'Invalid 2FA verification code. Test code is 12345.' });
     }
@@ -684,7 +719,7 @@ app.post('/api/auth/register-sync', async (req: Request, res: Response) => {
 
 // 2b. Send Authentication OTP
 // Blocks unregistered users from requesting OTP during login
-app.post('/api/auth/send-otp', async (req: Request, res: Response) => {
+app.post('/api/auth/send-otp', sendOtpLimiter, async (req: Request, res: Response) => {
   const { mobile, role, purpose = 'LOGIN' } = req.body;
   const cleanPhone = (mobile || '').replace(/[^0-9]/g, '').slice(-10);
 
@@ -793,7 +828,7 @@ app.post('/api/auth/send-otp', async (req: Request, res: Response) => {
 });
 
 // 2c. Verify OTP & Authenticate Session
-app.post('/api/auth/verify-otp', async (req: Request, res: Response) => {
+app.post('/api/auth/verify-otp', verifyOtpLimiter, async (req: Request, res: Response) => {
   const { mobile, role, code, otp, purpose = 'LOGIN' } = req.body;
   const cleanPhone = (mobile || '').replace(/[^0-9]/g, '').slice(-10);
   const trimmedCode = ((code || otp) || '').trim();
@@ -840,10 +875,11 @@ app.post('/api/auth/verify-otp', async (req: Request, res: Response) => {
     }
   }
 
-  // Direct OTP 123456 acceptance
+  // Mock OTP acceptance strictly when config.mockOtpEnabled is true (never in production)
   if (
     !isCodeValid &&
-    (trimmedCode === '123456' || trimmedCode === '12345' || (config.mockOtpEnabled && trimmedCode === config.mockOtpCode))
+    config.mockOtpEnabled &&
+    (trimmedCode === '123456' || trimmedCode === '12345' || trimmedCode === config.mockOtpCode)
   ) {
     isCodeValid = true;
   }
@@ -1587,209 +1623,8 @@ app.post('/api/auth/admin-review-client', authenticateAdmin, handleAdminClientRe
 app.post('/api/client/admin-review', authenticateAdmin, handleAdminClientReview);
 
 // ==========================================
-// Regional Logistics Hubs Endpoints
-// ==========================================
-export const DEFAULT_REGIONAL_HUBS = [
-  { id: 'hub_ghy', name: 'Guwahati (Gateway Hub)', city: 'Guwahati', state: 'Assam', region: 'North East', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_slg', name: 'Siliguri (North Bengal Corridor)', city: 'Siliguri', state: 'West Bengal', region: 'East', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_ccu', name: 'Kolkata (Dankuni Port Hub)', city: 'Kolkata', state: 'West Bengal', region: 'East', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_del', name: 'Delhi / NCR Logistics Hub', city: 'Delhi', state: 'Delhi', region: 'North', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_bom', name: 'Mumbai / Bhiwandi Terminal', city: 'Mumbai', state: 'Maharashtra', region: 'West', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_hyd', name: 'Hyderabad Logistics Hub', city: 'Hyderabad', state: 'Telangana', region: 'South', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_agt', name: 'Agartala (Tripura Corridor)', city: 'Agartala', state: 'Tripura', region: 'North East', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_dmp', name: 'Dimapur (Nagaland Hub)', city: 'Dimapur', state: 'Nagaland', region: 'North East', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_shl', name: 'Shillong (Meghalaya Hub)', city: 'Shillong', state: 'Meghalaya', region: 'North East', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_maa', name: 'Chennai Logistics Hub', city: 'Chennai', state: 'Tamil Nadu', region: 'South', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_blr', name: 'Bengaluru Logistics Terminal', city: 'Bengaluru', state: 'Karnataka', region: 'South', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_amd', name: 'Ahmedabad Logistics Park', city: 'Ahmedabad', state: 'Gujarat', region: 'West', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_pat', name: 'Patna Freight Hub', city: 'Patna', state: 'Bihar', region: 'East', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_bbs', name: 'Bhubaneswar Logistics Hub', city: 'Bhubaneswar', state: 'Odisha', region: 'East', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_rpr', name: 'Raipur Logistics Terminal', city: 'Raipur', state: 'Chhattisgarh', region: 'Central', status: 'ACTIVE', is_custom: false },
-  { id: 'hub_jpr', name: 'Jaipur Transport Hub', city: 'Jaipur', state: 'Rajasthan', region: 'North', status: 'ACTIVE', is_custom: false },
-];
-
-let cachedRegionalHubs: { hubs: any[]; expiresAt: number } | null = null;
-const REGIONAL_HUBS_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
-app.get('/api/regional-hubs', async (_req: Request, res: Response) => {
-  const now = Date.now();
-  if (cachedRegionalHubs && cachedRegionalHubs.expiresAt > now) {
-    res.setHeader('Cache-Control', 'public, max-age=300');
-    return res.json({ success: true, hubs: cachedRegionalHubs.hubs, cached: true });
-  }
-
-  try {
-    const { data, error } = await supabase
-      .from('regional_hubs')
-      .select('*')
-      .eq('status', 'ACTIVE')
-      .order('is_custom', { ascending: true })
-      .order('name', { ascending: true });
-
-    if (!error && data && data.length > 0) {
-      cachedRegionalHubs = { hubs: data, expiresAt: now + REGIONAL_HUBS_TTL_MS };
-      res.setHeader('Cache-Control', 'public, max-age=300');
-      return res.json({ success: true, hubs: data });
-    }
-  } catch (err: any) {
-    console.warn('Supabase regional_hubs fetch error, falling back:', err.message);
-  }
-  return res.json({ success: true, hubs: DEFAULT_REGIONAL_HUBS });
-});
-
-app.post('/api/regional-hubs', async (req: Request, res: Response) => {
-  const { name, city, state, region } = req.body;
-  if (!name?.trim() || !city?.trim() || !state?.trim()) {
-    return res.status(400).json({
-      error: 'VALIDATION_ERROR',
-      message: 'Name, City, and State are mandatory fields for creating a regional hub.',
-    });
-  }
-
-  const cleanName = name.trim();
-  const cleanCity = city.trim();
-  const cleanState = state.trim();
-  const cleanRegion = region?.trim() || 'National';
-
-  // Check in-memory default hubs for duplicate
-  const existingDefault = DEFAULT_REGIONAL_HUBS.find(
-    (h) => h.city?.trim().toLowerCase() === cleanCity.toLowerCase() &&
-      (h.name?.trim().toLowerCase().includes(cleanName.toLowerCase()) || cleanName.toLowerCase().includes(h.name?.trim().toLowerCase()))
-  );
-  if (existingDefault) {
-    return res.status(200).json({ success: true, hub: existingDefault, duplicate: true });
-  }
-
-  try {
-    // Check if matching hub already exists in DB (prevent duplicates)
-    const { data: existingDbHubs } = await supabase
-      .from('regional_hubs')
-      .select('*')
-      .or(`name.ilike.%${cleanName}%,city.ilike.%${cleanCity}%`)
-      .limit(10);
-
-    const exactMatch = (existingDbHubs || []).find(
-      (h: any) => h.city?.trim().toLowerCase() === cleanCity.toLowerCase() &&
-        (h.name?.trim().toLowerCase().includes(cleanName.toLowerCase()) || cleanName.toLowerCase().includes(h.name?.trim().toLowerCase()))
-    );
-
-    if (exactMatch) {
-      return res.status(200).json({ success: true, hub: exactMatch, duplicate: true });
-    }
-
-    const hubId = `hub_custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-    const newHub = {
-      id: hubId,
-      name: `${cleanName} (${cleanCity})`,
-      city: cleanCity,
-      state: cleanState,
-      region: cleanRegion,
-      status: 'ACTIVE',
-      is_custom: true,
-    };
-
-    const { data, error } = await supabase
-      .from('regional_hubs')
-      .insert([newHub])
-      .select()
-      .single();
-
-    if (!error && data) {
-      cachedRegionalHubs = null; // Invalidate cache
-      return res.status(201).json({ success: true, hub: data });
-    }
-  } catch (err: any) {
-    console.warn('Supabase regional_hubs duplicate check/insert error:', err.message);
-  }
-
-  const hubId = `hub_custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-  const fallbackHub = {
-    id: hubId,
-    name: `${cleanName} (${cleanCity})`,
-    city: cleanCity,
-    state: cleanState,
-    region: cleanRegion,
-    status: 'ACTIVE',
-    is_custom: true,
-  };
-  return res.status(201).json({ success: true, hub: fallbackHub });
-});
-
-app.put('/api/regional-hubs/:id', async (req: Request, res: Response) => {
-  const { id } = req.params;
-  const { name, city, state, region, status } = req.body;
-  if (!id) {
-    return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Hub ID is required.' });
-  }
-
-  const updates: any = { updated_at: new Date().toISOString() };
-  if (name?.trim()) updates.name = name.trim();
-  if (city?.trim()) updates.city = city.trim();
-  if (state?.trim()) updates.state = state.trim();
-  if (region?.trim()) updates.region = region.trim();
-  if (status) updates.status = status;
-
-  try {
-    const { data, error } = await supabase
-      .from('regional_hubs')
-      .update(updates)
-      .eq('id', id)
-      .select()
-      .maybeSingle();
-
-    cachedRegionalHubs = null; // Invalidate cache
-
-    if (!error && data) {
-      return res.json({ success: true, hub: data });
-    }
-  } catch (err: any) {
-    console.warn('Supabase regional_hubs update error:', err.message);
-  }
-
-  // Fallback in-memory update for default hubs
-  const defaultIndex = DEFAULT_REGIONAL_HUBS.findIndex((h) => h.id === id);
-  if (defaultIndex !== -1) {
-    DEFAULT_REGIONAL_HUBS[defaultIndex] = {
-      ...DEFAULT_REGIONAL_HUBS[defaultIndex],
-      ...updates,
-    };
-    cachedRegionalHubs = null;
-    return res.json({ success: true, hub: DEFAULT_REGIONAL_HUBS[defaultIndex] });
-  }
-
-  return res.json({ success: true, hub: { id, ...updates } });
-});
-
-app.delete('/api/regional-hubs/:id', async (req: Request, res: Response) => {
-  const { id } = req.params;
-  if (!id) {
-    return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Hub ID is required.' });
-  }
-
-  try {
-    // Soft-deactivate by setting status to INACTIVE
-    const { error } = await supabase
-      .from('regional_hubs')
-      .update({ status: 'INACTIVE', updated_at: new Date().toISOString() })
-      .eq('id', id);
-
-    cachedRegionalHubs = null; // Invalidate cache
-
-    if (!error) {
-      return res.json({ success: true, message: `Hub ${id} deactivated successfully.` });
-    }
-  } catch (err: any) {
-    console.warn('Supabase regional_hubs deactivate error:', err.message);
-  }
-
-  // Also update default hubs in-memory if present
-  const defaultIndex = DEFAULT_REGIONAL_HUBS.findIndex((h) => h.id === id);
-  if (defaultIndex !== -1) {
-    DEFAULT_REGIONAL_HUBS[defaultIndex].status = 'INACTIVE';
-  }
-  cachedRegionalHubs = null;
-  return res.json({ success: true, message: `Hub ${id} deactivated successfully.` });
-});
+// Regional Logistics Hubs Endpoints (modularized)
+app.use(hubsRouter);
 
 // ==========================================
 // Vendor Registration & Lifecycle Endpoints
@@ -2386,55 +2221,15 @@ const handleGetVendors = async (req: Request, res: Response) => {
       }
     }
 
-    // Fallback verified TRUCKS fleet transporters if registry & DB are empty
-    if (results.length === 0) {
-      results.push(
-        {
-          id: '45fbbb9f-d975-4f2c-94f4-1fe4ce964753',
-          name: 'TRUCKS Central Dedicated Fleet',
-          vendor_name: 'TRUCKS Central Dedicated Fleet',
-          vendorCode: 'VD-NECL-01',
-          vendor_code: 'VD-NECL-01',
-          phone: '9865001122',
-          city: 'Guwahati',
-          address: 'TRUCKS Transport Complex, Betkuchi, Guwahati, Assam',
-          status: 'APPROVED',
-        },
-        {
-          id: '8a9c3d2e-1b4f-4a7c-8e2d-3c5b7e9a1f2b',
-          name: 'TRUCKS North East Express Transporters',
-          vendor_name: 'TRUCKS North East Express Transporters',
-          vendorCode: 'VD-NECL-02',
-          vendor_code: 'VD-NECL-02',
-          phone: '9865003344',
-          city: 'Siliguri',
-          address: 'Bypass Transport Nagar, Siliguri, West Bengal',
-          status: 'APPROVED',
-        },
-        {
-          id: '9b8a7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d',
-          name: 'Brahmaputra Freight Carriers',
-          vendor_name: 'Brahmaputra Freight Carriers',
-          vendorCode: 'VD-BFC-03',
-          vendor_code: 'VD-BFC-03',
-          phone: '9865005566',
-          city: 'Beltola',
-          address: 'Beltola Chariali Logistics Park, Guwahati, Assam',
-          status: 'APPROVED',
-        }
-      );
-    }
-
     return res.json(results);
   } catch (err: any) {
-    console.warn('Get vendors fallback engaged:', err?.message || err);
-    return res.json(FALLBACK_VENDORS);
+    console.error('Get vendors error:', err?.message || err);
+    return res.status(500).json({ error: err?.message || 'Failed to fetch vendors' });
   }
 };
 
-app.get('/api/database/vendors', handleGetVendors);
-app.get('/api/vendors', handleGetVendors);
-app.get('/database/vendors', handleGetVendors);
+app.get('/api/vendors', authenticateAdmin, handleGetVendors);
+app.get('/database/vendors', authenticateAdmin, handleGetVendors);
 
 // ==========================================
 // Driver Registration & Lifecycle Endpoints
@@ -2738,7 +2533,7 @@ app.get('/api/driver/status/:identifier', async (req: Request, res: Response) =>
 });
 
 // Admin All Registered Drivers Endpoint (with full vendor details)
-app.get('/api/admin/drivers', async (req: Request, res: Response) => {
+app.get('/api/admin/drivers', authenticateAdmin, async (req: Request, res: Response) => {
   try {
     await ensureAdminAuth();
 
@@ -2770,7 +2565,7 @@ app.get('/api/admin/drivers', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/api/drivers', async (req: Request, res: Response) => {
+app.get('/api/drivers', authenticateAdmin, async (req: Request, res: Response) => {
   try {
     await ensureAdminAuth();
     const { data: drivers, error } = await supabase
@@ -3754,7 +3549,7 @@ app.get('/api/admin/audit-logs', authenticateAdmin, requireAdminPermission('audi
 });
 
 // 3c. Supabase Database Health & Connection Status
-app.get('/api/database/status', async (req: Request, res: Response) => {
+app.get('/api/database/status', authenticateAdmin, async (req: Request, res: Response) => {
   try {
     await ensureAdminAuth();
 
@@ -3796,545 +3591,14 @@ app.get('/api/database/status', async (req: Request, res: Response) => {
   }
 });
 
-// 3d. Database Entity Queries connected to Supabase
-app.get('/api/database/clients', async (req: Request, res: Response) => {
-  const { data, error } = await supabase.from('client_companies').select('*, client_users(*)');
-  if (error) return res.status(500).json({ error: error.message });
-  res.json(data || []);
-});
-
-const FALLBACK_VENDORS = [
-  {
-    id: "00000000-0000-0000-0000-000000000010",
-    vendor_name: "Brahmaputra Freight Carriers",
-    vendor_code: "VND-NE-001",
-    vendor_type: "Fleet Owner",
-    pan: "ABCDE1234F",
-    gstin: "18ABCDE1234F1Z5",
-    address: "Transport Nagar, Guwahati, Assam - 781001",
-    status: "PENDING",
-    onboarding_source: "MOBILE_APP",
-    created_at: new Date(Date.now() - 7200000).toISOString(),
-    updated_at: new Date().toISOString(),
-    drivers: [
-      { id: "DRV-0001", full_name: "Bikram Das", mobile: "+91 98640 12345", licence_number: "AS-012018004921" }
-    ],
-    vendor_users: [
-      { id: "VU-0001", full_name: "Ranjit Barman", mobile: "+91 98640 99999", email: "ranjit@brahmaputrafreight.com", designation: "Fleet Operations Head" }
-    ]
-  },
-  {
-    id: "00000000-0000-0000-0000-000000000011",
-    vendor_name: "Assam Express Logistics",
-    vendor_code: "VND-NE-002",
-    vendor_type: "Logistics Partner",
-    pan: "PQXYZ9876K",
-    gstin: "18PQXYZ9876K1Z9",
-    address: "Borbheta Road, Jorhat, Assam - 785001",
-    status: "UNDER_REVIEW",
-    onboarding_source: "MOBILE_APP",
-    created_at: new Date(Date.now() - 14400000).toISOString(),
-    updated_at: new Date().toISOString(),
-    drivers: [
-      { id: "DRV-0002", full_name: "Dipak Gogoi", mobile: "+91 94350 54321", licence_number: "AS-032019001234" }
-    ],
-    vendor_users: [
-      { id: "VU-0002", full_name: "Anup Saikia", mobile: "+91 94350 88888", email: "anup@assamexpress.in", designation: "Managing Director" }
-    ]
-  }
-];
-
-app.get('/api/database/vendors', async (req: Request, res: Response) => {
-  try {
-    const { data, error } = await supabase.from('vendor_companies').select('*, vendor_users(*), drivers(*), vendor_vehicle_links(vehicle:vehicles(*))');
-    if (error) throw error;
-    res.json(data && data.length > 0 ? data : FALLBACK_VENDORS);
-  } catch (err: any) {
-    console.warn('Backend /api/database/vendors fallback engaged:', err?.message);
-    res.json(FALLBACK_VENDORS);
-  }
-});
-
-app.get('/api/database/vehicles', async (req: Request, res: Response) => {
-  const { data, error } = await supabase.from('vehicles').select('*');
-  if (error) return res.status(500).json({ error: error.message });
-  res.json(data || []);
-});
-
-const FALLBACK_REQUIREMENTS = [
-  {
-    id: "REQ-20261111-0001",
-    requirement_code: "TRUCKX-REQ-20261111-0001",
-    client_id: "00000000-0000-0000-0000-000000000001",
-    origin: "Guwahati Logistics Hub, Assam",
-    pickup_address: "Guwahati Logistics Hub, Assam - 781001",
-    pickup_city: "Guwahati",
-    pickup_pincode: "781001",
-    destination: "Kolkata Port Terminal, West Bengal",
-    destination_address: "Kolkata Port Terminal, West Bengal - 700024",
-    destination_city: "Kolkata",
-    destination_pincode: "700024",
-    vehicle_type: "32 FT Multi-Axle (20 MT)",
-    required_capacity_mt: 20,
-    material_type: "Industrial Machinery & Parts",
-    status: "UNDER_REVIEW",
-    created_at: new Date().toISOString(),
-    client_companies: {
-      id: "00000000-0000-0000-0000-000000000001",
-      client_code: "CLI-NE-001",
-      company_name: "Tyju Logistics Pvt Ltd",
-      city: "Guwahati",
-      pincode: "781001",
-      gstin: "18AABCA1234F1Z1"
-    }
-  },
-  {
-    id: "REQ-20261111-0002",
-    requirement_code: "TRUCKX-REQ-20261111-0002",
-    client_id: "00000000-0000-0000-0000-000000000002",
-    origin: "Siliguri Distribution Yard, West Bengal",
-    pickup_address: "Siliguri Distribution Yard, West Bengal - 734001",
-    pickup_city: "Siliguri",
-    pickup_pincode: "734001",
-    destination: "Jorhat Commercial Depot, Assam",
-    destination_address: "Jorhat Commercial Depot, Assam - 785001",
-    destination_city: "Jorhat",
-    destination_pincode: "785001",
-    vehicle_type: "20 FT Container (10 MT)",
-    required_capacity_mt: 10,
-    material_type: "Automotive Components",
-    status: "RFQ_SENT",
-    created_at: new Date(Date.now() - 3600000).toISOString(),
-    client_companies: {
-      id: "00000000-0000-0000-0000-000000000002",
-      client_code: "CLI-NE-002",
-      company_name: "Tata Steel Northeast Distribution",
-      city: "Kolkata",
-      pincode: "700001",
-      gstin: "19AAACT2727Q1ZW"
-    }
-  }
-];
-
-app.get('/api/database/requirements', async (req: Request, res: Response) => {
-  try {
-    const { data: reqs, error: rErr } = await supabase
-      .from('requirements')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (rErr) throw rErr;
-
-    const { data: companies } = await supabase
-      .from('client_companies')
-      .select('id, client_code, company_name, registered_address, city, pincode, gstin, pan');
-
-    const companyMap = new Map((companies || []).map((c: any) => [c.id, c]));
-
-    const enriched = (reqs || []).map((r: any) => {
-      const comp = companyMap.get(r.client_id || r.client_company_id) || null;
-      return {
-        ...r,
-        client_companies: comp,
-        client_company: comp
-      };
-    });
-
-    res.json(enriched.length > 0 ? enriched : FALLBACK_REQUIREMENTS);
-  } catch (err: any) {
-    console.warn('Backend /api/database/requirements fallback engaged:', err?.message);
-    res.json(FALLBACK_REQUIREMENTS);
-  }
-});
-
-const FALLBACK_VENDOR_QUOTES = [
-  {
-    id: "VQ-20261111-0001",
-    quoted_rate: 65000,
-    version: 1,
-    is_locked: false,
-    submitted_at: new Date().toISOString(),
-    vendor_requests: {
-      id: "VR-20261111-0001",
-      requirement_id: "REQ-20261111-0001",
-      vendor_id: "00000000-0000-0000-0000-000000000010",
-      status: "QUOTED",
-      vendor_companies: {
-        id: "00000000-0000-0000-0000-000000000010",
-        vendor_name: "Brahmaputra Freight Carriers",
-        vendor_code: "VND-NE-001",
-        address: "Transport Nagar, Guwahati - 781001",
-        status: "APPROVED"
-      },
-      requirements: {
-        id: "REQ-20261111-0001",
-        requirement_code: "TRUCKX-REQ-20261111-0001",
-        pickup_address: "Guwahati Logistics Hub, Assam - 781001",
-        destination_address: "Kolkata Port Terminal, West Bengal - 700024",
-        vehicle_type: "32 FT Multi-Axle (20 MT)",
-        required_capacity_mt: 20,
-        client_companies: {
-          id: "00000000-0000-0000-0000-000000000001",
-          company_name: "Tyju Logistics Pvt Ltd"
-        }
-      }
-    },
-    vehicles: {
-      id: "VEH-0001",
-      registration_number: "AS-01-GC-4921",
-      vehicle_type: "32 FT Multi-Axle",
-      rated_capacity_mt: 20
-    },
-    drivers: {
-      id: "DRV-0001",
-      full_name: "Bikram Das",
-      mobile: "+91 98640 12345",
-      licence_number: "AS-012018004921"
-    }
-  }
-];
-
-app.get('/api/database/vendor-quotations', async (req: Request, res: Response) => {
-  try {
-    const { data, error } = await supabase
-      .from('vendor_quotations')
-      .select(`
-        id, quoted_rate, version, is_locked, submitted_at, vehicle_id, driver_id, vendor_request_id,
-        vendor_requests(
-          id, requirement_id, vendor_id, status, deadline_at,
-          vendor_companies(id, vendor_name, vendor_code, address, status),
-          requirements(id, requirement_code, pickup_address, destination_address, vehicle_type, required_capacity_mt, client_id, client_companies(id, company_name))
-        ),
-        vehicles(id, registration_number, vehicle_type, rated_capacity_mt),
-        drivers(id, full_name, mobile, licence_number)
-      `)
-      .order('submitted_at', { ascending: false });
-
-    if (error) throw error;
-    res.json(data && data.length > 0 ? data : FALLBACK_VENDOR_QUOTES);
-  } catch (err: any) {
-    console.warn('Backend /api/database/vendor-quotations fallback engaged:', err?.message);
-    res.json(FALLBACK_VENDOR_QUOTES);
-  }
-});
-
-const FALLBACK_CLIENT_QUOTES = [
-  {
-    id: "CQ-20261111-0001",
-    quote_number: "TRUCKX-QT-202611-0001",
-    requirement_id: "REQ-20261111-0001",
-    version: 1,
-    vendor_base_cost: 65000,
-    admin_margin: 6500,
-    margin_percent: 10,
-    gst_rate_percent: 18,
-    gst_amount: 12870,
-    total_client_amount: 84370,
-    validity_expires_at: new Date(Date.now() + 86400000 * 5).toISOString(),
-    status: "READY_TO_ISSUE",
-    created_at: new Date().toISOString(),
-    requirement: {
-      id: "REQ-20261111-0001",
-      requirement_reference: "TRUCKX-REQ-20261111-0001",
-      pickup_address: "Guwahati Logistics Hub, Assam - 781001",
-      destination_address: "Kolkata Port Terminal, West Bengal - 700024",
-      vehicle_type: "32 FT Multi-Axle (20 MT)",
-      cargo_description: "Industrial Machinery & Parts",
-      required_capacity_mt: 20,
-      client_company: {
-        id: "00000000-0000-0000-0000-000000000001",
-        company_name: "Tyju Logistics Pvt Ltd",
-        client_code: "CLI-NE-001"
-      }
-    }
-  },
-  {
-    id: "CQ-20261111-0002",
-    quote_number: "TRUCKX-QT-202611-0002",
-    requirement_id: "REQ-20261111-0002",
-    version: 1,
-    vendor_base_cost: 42000,
-    admin_margin: 5040,
-    margin_percent: 12,
-    gst_rate_percent: 18,
-    gst_amount: 8467,
-    total_client_amount: 55507,
-    validity_expires_at: new Date(Date.now() + 86400000 * 6).toISOString(),
-    status: "ISSUED",
-    created_at: new Date(Date.now() - 3600000 * 4).toISOString(),
-    requirement: {
-      id: "REQ-20261111-0002",
-      requirement_reference: "TRUCKX-REQ-20261111-0002",
-      pickup_address: "Siliguri Distribution Yard, West Bengal - 734001",
-      destination_address: "Jorhat Commercial Depot, Assam - 785001",
-      vehicle_type: "20 FT Container (10 MT)",
-      cargo_description: "Automotive Components",
-      required_capacity_mt: 10,
-      client_company: {
-        id: "00000000-0000-0000-0000-000000000002",
-        company_name: "Tata Steel Northeast Distribution",
-        client_code: "CLI-NE-002"
-      }
-    }
-  }
-];
-
-app.get('/api/database/client-quotes', async (req: Request, res: Response) => {
-  try {
-    const { data, error } = await supabase
-      .from('client_quotes')
-      .select(`
-        *,
-        requirement:requirements(
-          *,
-          client_company:client_companies(
-            id,
-            company_name,
-            client_code,
-            company_phone,
-            company_email,
-            city,
-            state
-          )
-        )
-      `)
-      .order('created_at', { ascending: false });
-
-    if (error) throw error;
-    res.json(data && data.length > 0 ? data : FALLBACK_CLIENT_QUOTES);
-  } catch (err: any) {
-    console.warn('Backend /api/database/client-quotes fallback engaged:', err?.message);
-    res.json(FALLBACK_CLIENT_QUOTES);
-  }
-});
-
-const FALLBACK_BOOKINGS = [
-  {
-    id: "BOK-20261030-85233",
-    booking_reference: "TRUCKX-BK-30102026-85233",
-    client_id: "00000000-0000-0000-0000-000000000001",
-    requirement_id: "REQ-20261030-0001",
-    accepted_quote_id: "CQ-20261030-0001",
-    booking_status: "COMPLETED",
-    payment_status: "Paid",
-    grand_total: 58500,
-    confirmed_at: "2026-10-30T10:01:00.000Z",
-    created_at: "2026-10-30T10:01:00.000Z",
-    updated_at: "2026-10-30T15:31:00.000Z",
-    client_company_name: "Tata Steel Logistics Hub 5233",
-    client_code: "CLI-001",
-    origin: "Beltola, Guwahati, Assam - 781028",
-    destination: "Siliguri Commercial Yard, West Bengal - 734001",
-    origin_city: "Beltola, AS",
-    destination_city: "Siliguri, WE",
-    total_trips: 1,
-    completed_trips: 1,
-    assigned_vehicle_number: "AS-01-E2E-5233B",
-    assigned_driver_name: "Sunil Das 5233",
-    trips: [
-      {
-        id: "TRIP-20261030-001",
-        trip_sequence: 1,
-        trip_status: "COMPLETED",
-        vendor_id: "00000000-0000-0000-0000-000000000010",
-        vendor_name: "Brahmaputra Freight Carriers",
-        vehicle_id: "v-5233",
-        vehicle_reg: "AS-01-E2E-5233B",
-        vehicle_type: "32 FT Multi-Axle (20 MT)",
-        driver_id: "d-5233",
-        driver_name: "Sunil Das 5233",
-        driver_phone: "+91 98640 52330",
-        vendor_rate: 48000,
-        pod_status: "VERIFIED"
-      }
-    ]
-  },
-  {
-    id: "BOK-20261029-85221",
-    booking_reference: "TRUCKX-BK-29102026-85221",
-    client_id: "00000000-0000-0000-0000-000000000002",
-    requirement_id: "REQ-20261029-0002",
-    accepted_quote_id: "CQ-20261029-0002",
-    booking_status: "IN_PROGRESS",
-    payment_status: "Partially Paid",
-    grand_total: 94000,
-    confirmed_at: "2026-10-29T11:20:00.000Z",
-    created_at: "2026-10-29T11:20:00.000Z",
-    updated_at: "2026-10-30T11:20:00.000Z",
-    client_company_name: "Rashmi Logistics Pvt Ltd",
-    client_code: "CLI-002",
-    origin: "Guwahati Logistics Hub, Assam",
-    destination: "Kolkata Port Terminal, West Bengal",
-    origin_city: "Guwahati, AS",
-    destination_city: "Kolkata, WB",
-    total_trips: 3,
-    completed_trips: 2,
-    assigned_vehicle_number: "ML-05-AB-7788",
-    assigned_driver_name: "Rakesh Sharma"
-  },
-  {
-    id: "BOK-20261029-85220",
-    booking_reference: "TRUCKX-BK-29102026-85220",
-    client_id: "00000000-0000-0000-0000-000000000003",
-    requirement_id: "REQ-20261029-0003",
-    accepted_quote_id: "CQ-20261029-0003",
-    booking_status: "CONFIRMED",
-    payment_status: "Pending",
-    grand_total: 120000,
-    confirmed_at: "2026-10-29T17:40:00.000Z",
-    created_at: "2026-10-29T17:40:00.000Z",
-    updated_at: "2026-10-29T17:40:00.000Z",
-    client_company_name: "Jindal Steel & Power",
-    client_code: "CLI-003",
-    origin: "Dibrugarh Terminal, Assam",
-    destination: "Rourkela Steel Yard, Odisha",
-    origin_city: "Dibrugarh, AS",
-    destination_city: "Rourkela, OD",
-    total_trips: 2,
-    completed_trips: 0,
-    assigned_vehicle_number: "",
-    assigned_driver_name: ""
-  },
-  {
-    id: "BOK-20261028-85199",
-    booking_reference: "TRUCKX-BK-28102026-85199",
-    client_id: "00000000-0000-0000-0000-000000000004",
-    requirement_id: "REQ-20261028-0004",
-    accepted_quote_id: "CQ-20261028-0004",
-    booking_status: "COMPLETED",
-    payment_status: "Paid",
-    grand_total: 82000,
-    confirmed_at: "2026-10-28T09:15:00.000Z",
-    created_at: "2026-10-28T09:15:00.000Z",
-    updated_at: "2026-10-29T09:15:00.000Z",
-    client_company_name: "AM/NS India Pvt Ltd",
-    client_code: "CLI-004",
-    origin: "Paradip Port, Odisha",
-    destination: "Angul Industrial Complex, Odisha",
-    origin_city: "Paradip, OD",
-    destination_city: "Angul, OD",
-    total_trips: 3,
-    completed_trips: 3,
-    assigned_vehicle_number: "OD-02-CD-3344",
-    assigned_driver_name: "Manoj Behera"
-  },
-  {
-    id: "BOK-20261028-85198",
-    booking_reference: "TRUCKX-BK-28102026-85198",
-    client_id: "00000000-0000-0000-0000-000000000005",
-    requirement_id: "REQ-20261028-0005",
-    accepted_quote_id: "CQ-20261028-0005",
-    booking_status: "CONFIRMED",
-    payment_status: "Pending",
-    grand_total: 45000,
-    confirmed_at: "2026-10-28T14:10:00.000Z",
-    created_at: "2026-10-28T14:10:00.000Z",
-    updated_at: "2026-10-28T14:10:00.000Z",
-    client_company_name: "SAIL Integrated Services",
-    client_code: "CLI-005",
-    origin: "Bokaro Steel City, Jharkhand",
-    destination: "Ranchi Logistics Hub, Jharkhand",
-    origin_city: "Bokaro, JH",
-    destination_city: "Ranchi, JH",
-    total_trips: 1,
-    completed_trips: 0,
-    assigned_vehicle_number: "",
-    assigned_driver_name: ""
-  }
-];
-
-app.get('/api/database/bookings', async (req: Request, res: Response) => {
-  try {
-    await ensureAdminAuth();
-    const { data: bookingsData, error } = await supabase
-      .from('bookings')
-      .select('*')
-      .order('confirmed_at', { ascending: false });
-
-    if (error) throw error;
-    if (!bookingsData || bookingsData.length === 0) {
-      return res.json([]);
-    }
-
-    const bookingIds = bookingsData.map((b: any) => b.id);
-    const clientIds = [...new Set(bookingsData.map((b: any) => b.client_id).filter(Boolean))];
-    const requirementIds = [...new Set(bookingsData.map((b: any) => b.requirement_id).filter(Boolean))];
-
-    const [{ data: clients }, { data: requirements }, { data: trips }] = await Promise.all([
-      clientIds.length > 0
-        ? supabase.from('client_companies').select('id, company_name, client_code').in('id', clientIds)
-        : Promise.resolve({ data: [] }),
-      requirementIds.length > 0
-        ? supabase
-            .from('requirements')
-            .select('*')
-            .in('id', requirementIds)
-        : Promise.resolve({ data: [] }),
-      bookingIds.length > 0
-        ? supabase.from('trips').select('id, booking_id, trip_status, vehicle:vehicles(registration_number), driver:drivers(full_name)').in('booking_id', bookingIds)
-        : Promise.resolve({ data: [] })
-    ]);
-
-    const clientMap = new Map((clients || []).map((c: any) => [c.id, c]));
-    const requirementMap = new Map((requirements || []).map((r: any) => [r.id, r]));
-
-    const buildFullAddr = (addr?: string, city?: string, state?: string, pin?: string) => {
-      const base = (addr || '').trim();
-      const lower = base.toLowerCase();
-      const extras = [city, state, pin]
-        .map((p) => (p ? String(p).trim() : ''))
-        .filter((p) => p && !lower.includes(p.toLowerCase()));
-      return [base, ...extras].filter(Boolean).join(', ');
-    };
-
-    const enriched = bookingsData.map((b: any) => {
-      const client = clientMap.get(b.client_id);
-      const reqRecord = requirementMap.get(b.requirement_id);
-      const bookingTrips = (trips || []).filter((t: any) => t.booking_id === b.id);
-      const completedTrips = bookingTrips.filter((t: any) => t.trip_status === 'COMPLETED' || t.trip_status === 'DELIVERED').length;
-
-      const originFull = buildFullAddr(reqRecord?.pickup_address || reqRecord?.origin, reqRecord?.pickup_city, reqRecord?.pickup_state, reqRecord?.pickup_pincode);
-      const destFull = buildFullAddr(reqRecord?.destination_address || reqRecord?.destination, reqRecord?.destination_city, reqRecord?.destination_state, reqRecord?.destination_pincode);
-      const firstVehicle = bookingTrips.find((t: any) => {
-        const v = Array.isArray(t.vehicle) ? t.vehicle[0] : t.vehicle;
-        return Boolean(v?.registration_number);
-      });
-      const firstDriver = bookingTrips.find((t: any) => {
-        const d = Array.isArray(t.driver) ? t.driver[0] : t.driver;
-        return Boolean(d?.full_name);
-      });
-      const vObj: any = firstVehicle ? (Array.isArray(firstVehicle.vehicle) ? firstVehicle.vehicle[0] : firstVehicle.vehicle) : null;
-      const dObj: any = firstDriver ? (Array.isArray(firstDriver.driver) ? firstDriver.driver[0] : firstDriver.driver) : null;
-
-      return {
-        ...b,
-        booking_reference: b.booking_code || b.booking_reference || (b.id.startsWith('TRUCKX-BK-') ? b.id : `TRUCKX-BK-${b.id}`),
-        client_company_name: client?.company_name || 'Unlinked Client',
-        client_code: client?.client_code || (b.client_id ? `CLI-${String(b.client_id).replace(/-/g, '').slice(0, 6).toUpperCase()}` : '—'),
-        origin: originFull || 'Origin Address Not Specified',
-        destination: destFull || 'Destination Address Not Specified',
-        origin_city: reqRecord?.pickup_city || originFull.split(',')[0]?.trim() || 'Origin Pending',
-        destination_city: reqRecord?.destination_city || destFull.split(',')[0]?.trim() || 'Destination Pending',
-        total_trips: bookingTrips.length,
-        completed_trips: completedTrips,
-        assigned_vehicle_number: vObj?.registration_number || 'Unassigned',
-        assigned_driver_name: dObj?.full_name || 'Pending',
-        payment_status: b.payment_status || 'Pending',
-      };
-    });
-
-    res.json(enriched);
-  } catch (err: any) {
-    console.error('Backend /api/database/bookings error:', err?.message);
-    res.status(500).json({ error: err?.message || 'Failed to load bookings from database.' });
-  }
-});
+// 3d. Database Entity Queries (modularized with pagination)
+app.use(createDatabaseRouter(ensureAdminAuth));
 
 // 4. Dashboard KPIs & Analytics
 let cachedDashboardStats: { data: any; expiresAt: number } | null = null;
 const DASHBOARD_STATS_TTL_MS = 15 * 1000; // 15 seconds
 
-app.get('/api/dashboard/stats', async (req: Request, res: Response) => {
+app.get('/api/dashboard/stats', authenticateAdmin, async (req: Request, res: Response) => {
   const now = Date.now();
   if (cachedDashboardStats && cachedDashboardStats.expiresAt > now) {
     res.setHeader('Cache-Control', 'public, max-age=15');
@@ -4517,7 +3781,7 @@ app.get('/api/dashboard/stats', async (req: Request, res: Response) => {
 });
 
 // 5. Universal Search API
-app.get('/api/search', async (req: Request, res: Response) => {
+app.get('/api/search', authenticateAdmin, async (req: Request, res: Response) => {
   const query = (req.query.q as string || '').toLowerCase().trim();
   const category = (req.query.category as string || 'all').toLowerCase();
 
@@ -4620,13 +3884,13 @@ app.get('/api/search', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/search/recent/clear', (req: Request, res: Response) => {
+app.post('/api/search/recent/clear', authenticateToken, (req: Request, res: Response) => {
   recentSearches = [];
   res.json({ success: true, recentSearches });
 });
 
 // 6. Real-Time FCM Notifications API
-app.get('/api/notifications', async (req: Request, res: Response) => {
+app.get('/api/notifications', authenticateToken, async (req: Request, res: Response) => {
   try {
     const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
     const role = typeof req.query.role === 'string' ? req.query.role.toUpperCase() : undefined;
@@ -4677,7 +3941,7 @@ app.get('/api/notifications', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/notifications/:id/read', async (req: Request, res: Response) => {
+app.post('/api/notifications/:id/read', authenticateToken, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     await supabase
@@ -4690,7 +3954,7 @@ app.post('/api/notifications/:id/read', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/notifications/read-all', async (req: Request, res: Response) => {
+app.post('/api/notifications/read-all', authenticateToken, async (req: Request, res: Response) => {
   try {
     const { userId, role } = req.body || {};
     let query = supabase
@@ -4708,7 +3972,7 @@ app.post('/api/notifications/read-all', async (req: Request, res: Response) => {
   }
 });
 
-app.delete('/api/notifications/:id', async (req: Request, res: Response) => {
+app.delete('/api/notifications/:id', authenticateToken, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     await supabase
@@ -4752,7 +4016,7 @@ app.post('/api/notifications/unregister-token', async (req: Request, res: Respon
 });
 
 // Centralized FCM Push Notification Dispatcher (for Backend & Admin Business Events)
-app.post('/api/notifications/send-push', async (req: Request, res: Response) => {
+app.post('/api/notifications/send-push', authenticateToken, async (req: Request, res: Response) => {
   const { to, userId, role, title, body, notificationType, category, entityType, entityId, deepLink, eventKey, data } = req.body;
 
   if (!title || !body) {
@@ -4801,7 +4065,7 @@ app.post('/api/notifications/send-push', async (req: Request, res: Response) => 
 });
 
 // Device Tokens Inspector (Admin view)
-app.get('/api/notifications/device-tokens', async (req: Request, res: Response) => {
+app.get('/api/notifications/device-tokens', authenticateAdmin, async (req: Request, res: Response) => {
   const { role, userId } = req.query;
   const tokens = await NotificationService.getTokensAsync({
     role: typeof role === 'string' ? role : undefined,
@@ -5027,7 +4291,7 @@ app.post('/api/pricing/create-client-quote', authenticateAdmin, async (req: Auth
 });
 
 // 2. Client View: Fetch Client Quotation with Strict Confidentiality Stripping
-app.get('/api/client/quotes/:requirementId', async (req: Request, res: Response) => {
+app.get('/api/client/quotes/:requirementId', authenticateToken, async (req: Request, res: Response) => {
   try {
     const { requirementId } = req.params;
     if (!requirementId) {
@@ -5071,7 +4335,7 @@ app.get('/api/client/quotes/:requirementId', async (req: Request, res: Response)
 });
 
 // 3. Vendor View: Fetch Calling Vendor's Quotations (Zero Access to Competitor or Client Prices)
-app.get('/api/vendor/quotes/:requirementId', async (req: Request, res: Response) => {
+app.get('/api/vendor/quotes/:requirementId', authenticateToken, async (req: Request, res: Response) => {
   try {
     const { requirementId } = req.params;
     const vendorId = req.query.vendorId as string;
@@ -5117,7 +4381,7 @@ app.get('/api/vendor/quotes/:requirementId', async (req: Request, res: Response)
 });
 
 // 3b. Authoritative Vendor Quotation Submission with Automatic Versioning and Bidding Deadlines
-app.post('/api/vendor/submit-quotation', async (req: Request, res: Response) => {
+app.post('/api/vendor/submit-quotation', authenticateToken, async (req: Request, res: Response) => {
   try {
     const {
       vendorId,
@@ -5840,7 +5104,7 @@ app.post('/api/pricing/override-margin', authenticateAdmin, async (req: Authenti
  * - Synchronizes winning vendor quotation to ACCEPTED
  * - Writes immutable audit log to auth_audit_log
  */
-app.post('/api/client/quotes/:quoteId/accept', async (req: Request, res: Response) => {
+app.post('/api/client/quotes/:quoteId/accept', authenticateToken, async (req: Request, res: Response) => {
   const { quoteId } = req.params;
   const { clientId, notes } = req.body;
   const db = getSupabaseClient(req.headers['authorization']);
@@ -6116,7 +5380,7 @@ app.post('/api/client/quotes/:quoteId/accept', async (req: Request, res: Respons
  * POST /api/client/quotes/:quoteId/reject
  * Allows client to reject an issued quotation with optional reasoning
  */
-app.post('/api/client/quotes/:quoteId/reject', async (req: Request, res: Response) => {
+app.post('/api/client/quotes/:quoteId/reject', authenticateToken, async (req: Request, res: Response) => {
   const { quoteId } = req.params;
   const { clientId, reason } = req.body;
   const db = getSupabaseClient(req.headers['authorization']);
@@ -6315,7 +5579,7 @@ app.post('/api/bookings/emergency-direct-create', authenticateAdmin, idempotency
  * GET /api/bookings/:bookingId
  * Returns booking details with client and requirement context
  */
-app.get('/api/bookings/:bookingId', async (req: Request, res: Response) => {
+app.get('/api/bookings/:bookingId', authenticateToken, async (req: Request, res: Response) => {
   const { bookingId } = req.params;
   try {
     const { data: booking, error: bErr } = await supabase
@@ -6744,7 +6008,7 @@ app.post('/api/trips/:tripId/assign', authenticateToken, async (req: Authenticat
  * GET /api/vendor/trips
  * Returns awarded trips for the calling vendor with commercial confidentiality enforcement
  */
-app.get('/api/vendor/trips', async (req: Request, res: Response) => {
+app.get('/api/vendor/trips', authenticateToken, async (req: Request, res: Response) => {
   const vendorId = req.query.vendorId as string;
   const db = getSupabaseClient(req.headers['authorization']);
 
@@ -6807,7 +6071,7 @@ app.get('/api/vendor/trips', async (req: Request, res: Response) => {
  * - Vendor caller: client selling price is excluded
  * - Admin caller: full audit details
  */
-app.get('/api/trips/:tripId', async (req: Request, res: Response) => {
+app.get('/api/trips/:tripId', authenticateToken, async (req: Request, res: Response) => {
   const tripId = req.params.tripId as string;
   const role = ((req.query.role as string) || (req.headers['x-user-role'] as string) || 'CLIENT').toUpperCase();
   const db = getSupabaseClient(req.headers['authorization']);
@@ -7332,7 +6596,7 @@ app.post('/api/trips/:tripId/link-ewaybill', authenticateToken, async (req: Auth
  * - Vendor view strictly omits client selling price
  * - Admin view provides complete audit details
  */
-app.get('/api/trips/:tripId/lr', async (req: Request, res: Response) => {
+app.get('/api/trips/:tripId/lr', authenticateToken, async (req: Request, res: Response) => {
   const { tripId } = req.params;
   const role = ((req.query.role as string) || (req.headers['x-user-role'] as string) || 'DRIVER').toUpperCase();
   const db = getSupabaseClient(req.headers['authorization']);
@@ -7470,7 +6734,7 @@ app.get('/api/trips/:tripId/lr', async (req: Request, res: Response) => {
  * - Enriched with cargo, route, LR, and e-waybill status
  * - Commercial financial metrics strictly omitted (confidentiality protection)
  */
-app.get('/api/driver/trips', async (req: Request, res: Response) => {
+app.get('/api/driver/trips', authenticateToken, async (req: Request, res: Response) => {
   const driverId = req.query.driverId as string;
   const db = getSupabaseClient(req.headers['authorization']);
 
@@ -7643,7 +6907,7 @@ export function recordAuditLog(entry: {
   return item;
 }
 
-app.get('/api/audit-logs', (req: Request, res: Response) => {
+app.get('/api/audit-logs', authenticateAdmin, (req: Request, res: Response) => {
   const { eventType, limit = 50 } = req.query;
   let logs = memoryAuditLogs;
   if (eventType) {
@@ -8149,7 +7413,7 @@ app.post('/api/trips/:tripId/geofence-check', authenticateToken, async (req: Aut
  * - Returns waypoint events history and recent breadcrumbs
  * - CONFIDENTIALITY PROTECTION: Strictly omits vendor_rate and client price figures
  */
-app.get('/api/trips/:tripId/tracking', async (req: Request, res: Response) => {
+app.get('/api/trips/:tripId/tracking', authenticateToken, async (req: Request, res: Response) => {
   const tripId = req.params.tripId as string;
   const db = getSupabaseClient(req.headers['authorization'] as string | undefined);
 
@@ -8442,7 +7706,7 @@ app.post('/api/trips/:tripId/pod', authenticateToken, async (req: AuthenticatedR
  * GET /api/trips/:tripId/pod
  * Fetches e-POD submission details and document records
  */
-app.get('/api/trips/:tripId/pod', async (req: Request, res: Response) => {
+app.get('/api/trips/:tripId/pod', authenticateToken, async (req: Request, res: Response) => {
   const tripId = req.params.tripId as string;
   const db = getSupabaseClient(req.headers['authorization'] as string | undefined);
 
@@ -8978,7 +8242,7 @@ app.post('/api/trips/:tripId/weighbridge', authenticateToken, async (req: Authen
  * GET /api/trips/:tripId/weighbridge
  * Returns weighment history and tolerance analysis
  */
-app.get('/api/trips/:tripId/weighbridge', async (req: Request, res: Response) => {
+app.get('/api/trips/:tripId/weighbridge', authenticateToken, async (req: Request, res: Response) => {
   const tripId = req.params.tripId as string;
   const db = getSupabaseClient(req.headers['authorization'] as string | undefined);
 
@@ -9147,7 +8411,7 @@ app.post('/api/trips/:tripId/claims', authenticateToken, async (req: Authenticat
  * GET /api/trips/:tripId/claims
  * Returns damage and shortage claims filed for trip
  */
-app.get('/api/trips/:tripId/claims', async (req: Request, res: Response) => {
+app.get('/api/trips/:tripId/claims', authenticateToken, async (req: Request, res: Response) => {
   const tripId = req.params.tripId as string;
   const db = getSupabaseClient(req.headers['authorization'] as string | undefined);
 
@@ -9557,7 +8821,7 @@ app.post('/api/invoices/client/generate', authenticateToken, idempotencyMiddlewa
  * GET /api/invoices/client/:invoiceId
  * Returns invoice details with commercial confidentiality enforcement
  */
-app.get('/api/invoices/client/:invoiceId', async (req: Request, res: Response) => {
+app.get('/api/invoices/client/:invoiceId', authenticateToken, async (req: Request, res: Response) => {
   const invoiceId = req.params.invoiceId as string;
   const db = getSupabaseClient(req.headers['authorization'] as string | undefined);
 
@@ -9986,7 +9250,7 @@ app.post('/api/payouts/transporter/generate', authenticateAdmin, idempotencyMidd
  * GET /api/payouts/transporter/:payoutId
  * Returns payout slip details with commercial confidentiality enforcement
  */
-app.get('/api/payouts/transporter/:payoutId', async (req: Request, res: Response) => {
+app.get('/api/payouts/transporter/:payoutId', authenticateToken, async (req: Request, res: Response) => {
   const payoutId = req.params.payoutId as string;
   const db = getSupabaseClient(req.headers['authorization'] as string | undefined);
 

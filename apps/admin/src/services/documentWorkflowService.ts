@@ -1,4 +1,5 @@
 import { supabase, ensureAdminSession } from '../utils/supabase';
+import { apiFetch } from '../utils/api';
 
 export type LoadingDocumentType =
   | 'TAX_INVOICE'
@@ -375,9 +376,8 @@ export const documentWorkflowService = {
       // Dispatch push notification to relevant role (Driver or Vendor)
       try {
         const targetRole = prevDoc?.category === 'DRIVER' ? 'DRIVER' : 'VENDOR';
-        await fetch('/api/notifications/send-push', {
+        await apiFetch('/notifications/send-push', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             userId: prevDoc?.reference_id,
             role: targetRole,

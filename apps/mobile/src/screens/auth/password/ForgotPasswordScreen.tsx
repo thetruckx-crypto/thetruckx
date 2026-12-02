@@ -45,9 +45,10 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
     setLoading(true);
     try {
       const res = await authService.sendOtp(cleanPhone, 'PASSWORD_RESET');
+      const devHint = typeof __DEV__ !== 'undefined' && __DEV__ && res.testCode ? ` (${res.testCode})` : '';
       Alert.alert(
         'Recovery Code Sent',
-        `A 6-digit verification code (123456) has been dispatched to +91 ${cleanPhone}.`,
+        `A 6-digit verification code${devHint} has been dispatched to +91 ${cleanPhone}.`,
         [{ text: 'Continue', onPress: () => onCodeSent(cleanPhone, res.testCode) }]
       );
     } catch (err: any) {

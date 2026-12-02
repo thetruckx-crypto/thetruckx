@@ -48,20 +48,8 @@ export function invalidateClientShipmentsCache(clientId?: string) {
   }
 }
 
-export function getBackendApiUrl(): string {
-  const envUrl = process.env.EXPO_PUBLIC_API_URL;
-  if (envUrl && !envUrl.includes('192.168.0.114')) {
-    return envUrl;
-  }
-  const debuggerHost = Constants.expoConfig?.hostUri || (Constants as any).manifest2?.extra?.expoGo?.debuggerHost || (Constants as any).manifest?.debuggerHost;
-  if (debuggerHost) {
-    const ip = debuggerHost.split(':')[0];
-    if (ip && ip !== 'localhost' && ip !== '127.0.0.1') {
-      return `http://${ip}:5000/api`;
-    }
-  }
-  return Platform.OS === 'android' ? 'http://10.0.2.2:5000/api' : 'http://localhost:5000/api';
-}
+import { getBackendApiUrl, getAuthHeaders } from '../utils/apiConfig';
+export { getBackendApiUrl };
 
 export interface SavedAddressItem {
   id: string;
@@ -2076,7 +2064,7 @@ export const clientService = {
         const timer = setTimeout(() => controller.abort(), 3000);
         const response = await fetch(`${backendUrl}/client/quotes/${quoteId}/accept`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await getAuthHeaders(),
           body: JSON.stringify({ clientId }),
           signal: controller.signal,
         });
@@ -2861,7 +2849,7 @@ export const clientService = {
       const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
       const resp = await fetch(`${apiBase}/api/invoices/client/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(),
         body: JSON.stringify(payload),
       });
       return await resp.json();
@@ -2873,7 +2861,9 @@ export const clientService = {
   async getInvoice(invoiceId: string): Promise<ClientInvoice | null> {
     try {
       const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/invoices/client/${encodeURIComponent(invoiceId)}`);
+      const resp = await fetch(`${apiBase}/api/invoices/client/${encodeURIComponent(invoiceId)}`, {
+        headers: await getAuthHeaders(),
+      });
       const data = await resp.json();
       return data?.invoice || null;
     } catch {
@@ -2895,7 +2885,7 @@ export const clientService = {
       const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
       const resp = await fetch(`${apiBase}/api/invoices/client/${encodeURIComponent(invoiceId)}/record-payment`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(),
         body: JSON.stringify(payload),
       });
       return await resp.json();

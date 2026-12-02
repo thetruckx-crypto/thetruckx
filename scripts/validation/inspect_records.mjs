@@ -11,7 +11,7 @@ async function inspect() {
     'client_users',
     'vendor_companies',
     'vendor_users',
-    'transport_requirements',
+    'requirements',
     'client_quotes',
     'bookings',
     'trips',

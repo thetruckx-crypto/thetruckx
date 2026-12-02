@@ -4,6 +4,7 @@ import {
   Loader2, User, Truck, Building2, Circle
 } from "lucide-react";
 import { supabase } from "../../utils/supabase";
+import { useToast } from "../../context/ToastContext";
 
 type ThreadType = "CLIENT" | "VENDOR" | "DRIVER";
 
@@ -35,6 +36,7 @@ const TAB_ICONS: Record<ThreadType, React.ReactNode> = {
 };
 
 export const CommunicationsModule: React.FC = () => {
+  const toast = useToast();
   const [activeTab, setActiveTab] = useState<ThreadType>("CLIENT");
   const [threads, setThreads] = useState<Thread[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -193,16 +195,8 @@ export const CommunicationsModule: React.FC = () => {
       }
     } catch (e: any) {
       console.error("Failed to send message:", e);
-      // Fallback local update
-      setMessages(prev => [...prev, {
-        id: Date.now().toString(),
-        thread_id: selectedThread.id,
-        sender_id: "admin",
-        sender_name: "Admin",
-        sender_type: "ADMIN",
-        content,
-        created_at: new Date().toISOString(),
-      }]);
+      setNewMsg(content);
+      toast.error(e?.message || "Failed to send message. Please try again.");
     } finally {
       setSending(false);
     }

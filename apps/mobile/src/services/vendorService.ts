@@ -37,30 +37,7 @@ export interface VendorStepValidationResult {
   completedCount: number;
 }
 
-function getBackendApiUrl(): string {
-  const envUrl = process.env.EXPO_PUBLIC_API_URL;
-  const debuggerHost =
-    Constants.expoConfig?.hostUri ||
-    (Constants as any).manifest2?.extra?.expoGo?.debuggerHost ||
-    (Constants as any).manifest?.debuggerHost ||
-    '';
-  const hostIp = debuggerHost ? debuggerHost.split(':')[0] : '';
-
-  if (envUrl && !envUrl.includes('192.168.0.114')) {
-    if (Platform.OS === 'android') {
-      if (hostIp && hostIp !== 'localhost' && hostIp !== '127.0.0.1') {
-        return envUrl.replace(/localhost|127\.0\.0\.1|10\.0\.2\.2/, hostIp);
-      }
-      return envUrl;
-    }
-    return envUrl;
-  }
-
-  if (hostIp && hostIp !== 'localhost' && hostIp !== '127.0.0.1') {
-    return `http://${hostIp}:5000/api`;
-  }
-  return Platform.OS === 'android' ? 'http://10.0.2.2:5000/api' : 'http://localhost:5000/api';
-}
+import { getBackendApiUrl, getAuthHeaders } from '../utils/apiConfig';
 
 function getCandidateBackendUrls(): string[] {
   const primary = getBackendApiUrl().replace(/\/+$/, '');
@@ -3616,7 +3593,7 @@ export const vendorService = {
       const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
       const resp = await fetch(`${apiBase}/api/payouts/transporter/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(),
         body: JSON.stringify(payload),
       });
       return await resp.json();

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
+    "test": "node --test dist/middleware/auth.test.js dist/middleware/rateLimit.test.js dist/utils/pagination.test.js dist/routes/routes.test.js dist/services/idGenerator.test.js",
     "start": "node dist/index.js",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push"

@@ -16,7 +16,10 @@ describe('NECL Vendor Registration Steps 3–7 Implementation Verification', () 
   const step7Code = fs.readFileSync(path.join(screensDir, 'VendorDocumentUploadScreen.tsx'), 'utf-8');
   const reviewCode = fs.readFileSync(path.join(screensDir, 'VendorApplicationReviewScreen.tsx'), 'utf-8');
   const typesCode = fs.readFileSync(path.join(mobileSrcDir, 'types.ts'), 'utf-8');
-  const serverCode = fs.readFileSync(path.join(rootDir, 'server/src/index.ts'), 'utf-8');
+  const serverCode =
+    fs.readFileSync(path.join(rootDir, 'server/src/index.ts'), 'utf-8') +
+    '\n' +
+    fs.readFileSync(path.join(rootDir, 'server/src/routes/hubsRoutes.ts'), 'utf-8');
   const vendorServiceCode = fs.readFileSync(path.join(mobileSrcDir, 'services/vendorService.ts'), 'utf-8');
 
   describe('1. Step 3: Business & Location Details', () => {
@@ -61,7 +64,7 @@ describe('NECL Vendor Registration Steps 3–7 Implementation Verification', () 
     it('should fetch active regional hubs dynamically from backend/database', () => {
       expect(step4Code).toContain('vendorService.getActiveRegionalHubs');
       expect(vendorServiceCode).toContain('getActiveRegionalHubs');
-      expect(serverCode).toContain("app.get('/api/regional-hubs'");
+      expect(serverCode).toContain(".get('/api/regional-hubs'");
     });
 
     it('should replace the long hub list with a searchable multi-select dropdown', () => {
@@ -96,7 +99,7 @@ describe('NECL Vendor Registration Steps 3–7 Implementation Verification', () 
       expect(step4Code).toContain('handleSaveNewHub');
       expect(step4Code).toContain('vendorService.addRegionalHub');
       expect(vendorServiceCode).toContain('addRegionalHub');
-      expect(serverCode).toContain("app.post('/api/regional-hubs'");
+      expect(serverCode).toContain(".post('/api/regional-hubs'");
     });
 
     it('should provide an "Other" option with text field and Add (+) button for manual locations', () => {

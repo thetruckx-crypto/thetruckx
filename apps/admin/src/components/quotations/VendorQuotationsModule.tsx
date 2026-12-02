@@ -197,7 +197,7 @@ export const VendorQuotationsModule: React.FC = () => {
     // TIER 2: Backend API Gateway
     if (!rawData) {
       try {
-        const res = await apiFetch('/database/vendor-quotations');
+        const res = await apiFetch('/database/vendor-quotations?limit=250');
         if (res.ok) {
           const apiData = await res.json();
           if (Array.isArray(apiData) && apiData.length > 0) {

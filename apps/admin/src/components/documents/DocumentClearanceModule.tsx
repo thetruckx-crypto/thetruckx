@@ -5,6 +5,7 @@ import {
   User, Package, ArrowUpDown, ExternalLink, ShieldAlert
 } from "lucide-react";
 import { supabase } from "../../utils/supabase";
+import { apiFetch } from "../../utils/api";
 import {
   fetchEvaluatedPreTripQueue,
   EvaluatedPreTripItem,
@@ -317,9 +318,8 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
       ]);
 
       if (driverId) {
-        await fetch("/api/notifications/send-push", {
+        await apiFetch("/notifications/send-push", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             userId: driverId,
             role: "DRIVER",
@@ -415,9 +415,8 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
       ]);
 
       if (driverId) {
-        await fetch("/api/notifications/send-push", {
+        await apiFetch("/notifications/send-push", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             userId: driverId,
             role: "DRIVER",

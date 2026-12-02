@@ -851,9 +851,8 @@ export const VendorProfile: React.FC<VendorProfileProps> = ({
                           event_type: 'ADMIN_VENDOR_MESSAGE',
                           details: { vendorId: vendor.id, message: msg.trim() },
                         }]);
-                        await fetch('/api/notifications/send-push', {
+                        await apiFetch('/notifications/send-push', {
                           method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
                           body: JSON.stringify({
                             userId: vendor.id,
                             role: 'VENDOR',

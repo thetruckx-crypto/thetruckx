@@ -227,7 +227,7 @@ export const ClientProfile: React.FC<ClientProfileProps> = ({ clientId, onBack }
       } else {
         console.warn("Requirements direct query warning, trying backend fallback:", rErr?.message);
         try {
-          const res = await apiFetch("/database/requirements");
+          const res = await apiFetch("/database/requirements?limit=250");
           if (res.ok) {
             const allReqs = await res.json();
             resolvedReqs = (allReqs || []).filter((r: any) => r.client_id === compData.id);

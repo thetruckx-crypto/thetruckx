@@ -458,7 +458,7 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
     // TIER 3: Backend API Gateway
     if (!rawData) {
       try {
-        const res = await apiFetch("/database/requirements");
+        const res = await apiFetch("/database/requirements?limit=250");
         if (res.ok) {
           const apiData = await res.json();
           if (Array.isArray(apiData) && apiData.length > 0) {
@@ -1302,9 +1302,8 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
       // Real-time notification for Under Review status
       if (newStatus === "UNDER_REVIEW") {
         try {
-          await fetch("/api/notifications/send-push", {
+          await apiFetch("/notifications/send-push", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               userId: selectedReq.client_id,
               role: "CLIENT",
@@ -1471,9 +1470,8 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
       // Dispatch notifications to invited vendors
       for (const vId of newVendorIds) {
         try {
-          await fetch("/api/notifications/send-push", {
+          await apiFetch("/notifications/send-push", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               userId: vId,
               role: "VENDOR",
@@ -1565,9 +1563,8 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
 
       // Dispatch push notification to client
       try {
-        await fetch("/api/notifications/send-push", {
+        await apiFetch("/notifications/send-push", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             userId: correctionsModalReq.client_id,
             role: "CLIENT",
@@ -1668,9 +1665,8 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
 
       // Dispatch push notification to client
       try {
-        await fetch("/api/notifications/send-push", {
+        await apiFetch("/notifications/send-push", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             userId: emergencyBookingReq.client_id,
             role: "CLIENT",

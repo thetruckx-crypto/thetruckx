@@ -110,13 +110,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       }
 
       const res = await authService.sendOtp(cleanPhone, 'LOGIN', role);
-      onContinueToOtp(cleanPhone, 'LOGIN', res.testCode || '123456');
+      const isDevMode = typeof __DEV__ !== 'undefined' && __DEV__;
+      onContinueToOtp(cleanPhone, 'LOGIN', res.testCode || (isDevMode ? '123456' : undefined));
     } catch (err: any) {
       const msg = err.message || '';
       if (msg.includes('WRONG_ROLE')) {
         setInlineError(msg);
-      } else {
+      } else if (typeof __DEV__ !== 'undefined' && __DEV__) {
         onContinueToOtp(cleanPhone, 'LOGIN', '123456');
+      } else {
+        setInlineError(msg || 'Unable to send verification code. Please try again.');
       }
     } finally {
       setLoading(false);

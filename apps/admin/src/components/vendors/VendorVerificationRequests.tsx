@@ -110,7 +110,7 @@ export const VendorVerificationRequests: React.FC<VendorVerificationRequestsProp
     // TIER 2: Backend API Gateway (/api/database/vendors)
     if (!resolvedCompanies) {
       try {
-        const res = await apiFetch('/database/vendors');
+        const res = await apiFetch('/database/vendors?limit=250');
         if (res.ok) {
           const apiVendors = await res.json();
           if (Array.isArray(apiVendors) && apiVendors.length > 0) {

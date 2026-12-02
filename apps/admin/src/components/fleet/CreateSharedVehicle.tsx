@@ -93,13 +93,13 @@ export const CreateSharedVehicle: React.FC<CreateSharedVehicleProps> = ({
         .single();
 
       if (supaErr) {
-        console.warn('Vehicle insertion fallback notice:', supaErr.message);
+        setError(supaErr.message || 'Failed to register vehicle in database.');
+        return;
       }
 
       onCreated(data?.id || vehiclePayload.id);
     } catch (err: any) {
-      console.warn('Local fallback save for demonstration:', err.message);
-      onCreated(vehiclePayload.id);
+      setError(err?.message || 'Unable to register vehicle. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }

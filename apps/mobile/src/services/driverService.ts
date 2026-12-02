@@ -18,20 +18,7 @@ import { uploadDocumentToStorage, getSecureDocumentSignedUrl } from '../utils/mo
 
 const DRIVER_DRAFT_KEY = '@necl_driver_registration_draft';
 
-function getBackendApiUrl(): string {
-  const envUrl = process.env.EXPO_PUBLIC_API_URL;
-  if (envUrl && !envUrl.includes('192.168.0.114')) {
-    return envUrl;
-  }
-  const debuggerHost = Constants.expoConfig?.hostUri || (Constants as any).manifest2?.extra?.expoGo?.debuggerHost || (Constants as any).manifest?.debuggerHost;
-  if (debuggerHost) {
-    const ip = debuggerHost.split(':')[0];
-    if (ip && ip !== 'localhost' && ip !== '127.0.0.1') {
-      return `http://${ip}:5000/api`;
-    }
-  }
-  return Platform.OS === 'android' ? 'http://10.0.2.2:5000/api' : 'http://localhost:5000/api';
-}
+import { getBackendApiUrl, getAuthHeaders } from '../utils/apiConfig';
 
 export const driverService = {
   // In-memory active registration form data (drafts removed from local storage)
@@ -805,6 +792,7 @@ export const driverService = {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 2000);
         const apiRes = await fetch(`${getBackendApiUrl()}/driver/trips?driverId=${encodeURIComponent(driverId)}`, {
+          headers: await getAuthHeaders(),
           signal: controller.signal,
         }).finally(() => clearTimeout(timeoutId));
 
@@ -1592,7 +1580,9 @@ export const driverService = {
   async getWeighbridge(tripId: string): Promise<any> {
     try {
       const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/trips/${tripId}/weighbridge`);
+      const resp = await fetch(`${apiBase}/api/trips/${tripId}/weighbridge`, {
+        headers: await getAuthHeaders(),
+      });
       return await resp.json();
     } catch (err: any) {
       return { success: false, error: err.message || 'Failed to fetch weighbridge records' };
@@ -1605,7 +1595,7 @@ export const driverService = {
       const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
       const resp = await fetch(`${apiBase}/api/trips/${tripId}/claims`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(),
         body: JSON.stringify(payload),
       });
       return await resp.json();
@@ -1617,7 +1607,9 @@ export const driverService = {
   async getTripClaims(tripId: string): Promise<any> {
     try {
       const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/trips/${tripId}/claims`);
+      const resp = await fetch(`${apiBase}/api/trips/${tripId}/claims`, {
+        headers: await getAuthHeaders(),
+      });
       return await resp.json();
     } catch (err: any) {
       return { success: false, error: err.message || 'Failed to fetch claims' };

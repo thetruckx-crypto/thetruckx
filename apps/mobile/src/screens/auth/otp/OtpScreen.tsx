@@ -32,7 +32,7 @@ interface OtpScreenProps {
 
 export const OtpScreen: React.FC<OtpScreenProps> = ({
   mobileNumber,
-  testCode = '123456',
+  testCode = typeof __DEV__ !== 'undefined' && __DEV__ ? '123456' : undefined,
   role = 'CLIENT',
   purpose = 'LOGIN',
   onBack,
@@ -126,7 +126,8 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
         setErrorMessage(cleanMsg);
         Alert.alert('Role Mismatch', cleanMsg, [{ text: 'OK', onPress: onBack }]);
       } else {
-        setErrorMessage(msg || 'Invalid code. Try 123456 to continue.');
+        const isDevMode = typeof __DEV__ !== 'undefined' && __DEV__;
+        setErrorMessage(msg || (isDevMode ? 'Invalid code. Try 123456 to continue.' : 'Invalid or expired verification code.'));
       }
     } finally {
       setLoading(false);

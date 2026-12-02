@@ -137,9 +137,10 @@ export const VendorApplicationReviewScreen: React.FC<VendorApplicationReviewScre
       // 4. Send OTP only after reviewing application; submit happens after OTP verification
       if (onProceedToOtp) {
         const otpRes = await authService.sendOtp(cleanMobile, 'REGISTRATION', 'VENDOR');
+        const isDevMode = typeof __DEV__ !== 'undefined' && __DEV__;
         onProceedToOtp({
           targetPhone: cleanMobile,
-          testCode: otpRes.testCode || '123456',
+          testCode: otpRes.testCode || (isDevMode ? '123456' : undefined),
           formData: finalFormData,
         });
         return;

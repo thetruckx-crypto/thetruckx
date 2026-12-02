@@ -1,36 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform } from 'react-native';
-import Constants from 'expo-constants';
 import { supabase, ensureMobileSession } from '../supabase';
 import { MobileRole, ClientProfileFormData, ScreenId } from '../types';
 import { formatDisplayId } from '../utils/idGenerator';
+import { getBackendApiUrl, getAuthHeaders } from '../utils/apiConfig';
 
-export { supabase };
+export { supabase, getBackendApiUrl };
 
 export const SESSION_STORAGE_KEY = 'necl_mobile_session_v2';
 export const USER_REGISTRY_KEY = '@necl_user_registry_v4';
 export const ROLE_DEACTIVATION_REQUESTS_KEY = '@necl_role_deactivation_requests_v3';
-
-export function getBackendApiUrl(): string {
-  const envUrl = process.env.EXPO_PUBLIC_API_URL;
-  const hostUri = Constants.expoConfig?.hostUri || (Constants as any).manifest?.debuggerHost || '';
-  const hostIp = hostUri ? hostUri.split(':')[0] : '';
-
-  if (envUrl && !envUrl.includes('192.168.0.114')) {
-    if (Platform.OS === 'android') {
-      if (hostIp && hostIp !== 'localhost' && hostIp !== '127.0.0.1') {
-        return envUrl.replace(/localhost|127\.0\.0\.1|10\.0\.2\.2/, hostIp);
-      }
-      return envUrl;
-    }
-    return envUrl;
-  }
-
-  if (hostIp && hostIp !== 'localhost' && hostIp !== '127.0.0.1') {
-    return `http://${hostIp}:5000/api`;
-  }
-  return Platform.OS === 'android' ? 'http://10.0.2.2:5000/api' : 'http://localhost:5000/api';
-}
 
 const roleCheckCache = new Map<string, { result: MobileRegistrationCheckResult; timestamp: number }>();
 const ROLE_CHECK_TTL = 30 * 1000; // 30 seconds
@@ -58,11 +36,10 @@ async function callBackendApi<T = any>(
     const base = getBackendApiUrl().replace(/\/api\/?$/, '');
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : '/' + endpoint;
     const url = `${base}/api${cleanEndpoint.replace(/^\/api/, '')}`;
+    const headers = await getAuthHeaders();
     const res = await fetch(url, {
       method,
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
@@ -1506,11 +1483,12 @@ export const authService = {
       });
 
       if (apiRes && apiRes.success) {
+        const isDevMode = typeof __DEV__ !== 'undefined' && __DEV__;
         return {
           success: true,
           message: apiRes.message || `OTP sent successfully to +91 ${cleanPhone}`,
           expiresInSeconds: apiRes.expiresInSeconds || 300,
-          testCode: '123456',
+          testCode: apiRes.testCode || (isDevMode ? '123456' : undefined),
         };
       }
     } catch (apiErr: any) {
@@ -1518,7 +1496,8 @@ export const authService = {
     }
 
     // 3. Fallback: Supabase direct OTP log
-    const generatedOtp = '123456';
+    const isDevMode = typeof __DEV__ !== 'undefined' && __DEV__;
+    const generatedOtp = isDevMode ? '123456' : String(Math.floor(100000 + Math.random() * 900000));
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
 
     try {
@@ -1729,14 +1708,15 @@ export const authService = {
       console.warn('Supabase OTP check fallback notice:', dbErr);
     }
 
-    // Direct single OTP 123456 acceptance
+    // Direct mock OTP acceptance strictly in development mode only
+    const isDevMode = typeof __DEV__ !== 'undefined' && __DEV__;
     const mockCode = process.env.EXPO_PUBLIC_MOCK_OTP_CODE || '123456';
-    if (!isCodeValid && (trimmedCode === '123456' || trimmedCode === '12345' || trimmedCode === mockCode)) {
+    if (!isCodeValid && isDevMode && (trimmedCode === '123456' || trimmedCode === '12345' || trimmedCode === mockCode)) {
       isCodeValid = true;
     }
 
     if (!isCodeValid) {
-      throw new Error('Invalid or expired OTP code. Use 123456 to verify.');
+      throw new Error(isDevMode ? 'Invalid or expired OTP code. Use 123456 to verify.' : 'Invalid or expired OTP code.');
     }
 
     // 3. Fallback: Check cross-role registration (Supabase + local registry)

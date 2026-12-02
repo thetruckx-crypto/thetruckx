@@ -10,53 +10,16 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
   },
 });
 
-let sessionInitPromise: Promise<boolean> | null = null;
-
 /**
- * Ensures the Supabase client has an active authenticated administrator session.
- * Authenticates with NECL administrator credentials if not currently authenticated,
- * ensuring PostgreSQL Row-Level Security (RLS) permits querying client_companies,
- * requirements, bookings, documents, and other core operational tables.
+ * Checks whether the Supabase client currently has an active authenticated session.
+ * Never embeds or signs in with hardcoded credentials.
  */
 export async function ensureAdminSession(): Promise<boolean> {
   try {
     const { data: sessionData } = await supabase.auth.getSession();
-    if (sessionData?.session) {
-      return true;
-    }
-
-    if (sessionInitPromise) {
-      return await sessionInitPromise;
-    }
-
-    sessionInitPromise = (async () => {
-      try {
-        let authResult = await supabase.auth.signInWithPassword({
-          email: 'admin@necl.com',
-          password: 'admin123',
-        });
-        if (authResult.error) {
-          authResult = await supabase.auth.signInWithPassword({
-            email: 'superadmin@necl.com',
-            password: 'SuperAdmin@123',
-          });
-        }
-        if (authResult.error) {
-          console.warn('[Admin Supabase] Ensure session notice:', authResult.error.message);
-          return false;
-        }
-        return Boolean(authResult.data?.session);
-      } catch (err: any) {
-        console.warn('[Admin Supabase] Ensure session exception:', err?.message);
-        return false;
-      } finally {
-        sessionInitPromise = null;
-      }
-    })();
-
-    return await sessionInitPromise;
+    return Boolean(sessionData?.session);
   } catch (err: any) {
-    console.warn('[Admin Supabase] Ensure session error:', err?.message);
+    console.warn('[Admin Supabase] Session check error:', err?.message);
     return false;
   }
 }

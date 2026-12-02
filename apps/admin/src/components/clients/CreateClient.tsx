@@ -746,7 +746,8 @@ export const CreateClient: React.FC<CreateClientProps> = ({ onBack, onCreated, d
       }
 
       // 8. Provision client account & generate onboarding OTP
-      const welcomeOtp = "123456";
+      const isDevOrTest = Boolean((import.meta as any).env?.DEV || (import.meta as any).env?.MODE !== 'production');
+      const welcomeOtp = isDevOrTest ? "123456" : String(Math.floor(100000 + Math.random() * 900000));
       setProvisionSuccess({
         clientId: companyId,
         clientCode: generatedClientCode,

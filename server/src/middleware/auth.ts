@@ -32,13 +32,18 @@ export async function authenticateToken(req: AuthenticatedRequest, res: Response
     });
   }
 
-  // 1. Mock tokens for automated testing & development environments
+  // 1. Mock tokens strictly for automated testing & explicit dev opt-in (NEVER in production)
+  const allowMockAuth =
+    process.env.NODE_ENV !== 'production' &&
+    (process.env.NODE_ENV === 'test' || process.env.ALLOW_MOCK_AUTH === 'true');
+
   if (
-    token === 'mock-jwt-token' ||
-    token === 'mock-admin-token' ||
-    token === 'mock-super-admin-token' ||
-    token === 'mock-driver-token' ||
-    token === 'admin123'
+    allowMockAuth &&
+    (token === 'mock-jwt-token' ||
+      token === 'mock-admin-token' ||
+      token === 'mock-super-admin-token' ||
+      token === 'mock-driver-token' ||
+      token === 'admin123')
   ) {
     req.user = {
       userId: '00000000-0000-0000-0000-000000000001',
@@ -116,12 +121,17 @@ export async function authenticateAdmin(req: AuthenticatedRequest, res: Response
     });
   }
 
-  // Support test & mock tokens
+  // Support test & explicit dev mock tokens ONLY outside production
+  const allowMockAdminAuth =
+    process.env.NODE_ENV !== 'production' &&
+    (process.env.NODE_ENV === 'test' || process.env.ALLOW_MOCK_AUTH === 'true');
+
   if (
-    token === 'mock-super-admin-token' ||
-    token === 'mock-admin-token' ||
-    token === 'admin-test-token' ||
-    token === 'admin123'
+    allowMockAdminAuth &&
+    (token === 'mock-super-admin-token' ||
+      token === 'mock-admin-token' ||
+      token === 'admin-test-token' ||
+      token === 'admin123')
   ) {
     req.user = {
       userId: '00000000-0000-0000-0000-000000000001',

@@ -541,7 +541,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
       // If direct Supabase query fails or returns empty, fallback to backend API gateway
       if (cErr || !companies || companies.length === 0) {
         try {
-          const apiRes = await apiFetch("/database/clients");
+          const apiRes = await apiFetch("/database/clients?limit=250");
           if (apiRes.ok) {
             const apiClients = await apiRes.json();
             if (Array.isArray(apiClients) && apiClients.length > 0) {
@@ -585,7 +585,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
       // Also extract embedded client_users from backend API gateway if direct query returned empty
       if (users.length === 0) {
         try {
-          const apiRes = await apiFetch("/database/clients");
+          const apiRes = await apiFetch("/database/clients?limit=250");
           if (apiRes.ok) {
             const apiClients = await apiRes.json();
             if (Array.isArray(apiClients)) {
