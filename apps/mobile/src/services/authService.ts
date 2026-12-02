@@ -12,6 +12,8 @@ export const ROLE_DEACTIVATION_REQUESTS_KEY = '@necl_role_deactivation_requests_
 
 const roleCheckCache = new Map<string, { result: MobileRegistrationCheckResult; timestamp: number }>();
 const ROLE_CHECK_TTL = 30 * 1000; // 30 seconds
+const inFlightSendOtp = new Map<string, Promise<any>>();
+const inFlightVerifyOtp = new Map<string, Promise<any>>();
 
 export function invalidateRoleCheckCache(mobile?: string) {
   if (mobile) {
@@ -31,8 +33,8 @@ async function callBackendApi<T = any>(
 ): Promise<T | null> {
   try {
     const controller = new AbortController();
-    // 8000ms timeout for reliable network requests across cellular connections
-    const timer = setTimeout(() => controller.abort(), 8000);
+    // 3500ms timeout for snappy fallback instead of 8-10s stalls
+    const timer = setTimeout(() => controller.abort(), 3500);
     const base = getBackendApiUrl().replace(/\/api\/?$/, '');
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : '/' + endpoint;
     const url = `${base}/api${cleanEndpoint.replace(/^\/api/, '')}`;
@@ -343,8 +345,9 @@ export const authService = {
         supabase
           .from('vendor_users')
           .select('*, vendor_companies(*)')
-          .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
-          .maybeSingle(),
+          .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone},mobile.ilike.%${cleanPhone}`)
+          .order('created_at', { ascending: false })
+          .limit(10),
         supabase
           .from('drivers')
           .select('*')
@@ -403,26 +406,37 @@ export const authService = {
         }
       } // Client login requires OTP-verified person mobile in client_users (never match company_phone)
 
-      if (vendorRes.data && vendorRes.data.status !== 'DEACTIVATED') {
-        const comp = vendorRes.data.vendor_companies;
+      const rawVendorRows = Array.isArray(vendorRes.data)
+        ? vendorRes.data
+        : (vendorRes.data ? [vendorRes.data] : []);
+      const activeVendorRows = rawVendorRows.filter(
+        (r: any) => r && r.status !== 'DEACTIVATED' && r.vendor_companies?.status !== 'DEACTIVATED'
+      );
+      const matchedVendorUser =
+        activeVendorRows.find((r: any) => r.vendor_companies?.status === 'APPROVED' || r.vendor_companies?.status === 'ACTIVE') ||
+        activeVendorRows[0] ||
+        null;
+
+      if (matchedVendorUser) {
+        const comp = matchedVendorUser.vendor_companies;
         const compStatus = comp?.status || 'PENDING';
         const vendorMissing: string[] = [];
         if (!comp?.vendor_name || comp.vendor_name === 'Active Registration') vendorMissing.push('Transporter Name');
         if (!comp?.pan || comp.pan === 'NOT_PROVIDED' || comp.pan.length !== 10) vendorMissing.push('PAN');
         if (!comp?.address) vendorMissing.push('Address');
-        const isVendorApproved = compStatus === 'APPROVED';
+        const isVendorApproved = compStatus === 'APPROVED' || compStatus === 'ACTIVE';
         const isVendorComplete = isVendorApproved || (vendorMissing.length === 0 && compStatus !== 'INACTIVE');
 
         if (!activeRoles.some((r) => r.role === 'VENDOR')) {
           activeRoles.push({
             role: 'VENDOR',
             profile: {
-              name: vendorRes.data.full_name || comp?.vendor_name,
-              email: vendorRes.data.email,
+              name: matchedVendorUser.full_name || comp?.vendor_name,
+              email: matchedVendorUser.email,
               company: comp?.vendor_name,
-              vendorId: comp?.id || vendorRes.data.vendor_id || vendorRes.data.id,
+              vendorId: comp?.id || matchedVendorUser.vendor_id || matchedVendorUser.id,
               vendorCode: comp?.vendor_code,
-              createdAt: comp?.created_at || vendorRes.data.created_at,
+              createdAt: comp?.created_at || matchedVendorUser.created_at,
             },
             status: compStatus,
             isComplete: isVendorComplete,
@@ -436,18 +450,36 @@ export const authService = {
         }
       } else if (!activeRoles.some((r) => r.role === 'VENDOR')) {
         // Direct vendor_companies check if vendor_users record was not linked yet
-        const { data: directComp } = await supabase
+        let directComps: any[] = [];
+        const { data: dc1, error: dcErr1 } = await supabase
           .from('vendor_companies')
           .select('*')
-          .or(`phone.eq.${cleanPhone},phone.eq.+91${cleanPhone}`)
-          .maybeSingle();
+          .or(`phone.ilike.%${cleanPhone},contact_phone.ilike.%${cleanPhone}`)
+          .order('created_at', { ascending: false })
+          .limit(5);
+        if (!dcErr1 && Array.isArray(dc1)) {
+          directComps = dc1;
+        } else {
+          const { data: dc2 } = await supabase
+            .from('vendor_companies')
+            .select('*')
+            .ilike('phone', `%${cleanPhone}`)
+            .order('created_at', { ascending: false })
+            .limit(5);
+          if (Array.isArray(dc2)) directComps = dc2;
+        }
+        const activeDirectComps = directComps.filter((c: any) => c && c.status !== 'DEACTIVATED');
+        const directComp =
+          activeDirectComps.find((c: any) => c.status === 'APPROVED' || c.status === 'ACTIVE') ||
+          activeDirectComps[0] ||
+          null;
         if (directComp && directComp.status !== 'DEACTIVATED') {
           const compStatus = directComp.status || 'PENDING';
           const vendorMissing: string[] = [];
           if (!directComp.vendor_name || directComp.vendor_name === 'Active Registration') vendorMissing.push('Transporter Name');
           if (!directComp.pan || directComp.pan === 'NOT_PROVIDED' || directComp.pan.length !== 10) vendorMissing.push('PAN');
           if (!directComp.address) vendorMissing.push('Address');
-          const isVendorApproved = compStatus === 'APPROVED';
+          const isVendorApproved = compStatus === 'APPROVED' || compStatus === 'ACTIVE';
           const isVendorComplete = isVendorApproved || (vendorMissing.length === 0 && compStatus !== 'INACTIVE');
 
           activeRoles.push({
@@ -1474,7 +1506,14 @@ export const authService = {
       throw new Error('Please enter a valid 10-digit mobile number.');
     }
 
-    // 2. Try Backend API dispatch first
+    const dedupKey = `${cleanPhone}:${role || ''}:${purpose}`;
+    const existingFlight = inFlightSendOtp.get(dedupKey);
+    if (existingFlight) {
+      return existingFlight;
+    }
+
+    const promise = (async () => {
+      // 2. Try Backend API dispatch first
     try {
       const apiRes = await callBackendApi<any>('/auth/send-otp', 'POST', {
         mobile: cleanPhone,
@@ -1546,6 +1585,14 @@ export const authService = {
         testCode: generatedOtp,
       };
     }
+    })();
+
+    inFlightSendOtp.set(dedupKey, promise);
+    try {
+      return await promise;
+    } finally {
+      inFlightSendOtp.delete(dedupKey);
+    }
   },
 
   // ─── 5. Verify OTP Code ───────────────────────────────────────────────────
@@ -1576,6 +1623,13 @@ export const authService = {
       throw new Error('Please enter complete 6-digit verification code (123456).');
     }
 
+    const dedupKey = `${cleanPhone}:${requestedRole || ''}:${purpose}:${trimmedCode}`;
+    const existingFlight = inFlightVerifyOtp.get(dedupKey);
+    if (existingFlight) {
+      return existingFlight;
+    }
+
+    const promise = (async () => {
     // 1. Try Backend API verify-otp first
     try {
       const apiRes = await callBackendApi<any>('/auth/verify-otp', 'POST', {
@@ -1678,6 +1732,13 @@ export const authService = {
           previousRole: apiErr.data?.registeredRole,
           userProfile: null,
         } as any;
+      }
+      if (
+        apiErr?.status === 401 ||
+        apiErr?.status === 429 ||
+        ['INVALID_OTP', 'OTP_EXPIRED', 'OTP_MAX_ATTEMPTS'].includes(apiErr?.data?.error)
+      ) {
+        throw new Error(apiErr?.data?.message || apiErr?.message || 'Invalid or expired OTP.');
       }
       console.warn('Backend verify-otp notice, falling back to local/Supabase:', apiErr?.message);
     }
@@ -1824,6 +1885,14 @@ export const authService = {
       accountStatus: normalizedFbStatus,
       userProfile: null,
     } as any;
+    })();
+
+    inFlightVerifyOtp.set(dedupKey, promise);
+    try {
+      return await promise;
+    } finally {
+      inFlightVerifyOtp.delete(dedupKey);
+    }
   },
 
   // ─── 6. Register & Save Client Profile (In-Memory Draft) ───────────────────

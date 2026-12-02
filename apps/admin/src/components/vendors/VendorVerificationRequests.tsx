@@ -66,39 +66,55 @@ export const VendorVerificationRequests: React.FC<VendorVerificationRequestsProp
     setLoading(true);
     let resolvedCompanies: any[] | null = null;
     let usersByVendor: Record<string, any> = {};
+    let vehicleCountByVendor: Record<string, number> = {};
+    let docCountByVendor: Record<string, number> = {};
 
     // TIER 1: Supabase Direct Query
     try {
       await ensureAdminSession();
       const { data: companies, error: compErr } = await supabase
         .from('vendor_companies')
-        .select(`
-          id,
-          vendor_name,
-          pan,
-          gstin,
-          address,
-          status,
-          onboarding_source,
-          created_at,
-          updated_at
-        `)
+        .select('*')
         .order('created_at', { ascending: false });
 
       if (!compErr && companies) {
         resolvedCompanies = companies;
         try {
           const companyIds = companies.map((c) => c.id);
-          const { data: users } = await supabase
-            .from('vendor_users')
-            .select('vendor_id, full_name, mobile, email, designation')
-            .in('vendor_id', companyIds);
+          if (companyIds.length > 0) {
+            const [usersRes, vehLinksRes, docsRes] = await Promise.all([
+              supabase
+                .from('vendor_users')
+                .select('vendor_id, full_name, mobile, email, designation')
+                .in('vendor_id', companyIds),
+              supabase
+                .from('vendor_vehicle_links')
+                .select('vendor_id, vehicle_id')
+                .in('vendor_id', companyIds),
+              supabase
+                .from('documents')
+                .select('reference_id, document_type, verification_status')
+                .in('reference_id', companyIds),
+            ]);
 
-          (users || []).forEach((u) => {
-            if (u && u.vendor_id && !usersByVendor[u.vendor_id]) {
-              usersByVendor[u.vendor_id] = u;
-            }
-          });
+            (usersRes.data || []).forEach((u) => {
+              if (u && u.vendor_id && !usersByVendor[u.vendor_id]) {
+                usersByVendor[u.vendor_id] = u;
+              }
+            });
+
+            (vehLinksRes.data || []).forEach((l: any) => {
+              if (l?.vendor_id) {
+                vehicleCountByVendor[l.vendor_id] = (vehicleCountByVendor[l.vendor_id] || 0) + 1;
+              }
+            });
+
+            (docsRes.data || []).forEach((d: any) => {
+              if (d?.reference_id) {
+                docCountByVendor[d.reference_id] = (docCountByVendor[d.reference_id] || 0) + 1;
+              }
+            });
+          }
         } catch {}
       } else if (compErr) {
         console.warn('Tier 1 Supabase vendor_companies notice:', compErr.message);
@@ -166,26 +182,40 @@ export const VendorVerificationRequests: React.FC<VendorVerificationRequestsProp
           }
 
           let location = '—';
-          if (c.address) {
+          if ((c as any).city || (c as any).state) {
+            location = [(c as any).city, (c as any).state].filter(Boolean).join(', ');
+          } else if (c.address) {
             const parts = c.address.split(',');
             location = parts[0]?.trim() || c.address.trim();
           }
 
-          const rawPhone = contact?.mobile || (c as any).phone || '';
+          const rawPhone = contact?.mobile || (c as any).contact_phone || (c as any).phone || '';
           const cleanPhone = String(rawPhone).replace(/\s+/g, '');
           const contactPhone = cleanPhone
             ? (cleanPhone.startsWith('+91') ? cleanPhone : `+91 ${cleanPhone.replace(/^0+/, '')}`)
             : '—';
 
+          const operatingHubs: string[] = Array.isArray((c as any).operating_routes)
+            ? (c as any).operating_routes
+            : [];
+          const vehicleCount = vehicleCountByVendor[c.id] || Number((c as any).fleet_size || 0) || 0;
+          const docCount = docCountByVendor[c.id] || 0;
+
           return {
             id: c.id,
             vendorIdDisplay: (c as any).vendor_code || `VEN-${c.id.substring(0, 8).toUpperCase()}`,
             vendorName: c.vendor_name || 'Unnamed Vendor',
-            vendorType: (c as any).vendor_type || 'Fleet Owner',
-            contactPerson: contact?.full_name || (c as any).contact_person || '—',
+            pan: c.pan || '',
+            gstin: c.gstin || '',
+            vendorType: (c as any).vendor_type || (c as any).business_type || 'Fleet Owner',
+            contactPerson: contact?.full_name || (c as any).contact_person || (c as any).contact_name || '—',
             contactPhone,
             contactEmail: contact?.email || (c as any).email || '—',
             location: location || '—',
+            address: c.address || '',
+            operatingHubs,
+            vehicleCount,
+            docCount,
             submittedOn: new Date(c.created_at || Date.now()).toLocaleDateString('en-GB', {
               day: 'numeric',
               month: 'short',
@@ -752,9 +782,16 @@ export const VendorVerificationRequests: React.FC<VendorVerificationRequestsProp
                         </div>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#475569', fontSize: '12.5px' }}>
-                          <MapPin size={13} color="#F05A22" />
-                          <span>{req.location}</span>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#475569', fontSize: '12.5px' }}>
+                            <MapPin size={13} color="#F05A22" />
+                            <span>{req.location}</span>
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>
+                            {req.operatingHubs?.length > 0 ? `${req.operatingHubs.slice(0, 2).join(', ')}${req.operatingHubs.length > 2 ? ` +${req.operatingHubs.length - 2}` : ''}` : 'No hubs'}
+                            {' • '}
+                            {req.vehicleCount || 0} veh • {req.docCount || 0} docs
+                          </div>
                         </div>
                       </td>
                       <td>

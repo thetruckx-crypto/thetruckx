@@ -24,11 +24,9 @@ import {
   PhoneCall,
   Copy,
   Check,
-  RefreshCw,
   X,
   AlertTriangle,
 } from 'lucide-react-native';
-import { ScenicHeroBanner } from '../../../components/ScenicHeroBanner';
 import { BrandLogoHeader } from '../../../components/BrandLogoHeader';
 import { ClientBusinessDetails, clientService } from '../../../services/clientService';
 import { supabase } from '../../../supabase';
@@ -96,12 +94,13 @@ export const ClientRegistrationConfirmationScreen: React.FC<
   const hasNavigatedRef = useRef(false);
   const isRefreshingRef = useRef(false);
   const pendingRefreshRef = useRef(false);
+  const lastStatusRef = useRef<string>('PENDING_APPROVAL');
+  const lastSubmittedAtRef = useRef<string | undefined>(businessDetails?.submittedAt);
 
-  // Fallback defaults for standalone preview or unassigned id
-  const displayClientId = clientId || 'CLI-213392';
-  const companyName = businessDetails?.companyName || 'Enterprise Partner';
-  const entityType = businessDetails?.businessType || 'Private Limited';
-  const gstin = businessDetails?.gstin || '18AAAAA0000A1Z5';
+  const displayClientId = clientId || '—';
+  const companyName = businessDetails?.companyName || '—';
+  const entityType = businessDetails?.businessType || '—';
+  const gstin = businessDetails?.gstin || '—';
 
   // Format single-line submission date in Asia/Kolkata timezone
   const formattedSubmissionDate = React.useMemo(() => {
@@ -123,51 +122,57 @@ export const ClientRegistrationConfirmationScreen: React.FC<
     }, 2500);
   };
 
-  // Live registration status refresh from database (bypassing stale cache)
-  const handleRefreshStatus = async (bypassCache: boolean = true) => {
+  // Live registration status sync from database (silent background updates; only updates state on actual change)
+  const handleRefreshStatus = async (bypassCache: boolean = true, showSpinner: boolean = false) => {
     if (hasNavigatedRef.current) return;
     if (isRefreshingRef.current) {
       pendingRefreshRef.current = true;
       return;
     }
     isRefreshingRef.current = true;
-    setIsRefreshing(true);
+    if (showSpinner) setIsRefreshing(true);
 
     try {
       const targetLookup = mobileNumber || displayClientId;
       const res = await clientService.getClientAccountStatus(targetLookup, bypassCache);
       if (res && res.status) {
-        if (res.submittedAt) {
+        if (res.submittedAt && res.submittedAt !== lastSubmittedAtRef.current) {
+          lastSubmittedAtRef.current = res.submittedAt;
           setActualSubmittedAt(res.submittedAt);
         }
-        if (res.status === 'APPROVED') {
-          setLiveStatus('APPROVED');
-          if (!hasNavigatedRef.current && onGoToDashboard) {
-            hasNavigatedRef.current = true;
-            onGoToDashboard(res);
-          }
-        } else if (res.status === 'CORRECTIONS_REQUESTED') {
-          setLiveStatus('CORRECTIONS_REQUESTED');
-          setCorrectionNotes(
-            res.correctionNotes || 'Please update your submitted documents.'
-          );
-        } else if (res.status === 'REJECTED') {
-          setLiveStatus('REJECTED');
-          setRejectionReason(
-            res.rejectionReason || 'Application was not approved by compliance.'
-          );
-        } else {
-          setLiveStatus('PENDING_APPROVAL');
+        const nextStatus =
+          res.status === 'APPROVED'
+            ? 'APPROVED'
+            : res.status === 'CORRECTIONS_REQUESTED'
+            ? 'CORRECTIONS_REQUESTED'
+            : res.status === 'REJECTED'
+            ? 'REJECTED'
+            : 'PENDING_APPROVAL';
+
+        if (nextStatus !== lastStatusRef.current) {
+          lastStatusRef.current = nextStatus;
+          setLiveStatus(nextStatus);
+        }
+
+        if (nextStatus === 'APPROVED' && !hasNavigatedRef.current && onGoToDashboard) {
+          hasNavigatedRef.current = true;
+          onGoToDashboard(res);
+        } else if (nextStatus === 'CORRECTIONS_REQUESTED') {
+          const nextNotes = res.correctionNotes || 'Please update your submitted documents.';
+          setCorrectionNotes((prev) => (prev === nextNotes ? prev : nextNotes));
+        } else if (nextStatus === 'REJECTED') {
+          const nextReason = res.rejectionReason || 'Application was not approved by compliance.';
+          setRejectionReason((prev) => (prev === nextReason ? prev : nextReason));
         }
       }
     } catch {
-      // Safe fallback - preserve pending status
+      // Safe fallback - preserve current status without flickering
     } finally {
-      setIsRefreshing(false);
+      if (showSpinner) setIsRefreshing(false);
       isRefreshingRef.current = false;
       if (pendingRefreshRef.current && !hasNavigatedRef.current) {
         pendingRefreshRef.current = false;
-        handleRefreshStatus(true);
+        handleRefreshStatus(true, false);
       }
     }
   };
@@ -209,10 +214,10 @@ export const ClientRegistrationConfirmationScreen: React.FC<
       })
       .subscribe();
 
-    // 3. Ultra-responsive active polling every 1.0 second ensuring instant reflect
+    // 3. Background sync every 12 seconds as fallback to Supabase Realtime
     const interval = setInterval(() => {
-      handleRefreshStatus(true);
-    }, 1000);
+      handleRefreshStatus(true, false);
+    }, 12000);
 
     // 4. AppState lifecycle listener: recheck immediately when app returns to foreground
     const appStateSub = AppState.addEventListener(
@@ -247,9 +252,8 @@ export const ClientRegistrationConfirmationScreen: React.FC<
         showsVerticalScrollIndicator={false}
         bounces={false}
       >
-        {/* Header & Scenic Illustrated Banner */}
+        {/* Clean Brand Header (no unnecessary hero image) */}
         <View style={styles.bannerContainer}>
-          <ScenicHeroBanner height={120} />
           <View style={styles.brandBadgeWrap}>
             <View style={styles.brandLogoCard}>
               <BrandLogoHeader size="sm" showSubtitle={false} />
@@ -359,20 +363,10 @@ export const ClientRegistrationConfirmationScreen: React.FC<
                   <Text style={styles.copiedPillText}>Client ID copied</Text>
                 </View>
               ) : (
-                <TouchableOpacity
-                  style={styles.refreshBtn}
-                  onPress={() => handleRefreshStatus(true)}
-                  activeOpacity={0.7}
-                  accessibilityLabel="Refresh status"
-                  accessibilityHint="Check latest status"
-                >
-                  {isRefreshing ? (
-                    <ActivityIndicator size="small" color="#64748B" />
-                  ) : (
-                    <RefreshCw size={12} color="#64748B" />
-                  )}
+                <View style={styles.refreshBtn}>
+                  <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: '#16A779' }} />
                   <Text style={styles.refreshBtnText}>Live Status</Text>
-                </TouchableOpacity>
+                </View>
               )}
             </View>
 
@@ -587,22 +581,18 @@ const styles = StyleSheet.create({
     paddingBottom: 36,
   },
 
-  /* 1. Header & Scenic Banner */
+  /* 1. Clean Centered Header */
   bannerContainer: {
     width: '100%',
-    position: 'relative',
-    backgroundColor: '#0A1931',
-    overflow: 'visible',
-    marginBottom: 20,
-  },
-  brandBadgeWrap: {
-    position: 'absolute',
-    bottom: -16,
-    left: 0,
-    right: 0,
+    backgroundColor: '#FFFFFF',
+    paddingTop: 18,
+    paddingBottom: 6,
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 10,
+  },
+  brandBadgeWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   brandLogoCard: {
     backgroundColor: '#FFFFFF',

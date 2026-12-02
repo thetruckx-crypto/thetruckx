@@ -156,10 +156,29 @@ export async function checkUserRegistration(phoneNumber: string, requestedRole?:
       nextStep?: string;
     }> = [];
 
-    // 1. Check Supabase RPC check_client_account_status (SECURITY DEFINER)
+    // 1 & 2. Query RPC and Supabase direct tables in parallel
     try {
-      const rpcRes = await supabase.rpc('check_client_account_status', { p_mobile: cleanPhone });
-      if (!rpcRes.error && rpcRes.data && rpcRes.data.status !== 'NEW_USER') {
+      const [rpcRes, clientRes, vendorRes, driverRes] = await Promise.all([
+        Promise.resolve(supabase.rpc('check_client_account_status', { p_mobile: cleanPhone })).catch(() => ({ data: null, error: null })),
+        supabase
+          .from('client_users')
+          .select('*, client_companies(*)')
+          .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
+          .maybeSingle(),
+        supabase
+          .from('vendor_users')
+          .select('*, vendor_companies(*)')
+          .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone},mobile.ilike.%${cleanPhone}`)
+          .order('created_at', { ascending: false })
+          .limit(10),
+        supabase
+          .from('drivers')
+          .select('*')
+          .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone},phone.eq.${cleanPhone},phone.eq.+91${cleanPhone}`)
+          .maybeSingle(),
+      ]);
+
+      if (!rpcRes?.error && rpcRes?.data && rpcRes.data.status !== 'NEW_USER') {
         const d = rpcRes.data;
         if (d.status === 'ROLE_CONFLICT') {
           activeRoles.push({
@@ -187,29 +206,6 @@ export async function checkUserRegistration(phoneNumber: string, requestedRole?:
           });
         }
       }
-    } catch (rpcErr) {
-      // Non-blocking notice
-    }
-
-    // 2. Query Supabase direct tables
-    try {
-      const [clientRes, vendorRes, driverRes] = await Promise.all([
-        supabase
-          .from('client_users')
-          .select('*, client_companies(*)')
-          .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
-          .maybeSingle(),
-        supabase
-          .from('vendor_users')
-          .select('*, vendor_companies(*)')
-          .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
-          .maybeSingle(),
-        supabase
-          .from('drivers')
-          .select('*')
-          .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone},phone.eq.${cleanPhone},phone.eq.+91${cleanPhone}`)
-          .maybeSingle(),
-      ]);
 
       if (clientRes.data && clientRes.data.status !== 'DEACTIVATED') {
         const comp = clientRes.data.client_companies;
@@ -244,8 +240,27 @@ export async function checkUserRegistration(phoneNumber: string, requestedRole?:
         }
       } // Client login requires OTP-verified person mobile in client_users (do not match company_phone)
 
-      if (vendorRes.data && vendorRes.data.status !== 'DEACTIVATED') {
-        const comp = vendorRes.data.vendor_companies;
+      const rawVendorRows = Array.isArray(vendorRes.data)
+        ? vendorRes.data
+        : (vendorRes.data ? [vendorRes.data] : []);
+      const activeVendorRows = rawVendorRows.filter(
+        (r: any) => r && r.status !== 'DEACTIVATED' && r.vendor_companies?.status !== 'DEACTIVATED'
+      );
+      const matchedVendorUser =
+        activeVendorRows.find((r: any) => r.vendor_companies?.status === 'APPROVED' || r.vendor_companies?.status === 'ACTIVE') ||
+        activeVendorRows[0] ||
+        null;
+
+      if (matchedVendorUser) {
+        let comp = matchedVendorUser.vendor_companies;
+        if (!comp && matchedVendorUser.vendor_id) {
+          const { data: fallbackComp } = await supabase
+            .from('vendor_companies')
+            .select('*')
+            .eq('id', matchedVendorUser.vendor_id)
+            .maybeSingle();
+          comp = fallbackComp;
+        }
         const compStatus = comp?.status || 'PENDING';
         const vendorMissing: string[] = [];
         if (!comp?.vendor_name || comp.vendor_name === 'Active Registration') vendorMissing.push('Transporter Name');
@@ -308,10 +323,10 @@ export async function checkUserRegistration(phoneNumber: string, requestedRole?:
             missingFields: vendorMissing,
             nextStep,
             profile: {
-              id: comp?.id || vendorRes.data.vendor_id || vendorRes.data.id,
-              userId: vendorRes.data.id,
-              fullName: vendorRes.data.full_name,
-              email: vendorRes.data.email,
+              id: comp?.id || matchedVendorUser.vendor_id || matchedVendorUser.id,
+              userId: matchedVendorUser.id,
+              fullName: matchedVendorUser.full_name,
+              email: matchedVendorUser.email,
               companyName: comp?.vendor_name,
               status: compStatus,
               isRegistrationComplete: vendorIsComplete,
@@ -321,11 +336,29 @@ export async function checkUserRegistration(phoneNumber: string, requestedRole?:
         }
       } else if (!activeRoles.some((r) => r.role === 'VENDOR')) {
         // Direct vendor_companies check if vendor_users record was not linked yet
-        const { data: directComp } = await supabase
+        let directComps: any[] = [];
+        const { data: dc1, error: dcErr1 } = await supabase
           .from('vendor_companies')
           .select('*')
-          .or(`phone.eq.${cleanPhone},phone.eq.+91${cleanPhone}`)
-          .maybeSingle();
+          .or(`phone.ilike.%${cleanPhone},contact_phone.ilike.%${cleanPhone}`)
+          .order('created_at', { ascending: false })
+          .limit(5);
+        if (!dcErr1 && Array.isArray(dc1)) {
+          directComps = dc1;
+        } else {
+          const { data: dc2 } = await supabase
+            .from('vendor_companies')
+            .select('*')
+            .ilike('phone', `%${cleanPhone}`)
+            .order('created_at', { ascending: false })
+            .limit(5);
+          if (Array.isArray(dc2)) directComps = dc2;
+        }
+        const activeDirectComps = directComps.filter((c: any) => c && c.status !== 'DEACTIVATED');
+        const directComp =
+          activeDirectComps.find((c: any) => c.status === 'APPROVED' || c.status === 'ACTIVE') ||
+          activeDirectComps[0] ||
+          null;
         if (directComp && directComp.status !== 'DEACTIVATED') {
           const compStatus = directComp.status || 'PENDING';
           const vendorMissing: string[] = [];
@@ -775,14 +808,19 @@ app.post('/api/auth/send-otp', sendOtpLimiter, async (req: Request, res: Respons
     }
   }
 
-  // Generate OTP
-  const generatedOtp = config.mockOtpCode || '123456';
-  const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+  // Generate OTP (mock code in dev/test only; random 6-digit OTP in production)
+  const generatedOtp = config.mockOtpEnabled
+    ? config.mockOtpCode || '123456'
+    : String(Math.floor(100000 + Math.random() * 900000));
+  const expiresAtMs = Date.now() + 5 * 60 * 1000;
+  const expiresAt = new Date(expiresAtMs).toISOString();
 
-  inMemoryOtpCache.set(cleanPhone, { code: generatedOtp, expiresAt: Date.now() + 5 * 60 * 1000 });
+  inMemoryOtpCache.set(cleanPhone, { code: generatedOtp, expiresAt: expiresAtMs });
 
-  try {
-    await supabase.from('otp_verifications').insert([
+  // Persist OTP asynchronously without blocking the fast HTTP response
+  void supabase
+    .from('otp_verifications')
+    .insert([
       {
         mobile: cleanPhone,
         phone_number: cleanPhone,
@@ -796,12 +834,12 @@ app.post('/api/auth/send-otp', sendOtpLimiter, async (req: Request, res: Respons
         is_expired: false,
         expires_at: expiresAt,
       },
-    ]);
-  } catch (err: any) {
-    console.warn('Supabase otp_verifications log notice:', err.message);
-  }
+    ])
+    .then(({ error }) => {
+      if (error) console.warn('Supabase otp_verifications log notice:', error.message);
+    });
 
-  // Dispatch live SMS via SMS Gateway provider (only in production or when mock OTP is disabled)
+  // Dispatch live SMS via SMS Gateway provider (only in production when mock OTP is disabled)
   if (!config.mockOtpEnabled && process.env.NODE_ENV === 'production') {
     try {
       const smsProvider = OTPServiceFactory.getProvider('SMS_GATEWAY');
@@ -814,14 +852,14 @@ app.post('/api/auth/send-otp', sendOtpLimiter, async (req: Request, res: Respons
       console.warn('[send-otp] Outbound SMS dispatch warning:', smsErr.message);
     }
   } else {
-    console.log(`[send-otp] Dev Testing Mode: Mock OTP 123456 generated for +91 ${cleanPhone} (live SMS bypassed).`);
+    console.log(`[send-otp] Dev Testing Mode: Mock OTP ${generatedOtp} generated for +91 ${cleanPhone} (live SMS bypassed).`);
   }
 
   const responsePayload: Record<string, any> = {
     success: true,
     message: `OTP sent successfully to +91 ${cleanPhone}`,
     expiresInSeconds: 300,
-    testCode: generatedOtp,
+    ...(config.mockOtpEnabled ? { testCode: generatedOtp } : {}),
   };
 
   return res.json(responsePayload);
@@ -841,37 +879,58 @@ app.post('/api/auth/verify-otp', verifyOtpLimiter, async (req: Request, res: Res
     });
   }
 
-  // Verify OTP
+  // Verify OTP (check in-memory cache first for sub-second speed, then Supabase otp_verifications)
   let isCodeValid = false;
-  try {
-    const { data: records, error } = await supabase
-      .from('otp_verifications')
-      .select('*')
-      .eq('phone_number', cleanPhone)
-      .eq('is_verified', false)
-      .gte('expires_at', new Date().toISOString())
-      .order('created_at', { ascending: false })
-      .limit(1);
+  let failureReason: 'EXPIRED' | 'MAX_ATTEMPTS' | 'INVALID' = 'INVALID';
 
-    if (!error && records && records.length > 0) {
-      if (records[0].otp_code === trimmedCode) {
-        isCodeValid = true;
-        await supabase
-          .from('otp_verifications')
-          .update({ is_verified: true, verified_at: new Date().toISOString() })
-          .eq('id', records[0].id);
-      }
-    }
-  } catch (dbErr) {
-    console.warn('Supabase OTP verification notice:', dbErr);
-  }
-
-  // In-memory cache verification
-  if (!isCodeValid) {
-    const cached = inMemoryOtpCache.get(cleanPhone);
-    if (cached && cached.expiresAt > Date.now() && cached.code === trimmedCode) {
+  const cached = inMemoryOtpCache.get(cleanPhone);
+  if (cached) {
+    if (cached.expiresAt <= Date.now()) {
+      failureReason = 'EXPIRED';
+      inMemoryOtpCache.delete(cleanPhone);
+    } else if (cached.code === trimmedCode) {
       isCodeValid = true;
       inMemoryOtpCache.delete(cleanPhone);
+    }
+  }
+
+  if (!isCodeValid) {
+    try {
+      const { data: records, error } = await supabase
+        .from('otp_verifications')
+        .select('id, otp_code, expires_at, attempts, max_attempts, is_verified')
+        .or(`phone_number.eq.${cleanPhone},mobile.eq.${cleanPhone}`)
+        .eq('is_verified', false)
+        .order('created_at', { ascending: false })
+        .limit(1);
+
+      if (!error && records && records.length > 0) {
+        const latest = records[0];
+        const expiresMs = latest.expires_at ? new Date(latest.expires_at).getTime() : 0;
+        const maxAttempts = Number(latest.max_attempts || 3);
+        const currentAttempts = Number(latest.attempts || 0);
+
+        if (expiresMs && expiresMs <= Date.now()) {
+          failureReason = 'EXPIRED';
+          void supabase.from('otp_verifications').update({ is_expired: true }).eq('id', latest.id);
+        } else if (currentAttempts >= maxAttempts) {
+          failureReason = 'MAX_ATTEMPTS';
+        } else if (latest.otp_code === trimmedCode) {
+          isCodeValid = true;
+          void supabase
+            .from('otp_verifications')
+            .update({ is_verified: true, verified_at: new Date().toISOString() })
+            .eq('id', latest.id);
+        } else {
+          failureReason = 'INVALID';
+          void supabase
+            .from('otp_verifications')
+            .update({ attempts: currentAttempts + 1 })
+            .eq('id', latest.id);
+        }
+      }
+    } catch (dbErr) {
+      console.warn('Supabase OTP verification notice:', dbErr);
     }
   }
 
@@ -885,10 +944,26 @@ app.post('/api/auth/verify-otp', verifyOtpLimiter, async (req: Request, res: Res
   }
 
   if (!isCodeValid) {
+    if (failureReason === 'EXPIRED') {
+      return res.status(401).json({
+        success: false,
+        error: 'OTP_EXPIRED',
+        message: 'Your OTP has expired. Please tap Resend OTP to get a new code.',
+      });
+    }
+    if (failureReason === 'MAX_ATTEMPTS') {
+      return res.status(429).json({
+        success: false,
+        error: 'OTP_MAX_ATTEMPTS',
+        message: 'Too many incorrect OTP attempts. Please request a new verification code.',
+      });
+    }
     return res.status(401).json({
       success: false,
       error: 'INVALID_OTP',
-      message: 'Invalid or expired OTP code. Use 123456 to verify.',
+      message: config.mockOtpEnabled
+        ? 'Incorrect OTP code. Please check the code or use 123456 in dev mode.'
+        : 'Incorrect OTP code. Please check and try again.',
     });
   }
 
@@ -1887,37 +1962,72 @@ app.post('/api/vendor/submit-registration', async (req: Request, res: Response) 
               ], { onConflict: 'vendor_id,vehicle_id' });
           }
 
-          // Driver enrollment for this vehicle if driver info provided
+          // Driver enrollment for this vehicle if driver info provided (deduplicated by mobile / licence)
           const drvName = (cfg.driverName || '').trim();
           const drvPhone = (cfg.driverPhone || cleanPhone).replace(/[^0-9]/g, '').slice(-10);
           const drvLicence = (cfg.driverLicence || `DL-${drvPhone || Date.now().toString().slice(-6)}`).trim().toUpperCase();
 
           if (drvName || cfg.driverPhone || cfg.driverLicence) {
-            const { data: dRecord, error: dErr } = await supabase
-              .from('drivers')
-              .insert([
-                {
-                  primary_vendor_id: targetVendorId,
-                  full_name: drvName || `Driver for ${rawReg}`,
-                  name: drvName || `Driver for ${rawReg}`,
-                  mobile: drvPhone,
-                  phone: drvPhone,
-                  licence_number: drvLicence,
-                  license_number: drvLicence,
-                  licence_expiry_date: '2029-12-31',
-                  status: 'PENDING',
-                },
-              ])
-              .select('id')
-              .maybeSingle();
-
-            if (dErr) {
-              console.warn(`Backend driver enrollment notice for ${rawReg}:`, dErr.message);
+            const orFilters: string[] = [];
+            if (drvPhone && drvPhone.length >= 10) {
+              orFilters.push(`mobile.eq.${drvPhone}`, `phone.eq.${drvPhone}`);
+            }
+            if (cfg.driverLicence && drvLicence) {
+              orFilters.push(`licence_number.eq.${drvLicence}`, `license_number.eq.${drvLicence}`);
             }
 
-            if (dRecord?.id) {
-              driverIdByReg.set(rawReg, dRecord.id);
-              if (cfg.id) driverIdByReg.set(cfg.id, dRecord.id);
+            let existingDriverId: string | null = null;
+            if (orFilters.length > 0) {
+              const { data: existingDrv } = await supabase
+                .from('drivers')
+                .select('id')
+                .or(orFilters.join(','))
+                .limit(1)
+                .maybeSingle();
+              if (existingDrv?.id) existingDriverId = existingDrv.id;
+            }
+
+            const driverPayload: Record<string, any> = {
+              primary_vendor_id: targetVendorId,
+              full_name: drvName || `Driver for ${rawReg}`,
+              name: drvName || `Driver for ${rawReg}`,
+              mobile: drvPhone,
+              phone: drvPhone,
+              licence_number: drvLicence,
+              license_number: drvLicence,
+              licence_expiry_date: cfg.driverLicenceExpiry || '2029-12-31',
+              assigned_vehicle_id: targetVehId || null,
+              status: 'PENDING',
+              verification_status: 'PENDING',
+              onboarding_source: 'VENDOR_REGISTRATION',
+              updated_at: new Date().toISOString(),
+            };
+
+            let resolvedDriverId: string | null = existingDriverId;
+            if (existingDriverId) {
+              const { error: dUpdErr } = await supabase
+                .from('drivers')
+                .update(driverPayload)
+                .eq('id', existingDriverId);
+              if (dUpdErr) {
+                console.warn(`Backend driver update notice for ${rawReg}:`, dUpdErr.message);
+              }
+            } else {
+              const { data: dRecord, error: dErr } = await supabase
+                .from('drivers')
+                .insert([driverPayload])
+                .select('id')
+                .maybeSingle();
+
+              if (dErr) {
+                console.warn(`Backend driver enrollment notice for ${rawReg}:`, dErr.message);
+              }
+              if (dRecord?.id) resolvedDriverId = dRecord.id;
+            }
+
+            if (resolvedDriverId) {
+              driverIdByReg.set(rawReg, resolvedDriverId);
+              if (cfg.id) driverIdByReg.set(cfg.id, resolvedDriverId);
             }
           }
         } catch (vehLoopErr) {
@@ -2158,7 +2268,7 @@ const handleGetVendors = async (req: Request, res: Response) => {
 
     const { data: dbVendors, error } = await supabase
       .from('vendor_companies')
-      .select('*, vendor_users(mobile, full_name)')
+      .select('*, vendor_users(id, mobile, full_name, email)')
       .order('vendor_name', { ascending: true });
 
     const results: any[] = [];
@@ -2168,9 +2278,10 @@ const handleGetVendors = async (req: Request, res: Response) => {
       for (const v of dbVendors) {
         seenIds.add(v.id);
         const addressParts = (v.address || '').split(',');
-        const city = addressParts.length > 1 ? addressParts[addressParts.length - 2]?.trim() : (addressParts[0]?.trim() || 'Guwahati');
+        const city = v.city || (addressParts.length > 1 ? addressParts[addressParts.length - 2]?.trim() : (addressParts[0]?.trim() || 'Guwahati'));
         const phone = v.vendor_users?.[0]?.mobile || v.contact_phone || v.phone || '';
         results.push({
+          ...v,
           id: v.id,
           name: v.vendor_name || 'Registered Transporter',
           vendor_name: v.vendor_name || 'Registered Transporter',

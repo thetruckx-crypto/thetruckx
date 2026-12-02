@@ -1189,7 +1189,7 @@ export default function App() {
         emailAddress: draft.emailAddress || draft.email,
         mobileNumber: phone,
         companyPhone: draft.companyPhone || '',
-        designation: prev?.designation || '',
+        designation: draft.designation || prev?.designation || '',
         department: prev?.department || '',
         companyName: draft.companyName || prev?.companyName || '',
         gstNumber: prev?.gstNumber || '',

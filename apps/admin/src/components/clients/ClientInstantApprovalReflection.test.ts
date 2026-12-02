@@ -64,14 +64,14 @@ describe('Instant Client Approval and Dashboard Reflection Integration', () => {
       expect(mobileConfirmCode).toContain("event: 'CLIENT_APPROVED'");
       expect(mobileConfirmCode).toContain('onGoToDashboard(res)');
       expect(mobileConfirmCode).toContain('setInterval(');
-      expect(mobileConfirmCode).toContain('1000');
+      expect(mobileConfirmCode).toContain('12000');
     });
 
     it('RegistrationStatusScreen navigates immediately on approved status without waiting for documents', () => {
       expect(mobileStatusCode).toContain('client-approvals-realtime');
       expect(mobileStatusCode).toContain("event: 'CLIENT_APPROVED'");
       expect(mobileStatusCode).toContain('onApprovedContinue(res)');
-      expect(mobileStatusCode).toContain('1000');
+      expect(mobileStatusCode).toContain('12000');
     });
   });
 

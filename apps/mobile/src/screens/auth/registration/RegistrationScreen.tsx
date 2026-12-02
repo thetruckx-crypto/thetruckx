@@ -31,6 +31,7 @@ interface RegistrationScreenProps {
     testCode?: string,
     draft?: {
       fullName: string;
+      designation?: string;
       email: string;
       companyName?: string;
       companyPhone?: string;
@@ -52,6 +53,7 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
 
   const [companyName, setCompanyName] = useState('');
   const [fullName, setFullName] = useState('');
+  const [designation, setDesignation] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [companyPhone, setCompanyPhone] = useState('');
   const [otpDestination, setOtpDestination] = useState<'CONTACT_PERSON' | 'COMPANY_PHONE'>('CONTACT_PERSON');
@@ -85,6 +87,9 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
     }
     if (!fullName.trim()) {
       newErrors.fullName = 'Contact Person Name is required.';
+    }
+    if (!designation.trim()) {
+      newErrors.designation = 'Designation is required.';
     }
     if (!contactPhone.trim()) {
       newErrors.contactPhone = 'Contact Phone is required.';
@@ -143,6 +148,7 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
 
       onRegisterSuccess(targetPhone, role, undefined, {
         fullName: fullName.trim(),
+        designation: designation.trim(),
         email: emailAddress.trim().toLowerCase(),
         companyName: companyName.trim(),
         companyPhone: companyPhone.replace(/\D/g, '').slice(-10),
@@ -243,6 +249,30 @@ export const RegistrationScreen: React.FC<RegistrationScreenProps> = ({
                 autoCapitalize="words"
               />
               {errors.fullName ? <Text style={styles.errorText}>{errors.fullName}</Text> : null}
+            </View>
+
+            {/* 2b. Contact Person Designation */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>
+                Contact Person Designation <Text style={styles.required}>*</Text>
+              </Text>
+              <TextInput
+                style={[
+                  styles.input,
+                  focusedField === 'designation' && styles.inputFocused,
+                  errors.designation ? styles.inputError : null,
+                ]}
+                placeholder="e.g. Logistics Manager / Procurement Head"
+                placeholderTextColor="#94A3B8"
+                value={designation}
+                onChangeText={(t) => {
+                  setDesignation(t);
+                  if (errors.designation) setErrors((prev) => ({ ...prev, designation: '' }));
+                }}
+                onFocus={() => setFocusedField('designation')}
+                onBlur={() => setFocusedField(null)}
+              />
+              {errors.designation ? <Text style={styles.errorText}>{errors.designation}</Text> : null}
             </View>
 
             {/* 3. Contact Person Phone Number */}

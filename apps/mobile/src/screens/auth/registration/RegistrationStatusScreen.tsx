@@ -69,6 +69,10 @@ export const RegistrationStatusScreen: React.FC<RegistrationStatusScreenProps> =
   const [hasPromptedUpload, setHasPromptedUpload] = useState(false);
 
   const hasNavigatedRef = useRef(false);
+  const isFetchingRef = useRef(false);
+  const hasLoadedOnceRef = useRef(false);
+  const lastStatusSigRef = useRef<string>('');
+  const lastDocsSigRef = useRef<string>('');
 
   // Editable Profile Form State
   const [editPan, setEditPan] = useState('');
@@ -176,10 +180,10 @@ export const RegistrationStatusScreen: React.FC<RegistrationStatusScreenProps> =
       })
       .subscribe();
 
-    // 3. Fast active polling every 1.0 second to ensure instant UI reactivity
+    // 3. Background sync every 12 seconds as fallback to Supabase Realtime
     const interval = setInterval(() => {
       checkLiveStatus(false);
-    }, 1000);
+    }, 12000);
 
     // 4. AppState listener: recheck immediately when app returns to foreground
     const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
@@ -197,12 +201,26 @@ export const RegistrationStatusScreen: React.FC<RegistrationStatusScreenProps> =
   }, [userRole, userId]);
 
   const checkLiveStatus = async (isManual: boolean = false) => {
-    if (checking || hasNavigatedRef.current) return;
-    setChecking(true);
+    if (isFetchingRef.current || hasNavigatedRef.current) return;
+    isFetchingRef.current = true;
+    const isInitialLoad = !hasLoadedOnceRef.current;
+    if (isInitialLoad || isManual) {
+      setChecking(true);
+    }
     try {
       if (userRole === 'CLIENT') {
         const res = await clientService.getClientAccountStatus(userId || '', true);
-        setClientStatus(res);
+        const nextStatusSig = JSON.stringify({
+          status: res.status,
+          profileCompletionStatus: res.profileCompletionStatus,
+          rejectionReason: res.rejectionReason,
+          correctionNotes: res.correctionNotes,
+          companyId: res.companyId,
+        });
+        if (nextStatusSig !== lastStatusSigRef.current) {
+          lastStatusSigRef.current = nextStatusSig;
+          setClientStatus(res);
+        }
 
         const isApproved = res.status === 'APPROVED';
 
@@ -218,7 +236,11 @@ export const RegistrationStatusScreen: React.FC<RegistrationStatusScreenProps> =
         let docs: ClientDocumentItem[] = [];
         if (targetId) {
           docs = await clientService.getClientDocuments(targetId);
-          setClientDocs(docs);
+          const nextDocsSig = JSON.stringify(docs.map((d) => ({ id: d.id, status: d.status, fileUrl: d.fileUrl })));
+          if (nextDocsSig !== lastDocsSigRef.current) {
+            lastDocsSigRef.current = nextDocsSig;
+            setClientDocs(docs);
+          }
         }
 
         // Pre-fill editable profile inputs from loaded data
@@ -293,6 +315,8 @@ export const RegistrationStatusScreen: React.FC<RegistrationStatusScreenProps> =
     } catch {
       // Ignore
     } finally {
+      isFetchingRef.current = false;
+      hasLoadedOnceRef.current = true;
       setChecking(false);
     }
   };
@@ -807,18 +831,13 @@ export const RegistrationStatusScreen: React.FC<RegistrationStatusScreenProps> =
           </Text>
         </View>
 
-        {/* Refresh Status Action */}
-        <TouchableOpacity
-          style={styles.refreshBtn}
-          onPress={() => checkLiveStatus(true)}
-          disabled={checking}
-          activeOpacity={0.8}
-        >
-          <Clock size={16} color="#F05A22" />
-          <Text style={styles.refreshBtnText}>
-            {checking ? 'Checking Status...' : 'Check Live Verification Status'}
+        {/* Automatic Live Sync Indicator (replaces manual Refresh button) */}
+        <View style={[styles.refreshBtn, { borderColor: '#BBF7D0', backgroundColor: '#F0FDF4' }]}>
+          <CheckCircle2 size={15} color="#16A34A" />
+          <Text style={[styles.refreshBtnText, { color: '#15803D' }]}>
+            Live Status Sync Active — updates automatically
           </Text>
-        </TouchableOpacity>
+        </View>
 
         <View style={{ height: 40 }} />
       </ScrollView>

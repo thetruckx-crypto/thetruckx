@@ -10,8 +10,8 @@ describe('NECL Client Registration Success Screen Redesign Requirements', () => 
   const screenCode = fs.readFileSync(screenPath, 'utf-8');
 
   describe('1. Header and Success State', () => {
-    it('should reduce the height of the illustrated banner by ~30-40% (height 120)', () => {
-      expect(screenCode).toContain('<ScenicHeroBanner height={120} />');
+    it('should remove the unnecessary ScenicHeroBanner image from the confirmation header', () => {
+      expect(screenCode).not.toContain('<ScenicHeroBanner');
     });
 
     it('should preserve the NECL branding while minimizing unnecessary decorative space', () => {
@@ -64,9 +64,9 @@ describe('NECL Client Registration Success Screen Redesign Requirements', () => 
 
   describe('3. Application Summary', () => {
     it('should display clean, compact card with consistent label-value alignment and exact fallbacks', () => {
-      expect(screenCode).toContain("companyName = businessDetails?.companyName || 'Enterprise Partner'");
-      expect(screenCode).toContain("entityType = businessDetails?.businessType || 'Private Limited'");
-      expect(screenCode).toContain("gstin = businessDetails?.gstin || '18AAAAA0000A1Z5'");
+      expect(screenCode).toContain("companyName = businessDetails?.companyName || '—'");
+      expect(screenCode).toContain("entityType = businessDetails?.businessType || '—'");
+      expect(screenCode).toContain("gstin = businessDetails?.gstin || '—'");
       expect(screenCode).toContain('formattedSubmissionDate');
     });
 

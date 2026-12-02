@@ -44,6 +44,8 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(30);
   const [canResend, setCanResend] = useState(false);
+  const isVerifyingRef = React.useRef(false);
+  const isResendingRef = React.useRef(false);
 
   useEffect(() => {
     if (secondsLeft <= 0) {
@@ -74,7 +76,7 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
   };
 
   const verifyCode = async (codeToVerify?: string) => {
-    if (loading) return;
+    if (loading || isVerifyingRef.current) return;
 
     const code = (codeToVerify || otp).trim();
     if (code.length !== 6 && code.length !== 5) {
@@ -82,6 +84,7 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
       return;
     }
 
+    isVerifyingRef.current = true;
     setLoading(true);
     setErrorMessage(null);
 
@@ -130,12 +133,14 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
         setErrorMessage(msg || (isDevMode ? 'Invalid code. Try 123456 to continue.' : 'Invalid or expired verification code.'));
       }
     } finally {
+      isVerifyingRef.current = false;
       setLoading(false);
     }
   };
 
   const handleResendOtp = async () => {
-    if (!canResend || loading) return;
+    if (!canResend || loading || isResendingRef.current) return;
+    isResendingRef.current = true;
     setErrorMessage(null);
     try {
       await authService.sendOtp(mobileNumber, purpose, role);
@@ -145,6 +150,8 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
       Alert.alert('Code Sent', `A new verification code has been sent to +91 ${mobileNumber}`);
     } catch (err: any) {
       setErrorMessage(err.message || 'Unable to resend OTP.');
+    } finally {
+      isResendingRef.current = false;
     }
   };
 
