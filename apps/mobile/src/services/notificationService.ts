@@ -194,17 +194,42 @@ class MobileNotificationService {
       return { success: false, message: 'Skipped invalid or non-FCM token.' };
     }
 
+    // Resolve canonical UUID if userId is a phone-based fallback (e.g. ven-8019794556)
+    let resolvedUserId = params.userId;
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (params.role === 'VENDOR' && (!resolvedUserId || !UUID_RE.test(resolvedUserId))) {
+      try {
+        const session = await authService.getCurrentSession().catch(() => null);
+        if ((session as any)?.vendorId && UUID_RE.test(String((session as any).vendorId))) {
+          resolvedUserId = String((session as any).vendorId);
+        } else {
+          const cleanPhone = String(session?.mobile || resolvedUserId || '').replace(/[^0-9]/g, '').slice(-10);
+          if (cleanPhone.length === 10) {
+            const { data: vUser } = await supabase
+              .from('vendor_users')
+              .select('vendor_id')
+              .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
+              .limit(1)
+              .maybeSingle();
+            if (vUser?.vendor_id && UUID_RE.test(vUser.vendor_id)) {
+              resolvedUserId = vUser.vendor_id;
+            }
+          }
+        }
+      } catch {}
+    }
+
     // Always persist device push token immediately on the client
     this.currentToken = params.pushToken;
     await AsyncStorage.setItem(STORAGE_KEYS.DEVICE_TOKEN, params.pushToken).catch(() => {});
-    if (params.userId) {
-      await AsyncStorage.setItem(STORAGE_KEYS.LAST_REGISTERED_USER, params.userId).catch(() => {});
+    if (resolvedUserId) {
+      await AsyncStorage.setItem(STORAGE_KEYS.LAST_REGISTERED_USER, resolvedUserId).catch(() => {});
     }
 
     try {
       const payload: DeviceTokenPayload = {
         pushToken: params.pushToken,
-        userId: params.userId,
+        userId: resolvedUserId,
         role: params.role,
         platform: Platform.OS === 'ios' ? 'ios' : 'android',
       };
@@ -239,11 +264,11 @@ class MobileNotificationService {
       return data;
     } catch {
       // Fallback: persist FCM token directly to Supabase user_device_tokens when local backend is offline
-      if (params.userId && params.role) {
+      if (resolvedUserId && params.role) {
         try {
           const { error: dbErr } = await supabase.from('user_device_tokens').upsert(
             {
-              user_id: String(params.userId),
+              user_id: String(resolvedUserId),
               user_role: params.role,
               push_token: params.pushToken,
               platform: Platform.OS === 'ios' ? 'ios' : 'android',
@@ -254,8 +279,10 @@ class MobileNotificationService {
           );
           if (!dbErr) {
             await AsyncStorage.removeItem(STORAGE_KEYS.PENDING_SYNC_TOKEN).catch(() => {});
+            console.log('[NotificationService] FCM token synced directly to Supabase for:', resolvedUserId);
             return { success: true, message: 'FCM token synced directly to database.' };
           }
+          console.warn('[NotificationService] Supabase user_device_tokens upsert error:', dbErr.message);
         } catch {
           // Table may not exist yet
         }

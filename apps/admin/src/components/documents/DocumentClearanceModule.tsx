@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Search, RefreshCw, FileCheck, AlertCircle,
   CheckCircle, Clock, X, Download, Eye, Calendar, Truck,
-  User, Package, ArrowUpDown, ExternalLink, ShieldAlert
+  User, Package, ArrowUpDown, ExternalLink, ShieldAlert, Send
 } from "lucide-react";
 import { supabase } from "../../utils/supabase";
 import { apiFetch } from "../../utils/api";
@@ -94,6 +94,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
   const [selectedReviewTrip, setSelectedReviewTrip] = useState<EvaluatedPreTripItem | null>(null);
   const [reviewRejectionReason, setReviewRejectionReason] = useState("");
   const [submittingAction, setSubmittingAction] = useState(false);
+  const [modalFeedback, setModalFeedback] = useState<{ type: "error" | "success" | "info"; text: string } | null>(null);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -346,6 +347,210 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
     }
   };
 
+  const handleRequestVendorDocs = async (singleDocLabel?: string) => {
+    if (!selectedReviewTrip) return;
+
+    const missingLabels = singleDocLabel
+      ? [singleDocLabel]
+      : selectedReviewTrip.mandatoryDocs
+          .filter((d) => d.status === "MISSING" || d.status === "EXPIRED" || d.status === "REJECTED")
+          .map((d) => d.label);
+
+    if (missingLabels.length === 0) {
+      setToastMessage("No missing or expired documents to request.");
+      setTimeout(() => setToastMessage(null), 2500);
+      return;
+    }
+
+    setSubmittingAction(true);
+    const targetTripId = selectedReviewTrip.id;
+    const tripRef = selectedReviewTrip.trip_reference;
+    const vehReg = selectedReviewTrip.vehicle_registration;
+    const extraRemarks = reviewRejectionReason.trim();
+
+    try {
+      // Resolve assigned vendor_id from trip or vehicle
+      let vendorId: string | null = null;
+      let vendorName = "Assigned Vendor";
+
+      const { data: tripRow } = await supabase
+        .from("trips")
+        .select("vendor_id")
+        .eq("id", targetTripId)
+        .maybeSingle();
+
+      vendorId = tripRow?.vendor_id || null;
+
+      if (!vendorId && selectedReviewTrip.vehicle_id) {
+        const { data: vehRow } = await supabase
+          .from("vehicles")
+          .select("vendor_id")
+          .eq("id", selectedReviewTrip.vehicle_id)
+          .maybeSingle();
+        vendorId = vehRow?.vendor_id || null;
+      }
+
+      if (!vendorId) {
+        setToastMessage("No vendor linked to this trip/vehicle.");
+        setTimeout(() => setToastMessage(null), 3000);
+        return;
+      }
+
+      const { data: vendorRow } = await supabase
+        .from("vendor_companies")
+        .select("*")
+        .eq("id", vendorId)
+        .maybeSingle();
+      if (vendorRow?.vendor_name) vendorName = vendorRow.vendor_name;
+
+      // Resolve the vendor's user_accounts.id so mobile notifications match session.userId
+      const targetUserIds = new Set<string>([vendorId]);
+      if (vendorRow?.user_id) targetUserIds.add(vendorRow.user_id);
+      const vendorPhone = (vendorRow?.phone || vendorRow?.contact_phone || "").replace(/[^0-9]/g, "").slice(-10);
+      if (vendorPhone.length >= 10) {
+        const { data: uaRow } = await supabase
+          .from("user_accounts")
+          .select("id")
+          .ilike("mobile", `%${vendorPhone}%`)
+          .limit(1)
+          .maybeSingle();
+        if (uaRow?.id) targetUserIds.add(uaRow.id);
+      }
+
+      const missingSummary = missingLabels.join(", ");
+      const remarksSuffix = extraRemarks ? ` Note: ${extraRemarks}` : "";
+      const requestTitle = "Missing Pre-Trip Documents Requested";
+      const requestBody = `Trip ${tripRef} (${vehReg}): Please upload ${missingSummary}.${remarksSuffix}`;
+
+      let pushDelivered = false;
+      try {
+        const pushRes = await apiFetch("/notifications/send-push", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: vendorRow?.user_id || vendorId,
+            role: "VENDOR",
+            title: requestTitle,
+            body: requestBody,
+            notificationType: "VENDOR_DOC_REQUEST",
+            category: "document_clearance",
+            entityType: "TRIP",
+            entityId: targetTripId,
+            deepLink: "VENDOR_TRIP_DETAILS",
+            data: {
+              entityType: "VENDOR_DOC_REQUEST",
+              entityId: targetTripId,
+              tripId: targetTripId,
+              tripReference: tripRef,
+              vehicleId: selectedReviewTrip.vehicle_id,
+              missingDocs: missingLabels,
+            },
+          }),
+        });
+        pushDelivered = pushRes.ok;
+      } catch {
+        pushDelivered = false;
+      }
+
+      if (!pushDelivered) {
+        const notifRows = Array.from(targetUserIds).map((uid) => ({
+          user_id: uid,
+          user_role: "VENDOR",
+          title: requestTitle,
+          message: requestBody,
+          notification_type: "VENDOR_DOC_REQUEST",
+          category: "document_clearance",
+          related_entity_type: "TRIP",
+          related_entity_id: targetTripId,
+          deep_link: "VENDOR_TRIP_DETAILS",
+          is_read: false,
+          is_deleted: false,
+        }));
+        const { error: notifErr } = await supabase.from("notifications").insert(notifRows);
+        if (notifErr) {
+          const fallbackRows = Array.from(targetUserIds).map((uid) => ({
+            user_id: uid,
+            user_role: "VENDOR",
+            title: requestTitle,
+            message: requestBody,
+            notification_type: "VENDOR_DOC_REQUEST",
+            is_read: false,
+          }));
+          const { error: retryErr } = await supabase.from("notifications").insert(fallbackRows);
+          if (retryErr) {
+            console.warn("Direct notifications insert blocked by RLS; falling back to audit_logs:", retryErr.message);
+          }
+        }
+      }
+
+      const { error: auditErr } = await supabase.from("audit_logs").insert([
+        {
+          user_id: "ADMIN",
+          user_role: "ADMIN",
+          action: "PRE_TRIP_VENDOR_DOCS_REQUESTED",
+          entity_type: "TRIP",
+          entity_id: targetTripId,
+          payload_after: {
+            trip_id: targetTripId,
+            trip_reference: tripRef,
+            vendor_id: vendorId,
+            vendor_name: vendorName,
+            requested_docs: missingLabels,
+            remarks: extraRemarks || null,
+          },
+        },
+      ]);
+      if (auditErr && !pushDelivered) {
+        throw new Error(auditErr.message || "Could not record vendor document request.");
+      }
+
+      const okMsg = `Document request sent to ${vendorName} for: ${missingSummary}`;
+      setModalFeedback({ type: "success", text: okMsg });
+      setToastMessage(okMsg);
+    } catch (err: any) {
+      const errMsg = `Failed to send vendor request: ${err?.message || "Error"}`;
+      setModalFeedback({ type: "error", text: errMsg });
+      setToastMessage(errMsg);
+    } finally {
+      setSubmittingAction(false);
+      setTimeout(() => setToastMessage(null), 3500);
+    }
+  };
+
+  const handleApproveUploadedDocs = async () => {
+    if (!selectedReviewTrip) return;
+    const pendingDocIds = selectedReviewTrip.mandatoryDocs
+      .filter((d) => d.documentId && d.status !== "APPROVED")
+      .map((d) => d.documentId as string);
+
+    if (pendingDocIds.length === 0) {
+      setModalFeedback({ type: "info", text: "All uploaded documents are already approved." });
+      return;
+    }
+
+    setSubmittingAction(true);
+    try {
+      const { error: updErr } = await supabase
+        .from("documents")
+        .update({
+          verification_status: "APPROVED",
+          rejection_reason: null,
+          verified_by: "ADMIN",
+        })
+        .in("id", pendingDocIds);
+      if (updErr) throw updErr;
+
+      await loadQueue();
+      setModalFeedback({
+        type: "success",
+        text: `Approved ${pendingDocIds.length} uploaded document(s). Request remaining missing documents from the vendor before issuing the gate pass.`,
+      });
+    } catch (err: any) {
+      setModalFeedback({ type: "error", text: err?.message || "Failed to approve uploaded documents." });
+    } finally {
+      setSubmittingAction(false);
+    }
+  };
+
   const handleApproveAllDocs = async () => {
     if (!selectedReviewTrip) return;
 
@@ -356,7 +561,9 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
       selectedReviewTrip.driver_name === "—";
 
     if (missingAssignment) {
-      setToastMessage("Cannot clear trip: Assigned Vehicle and Driver are mandatory.");
+      const msg = "Cannot clear trip: Assigned Vehicle and Driver are mandatory.";
+      setModalFeedback({ type: "error", text: msg });
+      setToastMessage(msg);
       setTimeout(() => setToastMessage(null), 3500);
       return;
     }
@@ -365,9 +572,9 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
       (d) => d.status === "MISSING" || d.status === "EXPIRED"
     );
     if (missingOrExpiredDocs.length > 0) {
-      setToastMessage(
-        `Cannot clear trip: ${missingOrExpiredDocs.map((d) => d.label).join(", ")} missing or expired.`
-      );
+      const msg = `Cannot issue Gate Pass yet: ${missingOrExpiredDocs.map((d) => d.label).join(", ")} missing or expired. Use "Send Request to Vendor" first.`;
+      setModalFeedback({ type: "error", text: msg });
+      setToastMessage(msg);
       setTimeout(() => setToastMessage(null), 3500);
       return;
     }
@@ -926,6 +1133,38 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
             </div>
 
             <div style={{ padding: "20px 24px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "16px" }}>
+              {modalFeedback && (
+                <div
+                  style={{
+                    background:
+                      modalFeedback.type === "success"
+                        ? "#ECFDF5"
+                        : modalFeedback.type === "info"
+                          ? "#EFF6FF"
+                          : "#FEF2F2",
+                    border: `1px solid ${
+                      modalFeedback.type === "success"
+                        ? "#6EE7B7"
+                        : modalFeedback.type === "info"
+                          ? "#93C5FD"
+                          : "#FCA5A5"
+                    }`,
+                    borderRadius: "8px",
+                    padding: "10px 14px",
+                    color:
+                      modalFeedback.type === "success"
+                        ? "#065F46"
+                        : modalFeedback.type === "info"
+                          ? "#1E40AF"
+                          : "#991B1B",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                  }}
+                >
+                  {modalFeedback.text}
+                </div>
+              )}
+
               {selectedReviewTrip.blockingReasons.length > 0 && (
                 <div
                   style={{
@@ -1013,7 +1252,30 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                           <ExternalLink size={12} />
                         </a>
                       ) : (
-                        <span style={{ fontSize: "11px", color: "#94A3B8" }}>No file uploaded yet</span>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                          <span style={{ fontSize: "11px", color: "#94A3B8" }}>No file uploaded yet</span>
+                          <button
+                            type="button"
+                            disabled={submittingAction}
+                            onClick={() => handleRequestVendorDocs(doc.label)}
+                            style={{
+                              background: "#FFF7ED",
+                              color: "#F05A22",
+                              border: "1px solid #FDBA74",
+                              borderRadius: "6px",
+                              padding: "3px 8px",
+                              fontSize: "10.5px",
+                              fontWeight: 700,
+                              cursor: submittingAction ? "not-allowed" : "pointer",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "4px",
+                            }}
+                          >
+                            <Send size={10} />
+                            <span>Request Vendor</span>
+                          </button>
+                        </div>
                       )}
                     </div>
                   );
@@ -1051,12 +1313,12 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
               </div>
             </div>
 
-            <div className="doc-lightbox-footer">
+            <div className="doc-lightbox-footer" style={{ flexWrap: "wrap", gap: "10px" }}>
               <button
                 disabled={submittingAction}
                 onClick={handleRejectTripDocs}
                 style={{
-                  padding: "9px 18px",
+                  padding: "9px 16px",
                   background: "#FEF2F2",
                   color: "#DC2626",
                   border: "1px solid #FCA5A5",
@@ -1068,6 +1330,52 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
               >
                 Reject Documents & Request Re-upload
               </button>
+
+              {selectedReviewTrip.mandatoryDocs.some(
+                (d) => d.status === "MISSING" || d.status === "EXPIRED" || d.status === "REJECTED"
+              ) && (
+                <button
+                  type="button"
+                  disabled={submittingAction}
+                  onClick={() => handleRequestVendorDocs()}
+                  style={{
+                    padding: "9px 16px",
+                    background: "#FFF7ED",
+                    color: "#F05A22",
+                    border: "1px solid #F05A22",
+                    borderRadius: "8px",
+                    fontSize: "13px",
+                    fontWeight: 700,
+                    cursor: submittingAction ? "not-allowed" : "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                  }}
+                >
+                  <Send size={14} />
+                  <span>Send Request to Vendor</span>
+                </button>
+              )}
+
+              {selectedReviewTrip.mandatoryDocs.some((d) => d.documentId && d.status !== "APPROVED") && (
+                <button
+                  type="button"
+                  disabled={submittingAction}
+                  onClick={handleApproveUploadedDocs}
+                  style={{
+                    padding: "9px 16px",
+                    background: "#EFF6FF",
+                    color: "#1D4ED8",
+                    border: "1px solid #93C5FD",
+                    borderRadius: "8px",
+                    fontSize: "13px",
+                    fontWeight: 700,
+                    cursor: submittingAction ? "not-allowed" : "pointer",
+                  }}
+                >
+                  Approve Uploaded Docs
+                </button>
+              )}
 
               <button
                 disabled={submittingAction}

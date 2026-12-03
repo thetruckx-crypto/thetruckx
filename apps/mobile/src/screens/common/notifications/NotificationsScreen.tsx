@@ -112,6 +112,8 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, triggerRefresh)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_pod_submissions' }, triggerRefresh)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'client_invoices' }, triggerRefresh)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, triggerRefresh)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'audit_logs' }, triggerRefresh)
         .subscribe();
     } catch (subErr) {
       console.warn('[NotificationsScreen] Realtime subscription notice:', subErr);

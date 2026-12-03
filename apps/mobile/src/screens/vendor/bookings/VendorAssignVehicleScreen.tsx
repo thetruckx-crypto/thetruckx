@@ -16,7 +16,6 @@ import {
   ArrowRight,
   ShieldCheck,
 } from 'lucide-react-native';
-import { ScenicHeroBanner } from '../../../components/ScenicHeroBanner';
 import { BottomGoldWings } from '../../../components/BottomGoldWings';
 import { vendorService } from '../../../services/vendorService';
 
@@ -66,13 +65,11 @@ export const VendorAssignVehicleScreen: React.FC<VendorAssignVehicleScreenProps>
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.scrollContainer} bounces={false}>
-        {/* Top Banner */}
+        {/* Top Header */}
         <View style={styles.topWrap}>
-          <ScenicHeroBanner height={180} />
           <TouchableOpacity style={styles.backBtn} onPress={onBack} accessibilityLabel="Back">
             <ChevronLeft size={22} color="#172B4D" />
           </TouchableOpacity>
-          
         </View>
 
         {/* Content */}
@@ -170,21 +167,21 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
   topWrap: {
-    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 4,
   },
   backBtn: {
-    position: 'absolute',
-    top: 16,
-    left: 16,
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 10,
   },
   logoWrap: {
     position: 'absolute',

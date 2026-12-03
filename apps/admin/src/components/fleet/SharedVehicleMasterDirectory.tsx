@@ -41,6 +41,8 @@ import {
   SlidersHorizontal,
   Zap,
   Scale,
+  Wrench,
+  Filter,
 } from 'lucide-react';
 import {
   Vehicle,
@@ -179,12 +181,14 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
 
   // Filters State
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'ALL' | 'VERIFIED' | 'PENDING' | 'REJECTED'>('ALL');
+  const [activeTab, setActiveTab] = useState<'ALL' | 'VERIFIED' | 'PENDING' | 'REJECTED' | 'MAINTENANCE'>('ALL');
+  const [vendorFilter, setVendorFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [bodyTypeFilter, setBodyTypeFilter] = useState('ALL');
   const [ownershipFilter, setOwnershipFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [docStatusFilter, setDocStatusFilter] = useState('ALL');
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
 
   // Pagination State
   const [page, setPage] = useState(1);
@@ -577,8 +581,15 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
 
       const response = await getVehicles(filters, pagination);
 
-      // Apply client-side body type filter
       let filteredVehicles = response.vehicles;
+      // Apply client-side maintenance tab filter
+      if (activeTab === 'MAINTENANCE') {
+        filteredVehicles = filteredVehicles.filter(
+          (v) => v.status === 'MAINTENANCE' || String(v.status || '').toUpperCase() === 'UNDER_MAINTENANCE'
+        );
+      }
+
+      // Apply client-side body type filter
       if (bodyTypeFilter !== 'ALL') {
         filteredVehicles = filteredVehicles.filter(
           (v) => (v.body_type || '').toLowerCase() === bodyTypeFilter.toLowerCase()
@@ -762,6 +773,11 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
           }
 
           setDriverAssignments((prev) => ({ ...prev, ...assignmentsMap }));
+          if (vendorFilter !== 'ALL') {
+            const vendorFiltered = filteredVehicles.filter((v) => detailsMap[v.id]?.vendorId === vendorFilter);
+            setVehicles(vendorFiltered);
+            setTotal(vendorFiltered.length);
+          }
         } catch (e) {
           console.warn('Transporter details fetch warning:', e);
         }
@@ -782,7 +798,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
 
   useEffect(() => {
     fetchVehicles();
-  }, [page, itemsPerPage, activeTab, categoryFilter, bodyTypeFilter, ownershipFilter, statusFilter, docStatusFilter, debouncedSearchQuery, sortBy, sortOrder]);
+  }, [page, itemsPerPage, activeTab, vendorFilter, categoryFilter, bodyTypeFilter, ownershipFilter, statusFilter, docStatusFilter, debouncedSearchQuery, sortBy, sortOrder]);
 
   // Close open dropdowns on outer click
   useEffect(() => {
@@ -1011,11 +1027,13 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
   const handleResetFilters = () => {
     setSearchQuery('');
     setDebouncedSearchQuery('');
+    setVendorFilter('ALL');
     setCategoryFilter('ALL');
     setBodyTypeFilter('ALL');
     setOwnershipFilter('ALL');
     setStatusFilter('ALL');
     setDocStatusFilter('ALL');
+    setShowMoreFilters(false);
     setActiveTab('ALL');
     setPage(1);
     setSelectedVehicleIds(new Set());
@@ -1509,19 +1527,36 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
 
   return (
     <div className="client-dir-wrapper">
-      {/* 1. Header Hero Banner matching Client Management */}
-      <div className="client-header-hero">
+      {/* Breadcrumb */}
+      <div className="page-breadcrumb" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#64748B', marginBottom: 10, fontWeight: 500 }}>
+        <span className="breadcrumb-link">Fleet &amp; Vehicles</span>
+        <span className="breadcrumb-sep">›</span>
+        <span className="breadcrumb-current" style={{ color: '#0F172A', fontWeight: 600 }}>Vehicle Directory</span>
+      </div>
+
+      {/* 1. Header Hero Banner matching Reference Image */}
+      <div
+        className="client-header-hero directory-hero-banner"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 16,
+          background: 'linear-gradient(135deg, #FFFDFB 0%, #FFF7F0 55%, #FFECE0 100%)',
+          border: '1px solid #F3E5D8',
+          borderRadius: 16,
+          padding: '20px 24px',
+          marginBottom: 16,
+          boxShadow: '0 2px 10px rgba(15, 23, 42, 0.04)',
+        }}
+      >
         <div className="client-header-text">
-          <div className="page-breadcrumb">
-            <span className="breadcrumb-link">Fleet & Vehicles</span>
-            <span className="breadcrumb-sep">›</span>
-            <span className="breadcrumb-current">Vehicle Directory</span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <div
               style={{
-                width: 42,
-                height: 42,
+                width: 48,
+                height: 48,
                 borderRadius: 12,
                 background: '#FFF1E8',
                 border: '1px solid #FED7AA',
@@ -1532,11 +1567,11 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                 flexShrink: 0,
               }}
             >
-              <Truck size={21} />
+              <Truck size={22} />
             </div>
             <div>
-              <h1 className="page-title" style={{ margin: 0 }}>Vehicle Directory</h1>
-              <p className="page-subtitle" style={{ marginTop: 2 }}>
+              <h1 className="page-title" style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0F172A', letterSpacing: '-0.02em' }}>Vehicle Directory</h1>
+              <p className="page-subtitle" style={{ marginTop: 3, fontSize: 13, color: '#64748B' }}>
                 Manage registered vehicles, vehicle documents, ownership, and verification status.
               </p>
             </div>
@@ -1549,7 +1584,21 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               className="btn-header-primary-orange"
               onClick={onNavigateToAddVehicle}
               id="btn-register-vehicle"
-              style={{ height: 40, padding: '0 20px', fontWeight: 700, boxShadow: '0 2px 8px rgba(240, 90, 34, 0.25)' }}
+              style={{
+                height: 40,
+                padding: '0 18px',
+                borderRadius: 10,
+                background: '#F05A22',
+                color: '#FFFFFF',
+                border: 'none',
+                fontWeight: 700,
+                fontSize: 13,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+                boxShadow: '0 2px 8px rgba(240, 90, 34, 0.25)',
+              }}
             >
               <Plus size={16} strokeWidth={2.5} />
               <span>+ Add Vehicle</span>
@@ -1561,7 +1610,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
             className="btn-header-secondary"
             title="Centralized Vehicle Compliance Workspace"
             id="btn-compliance-workspace"
-            style={{ height: 40 }}
+            style={{ height: 40, borderRadius: 10, background: '#FFFFFF', border: '1px solid #E2E8F0' }}
           >
             <ShieldCheck size={15} />
             <span>Compliance Workspace</span>
@@ -1573,7 +1622,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
             title="Export filtered vehicle directory to CSV"
             aria-label="Export CSV"
             id="btn-export-vehicles"
-            style={{ height: 40 }}
+            style={{ height: 40, borderRadius: 10, background: '#FFFFFF', border: '1px solid #E2E8F0' }}
           >
             <Download size={15} />
             <span>Export</span>
@@ -1586,7 +1635,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
             aria-label="Refresh records"
             disabled={refreshing || loading}
             id="btn-refresh-vehicles"
-            style={{ height: 40 }}
+            style={{ height: 40, borderRadius: 10, background: '#FFFFFF', border: '1px solid #E2E8F0' }}
           >
             <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
             <span>Refresh</span>
@@ -1594,8 +1643,18 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
         </div>
       </div>
 
-      {/* 2. 4 Dashboard Summary KPI Cards (Connected to DB) */}
-      <div className="client-kpi-bar" role="region" aria-label="Vehicle statistics summary">
+      {/* 2. 5 Dashboard Summary KPI Cards (Connected to DB) */}
+      <div
+        className="client-kpi-bar"
+        role="region"
+        aria-label="Vehicle statistics summary"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+          gap: 14,
+          width: '100%',
+        }}
+      >
         {/* Total Vehicles */}
         <div
           className={`kpi-stat-card ${activeTab === 'ALL' && statusFilter === 'ALL' ? 'card-highlighted' : ''}`}
@@ -1620,30 +1679,6 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
           </div>
         </div>
 
-        {/* Pending Verification */}
-        <div
-          className={`kpi-stat-card ${activeTab === 'PENDING' ? 'card-highlighted' : ''}`}
-          onClick={() => {
-            setActiveTab('PENDING');
-            setStatusFilter('ALL');
-            setPage(1);
-          }}
-          role="button"
-          tabIndex={0}
-          title="Click to view vehicles pending verification"
-        >
-          <div className="kpi-stat-icon" style={{ background: '#FEF3C7' }}>
-            <Clock size={20} color="#D97706" />
-          </div>
-          <div className="kpi-stat-content">
-            <div className="kpi-stat-header">
-              <span className="kpi-stat-label">Pending Verification</span>
-              <span className="kpi-stat-arrow"><ChevronRight size={14} /></span>
-            </div>
-            <div className="kpi-stat-value" style={{ color: '#D97706' }}>{stats.pendingVerification}</div>
-          </div>
-        </div>
-
         {/* Verified Vehicles */}
         <div
           className={`kpi-stat-card ${activeTab === 'VERIFIED' ? 'card-highlighted' : ''}`}
@@ -1664,7 +1699,37 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               <span className="kpi-stat-label">Verified Vehicles</span>
               <span className="kpi-stat-arrow"><ChevronRight size={14} /></span>
             </div>
-            <div className="kpi-stat-value" style={{ color: '#10B981' }}>{stats.verifiedVehicles}</div>
+            <div className="kpi-stat-value" style={{ color: '#0F172A' }}>
+              {stats.verifiedVehicles}{' '}
+              <span style={{ fontSize: 13, fontWeight: 600, color: '#64748B' }}>({stats.verifiedPercentage}%)</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Pending Verification */}
+        <div
+          className={`kpi-stat-card ${activeTab === 'PENDING' ? 'card-highlighted' : ''}`}
+          onClick={() => {
+            setActiveTab('PENDING');
+            setStatusFilter('ALL');
+            setPage(1);
+          }}
+          role="button"
+          tabIndex={0}
+          title="Click to view vehicles pending verification"
+        >
+          <div className="kpi-stat-icon" style={{ background: '#FEF3C7' }}>
+            <Clock size={20} color="#D97706" />
+          </div>
+          <div className="kpi-stat-content">
+            <div className="kpi-stat-header">
+              <span className="kpi-stat-label">Pending Verification</span>
+              <span className="kpi-stat-arrow"><ChevronRight size={14} /></span>
+            </div>
+            <div className="kpi-stat-value" style={{ color: '#0F172A' }}>
+              {stats.pendingVerification}{' '}
+              <span style={{ fontSize: 13, fontWeight: 600, color: '#64748B' }}>({stats.pendingPercentage}%)</span>
+            </div>
           </div>
         </div>
 
@@ -1688,183 +1753,47 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               <span className="kpi-stat-label">Rejected / Inactive</span>
               <span className="kpi-stat-arrow"><ChevronRight size={14} /></span>
             </div>
-            <div className="kpi-stat-value" style={{ color: '#EF4444' }}>{stats.rejectedVehicles}</div>
+            <div className="kpi-stat-value" style={{ color: '#0F172A' }}>
+              {stats.rejectedVehicles}{' '}
+              <span style={{ fontSize: 13, fontWeight: 600, color: '#64748B' }}>
+                ({stats.totalVehicles > 0 ? Math.round((stats.rejectedVehicles / stats.totalVehicles) * 100) : 0}%)
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Under Maintenance */}
+        <div
+          className={`kpi-stat-card ${activeTab === 'MAINTENANCE' ? 'card-highlighted' : ''}`}
+          onClick={() => {
+            setActiveTab('MAINTENANCE');
+            setStatusFilter('ALL');
+            setPage(1);
+          }}
+          role="button"
+          tabIndex={0}
+          title="Click to view vehicles under maintenance"
+        >
+          <div className="kpi-stat-icon" style={{ background: '#EFF6FF' }}>
+            <Wrench size={20} color="#2563EB" />
+          </div>
+          <div className="kpi-stat-content">
+            <div className="kpi-stat-header">
+              <span className="kpi-stat-label">Under Maintenance</span>
+              <span className="kpi-stat-arrow"><ChevronRight size={14} /></span>
+            </div>
+            <div className="kpi-stat-value" style={{ color: '#0F172A' }}>
+              {vehicles.filter((v) => v.status === 'MAINTENANCE' || String(v.status || '').toUpperCase() === 'UNDER_MAINTENANCE').length}{' '}
+              <span style={{ fontSize: 13, fontWeight: 600, color: '#64748B' }}>
+                ({stats.totalVehicles > 0 ? Math.round((vehicles.filter((v) => v.status === 'MAINTENANCE' || String(v.status || '').toUpperCase() === 'UNDER_MAINTENANCE').length / stats.totalVehicles) * 100) : 0}%)
+              </span>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* 3. Search and Filters Toolbar matching Reference Image */}
-      <div className="filters-bar-card">
-        {/* Search */}
-        <div className="search-input-wrap">
-          <Search size={15} className="search-icon-abs" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-            }}
-            onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-            placeholder="Search by vehicle number, vendor name, or vendor ID..."
-            className="client-search-input"
-            id="vehicle-search-input"
-            aria-label="Search vehicles"
-          />
-          {searchQuery && (
-            <button
-              className="clear-search-btn"
-              onClick={() => {
-                setSearchQuery('');
-                setDebouncedSearchQuery('');
-                setPage(1);
-              }}
-              aria-label="Clear search"
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
-
-        {/* 1. Category Filter */}
-        <select
-          value={categoryFilter}
-          onChange={(e) => {
-            setCategoryFilter(e.target.value);
-            setPage(1);
-          }}
-          className="filter-select"
-          aria-label="Filter by Category"
-        >
-          <option value="ALL">All Categories</option>
-          <option value="32FT_MXL">32FT MXL</option>
-          <option value="40 FT High Bed Trailer">40 FT Trailer</option>
-          <option value="Lorry">Lorry</option>
-          <option value="Trailer">Trailer</option>
-          <option value="Van">Van</option>
-          <option value="Heavy Carrier">Heavy Carrier</option>
-          <option value="10 Wheeler">10 Wheeler</option>
-          <option value="12 Wheeler">12 Wheeler</option>
-          <option value="14 Wheeler">14 Wheeler</option>
-          <option value="Container">Container</option>
-        </select>
-
-        {/* 2. Ownership Filter */}
-        <select
-          value={ownershipFilter}
-          onChange={(e) => {
-            setOwnershipFilter(e.target.value);
-            setPage(1);
-          }}
-          className="filter-select"
-          aria-label="Filter by Ownership"
-        >
-          <option value="ALL">All Ownership</option>
-          <option value="Owned">Owned</option>
-          <option value="Attached">Attached</option>
-          <option value="Both">Both</option>
-        </select>
-
-        {/* 3. Status Filter */}
-        <select
-          value={statusFilter}
-          onChange={(e) => {
-            setStatusFilter(e.target.value);
-            setPage(1);
-          }}
-          className="filter-select"
-          aria-label="Filter by Status"
-        >
-          <option value="ALL">All Status</option>
-          <option value="Verified">Verified</option>
-          <option value="Pending Review">Pending Review</option>
-          <option value="Rejected">Rejected</option>
-          <option value="Correction Required">Correction Required</option>
-        </select>
-
-        {/* 4. Body Type Filter */}
-        <select
-          value={bodyTypeFilter}
-          onChange={(e) => {
-            setBodyTypeFilter(e.target.value);
-            setPage(1);
-          }}
-          className="filter-select"
-          aria-label="Filter by Body Type"
-        >
-          <option value="ALL">All Body Types</option>
-          <option value="Open Body">Open Body</option>
-          <option value="Closed Body">Closed Body</option>
-          <option value="Flatbed">Flatbed</option>
-          <option value="Container">Container</option>
-        </select>
-
-        {/* Reset Button */}
-        <button onClick={handleResetFilters} className="btn-filter-reset" title="Reset all search queries and filters">
-          <RotateCcw size={14} />
-          <span>Reset Filters</span>
-        </button>
-
-        {/* Search Submit */}
-        <button onClick={handleSearch} className="btn-filter-search" title="Execute search">
-          <Search size={14} />
-          <span>Search</span>
-        </button>
-      </div>
-
-      {/* Active Filter Chips Strip */}
-      {(searchQuery || categoryFilter !== 'ALL' || ownershipFilter !== 'ALL' || statusFilter !== 'ALL' || bodyTypeFilter !== 'ALL') && (
-        <div className="active-filters-chips-bar" role="region" aria-label="Active filters">
-          <span style={{ fontSize: 12, fontWeight: 700, color: "#64748B", marginRight: 4 }}>
-            Active Filters:
-          </span>
-          {searchQuery && (
-            <div className="filter-chip-tag">
-              <span>Query: <strong>"{searchQuery}"</strong></span>
-              <button className="filter-chip-remove-btn" onClick={() => { setSearchQuery(''); setDebouncedSearchQuery(''); setPage(1); }} aria-label="Remove search filter">
-                <X size={12} />
-              </button>
-            </div>
-          )}
-          {categoryFilter !== 'ALL' && (
-            <div className="filter-chip-tag">
-              <span>Category: <strong>{categoryFilter}</strong></span>
-              <button className="filter-chip-remove-btn" onClick={() => { setCategoryFilter('ALL'); setPage(1); }} aria-label="Remove category filter">
-                <X size={12} />
-              </button>
-            </div>
-          )}
-          {ownershipFilter !== 'ALL' && (
-            <div className="filter-chip-tag">
-              <span>Ownership: <strong>{ownershipFilter}</strong></span>
-              <button className="filter-chip-remove-btn" onClick={() => { setOwnershipFilter('ALL'); setPage(1); }} aria-label="Remove ownership filter">
-                <X size={12} />
-              </button>
-            </div>
-          )}
-          {statusFilter !== 'ALL' && (
-            <div className="filter-chip-tag">
-              <span>Status: <strong>{statusFilter}</strong></span>
-              <button className="filter-chip-remove-btn" onClick={() => { setStatusFilter('ALL'); setPage(1); }} aria-label="Remove status filter">
-                <X size={12} />
-              </button>
-            </div>
-          )}
-          {bodyTypeFilter !== 'ALL' && (
-            <div className="filter-chip-tag">
-              <span>Body Type: <strong>{bodyTypeFilter}</strong></span>
-              <button className="filter-chip-remove-btn" onClick={() => { setBodyTypeFilter('ALL'); setPage(1); }} aria-label="Remove body type filter">
-                <X size={12} />
-              </button>
-            </div>
-          )}
-          <button className="filter-clear-all-action" onClick={handleResetFilters}>
-            Clear all filters
-          </button>
-        </div>
-      )}
-
-      {/* 4. Tabs & Action Sub-bar */}
-      <div className="table-sub-bar" style={{ alignItems: 'center', gap: 12 }}>
+      {/* 3. Status Tabs Bar (Placed Above Filter Bar matching Reference Design) */}
+      <div className="table-sub-bar" style={{ alignItems: 'center', gap: 12, marginTop: 4, marginBottom: 12 }}>
         <div className="status-tabs-list" role="tablist">
           <button
             role="tab"
@@ -1881,19 +1810,6 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
           </button>
           <button
             role="tab"
-            aria-selected={activeTab === 'PENDING'}
-            onClick={() => {
-              setActiveTab('PENDING');
-              setStatusFilter('ALL');
-              setPage(1);
-            }}
-            className={`status-tab-btn ${activeTab === 'PENDING' ? 'active-tab' : ''}`}
-            style={activeTab === 'PENDING' ? { background: '#D97706', color: '#FFFFFF', borderColor: '#D97706' } : undefined}
-          >
-            Pending Verification ({stats.pendingVerification})
-          </button>
-          <button
-            role="tab"
             aria-selected={activeTab === 'VERIFIED'}
             onClick={() => {
               setActiveTab('VERIFIED');
@@ -1904,6 +1820,19 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
             style={activeTab === 'VERIFIED' ? { background: '#059669', color: '#FFFFFF', borderColor: '#059669' } : undefined}
           >
             Verified ({stats.verifiedVehicles})
+          </button>
+          <button
+            role="tab"
+            aria-selected={activeTab === 'PENDING'}
+            onClick={() => {
+              setActiveTab('PENDING');
+              setStatusFilter('ALL');
+              setPage(1);
+            }}
+            className={`status-tab-btn ${activeTab === 'PENDING' ? 'active-tab' : ''}`}
+            style={activeTab === 'PENDING' ? { background: '#D97706', color: '#FFFFFF', borderColor: '#D97706' } : undefined}
+          >
+            Pending ({stats.pendingVerification})
           </button>
           <button
             role="tab"
@@ -1918,15 +1847,26 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
           >
             Rejected ({stats.rejectedVehicles})
           </button>
+          <button
+            role="tab"
+            aria-selected={activeTab === 'MAINTENANCE'}
+            onClick={() => {
+              setActiveTab('MAINTENANCE');
+              setStatusFilter('ALL');
+              setPage(1);
+            }}
+            className={`status-tab-btn ${activeTab === 'MAINTENANCE' ? 'active-tab' : ''}`}
+            style={activeTab === 'MAINTENANCE' ? { background: '#2563EB', color: '#FFFFFF', borderColor: '#2563EB' } : undefined}
+          >
+            Under Maintenance ({vehicles.filter((v) => v.status === 'MAINTENANCE' || String(v.status || '').toUpperCase() === 'UNDER_MAINTENANCE').length})
+          </button>
         </div>
 
         <div className="table-actions-group" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          {/* Total Record Indicator */}
           <span style={{ fontSize: 12, fontWeight: 700, color: '#64748B' }}>
             Total: <strong style={{ color: '#0F172A' }}>{total}</strong>
           </span>
 
-          {/* Column Visibility Toggle Button (Matches Reference Order) */}
           <div className="relative">
             <button
               onClick={() => setShowColumnConfig(!showColumnConfig)}
@@ -1938,7 +1878,6 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               <span>Columns</span>
             </button>
 
-            {/* Column Visibility Popover Dropdown */}
             {showColumnConfig && (
               <div
                 className="absolute right-0 top-full mt-2 w-64 bg-white rounded-xl shadow-2xl border border-slate-200 p-3 z-50 text-xs"
@@ -2001,6 +1940,268 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
           </div>
         </div>
       </div>
+
+      {/* 4. Search and Filters Toolbar matching Reference Image */}
+      <div className="filters-bar-card" style={{ position: 'relative' }}>
+        {/* Search */}
+        <div className="search-input-wrap">
+          <Search size={15} className="search-icon-abs" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+            }}
+            onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+            placeholder="Search by Vehicle No., Vendor, Owner, Category..."
+            className="client-search-input"
+            id="vehicle-search-input"
+            aria-label="Search vehicles"
+          />
+          {searchQuery && (
+            <button
+              className="clear-search-btn"
+              onClick={() => {
+                setSearchQuery('');
+                setDebouncedSearchQuery('');
+                setPage(1);
+              }}
+              aria-label="Clear search"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        {/* 1. Vendor Filter */}
+        <select
+          value={vendorFilter}
+          onChange={(e) => {
+            setVendorFilter(e.target.value);
+            setPage(1);
+          }}
+          className="filter-select"
+          aria-label="Filter by Vendor"
+        >
+          <option value="ALL">All Vendors</option>
+          {Array.from(
+            new Map(
+              Object.values(transporterDetails)
+                .filter((td) => td.vendorId && td.vendorName)
+                .map((td) => [td.vendorId!, td])
+            ).values()
+          ).map((td) => (
+            <option key={td.vendorId} value={td.vendorId}>
+              {td.vendorName}
+            </option>
+          ))}
+        </select>
+
+        {/* 2. Category Filter */}
+        <select
+          value={categoryFilter}
+          onChange={(e) => {
+            setCategoryFilter(e.target.value);
+            setPage(1);
+          }}
+          className="filter-select"
+          aria-label="Filter by Category"
+        >
+          <option value="ALL">All Categories</option>
+          <option value="32FT_MXL">32FT MXL</option>
+          <option value="40 FT High Bed Trailer">40 FT Trailer</option>
+          <option value="Lorry">Lorry</option>
+          <option value="Trailer">Trailer</option>
+          <option value="Van">Van</option>
+          <option value="Heavy Carrier">Heavy Carrier</option>
+          <option value="10 Wheeler">10 Wheeler</option>
+          <option value="12 Wheeler">12 Wheeler</option>
+          <option value="14 Wheeler">14 Wheeler</option>
+          <option value="Container">Container</option>
+        </select>
+
+        {/* 3. Body Type Filter */}
+        <select
+          value={bodyTypeFilter}
+          onChange={(e) => {
+            setBodyTypeFilter(e.target.value);
+            setPage(1);
+          }}
+          className="filter-select"
+          aria-label="Filter by Body Type"
+        >
+          <option value="ALL">All Body Types</option>
+          <option value="Open Body">Open Body</option>
+          <option value="Closed Body">Closed Body</option>
+          <option value="Flatbed">Flatbed</option>
+          <option value="Container">Container</option>
+        </select>
+
+        {/* 4. Status Filter */}
+        <select
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
+          className="filter-select"
+          aria-label="Filter by Status"
+        >
+          <option value="ALL">All Status</option>
+          <option value="Verified">Verified</option>
+          <option value="Pending Review">Pending Review</option>
+          <option value="Rejected">Rejected</option>
+          <option value="Correction Required">Correction Required</option>
+        </select>
+
+        {/* 5. More Filters Toggle (Ownership + Document Compliance) */}
+        <div style={{ position: 'relative' }}>
+          <button
+            type="button"
+            onClick={() => setShowMoreFilters((prev) => !prev)}
+            className="btn-filter-reset"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <Filter size={14} />
+            <span>More Filters</span>
+            {(ownershipFilter !== 'ALL' || docStatusFilter !== 'ALL') && (
+              <span
+                style={{
+                  minWidth: 18,
+                  height: 18,
+                  borderRadius: 999,
+                  background: '#F05A22',
+                  color: '#FFFFFF',
+                  fontSize: 11,
+                  fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '0 5px',
+                }}
+              >
+                {(ownershipFilter !== 'ALL' ? 1 : 0) + (docStatusFilter !== 'ALL' ? 1 : 0)}
+              </span>
+            )}
+          </button>
+
+          {showMoreFilters && (
+            <div
+              style={{
+                position: 'absolute',
+                right: 0,
+                top: '100%',
+                marginTop: 8,
+                width: 240,
+                background: '#FFFFFF',
+                borderRadius: 12,
+                border: '1px solid #E2E8F0',
+                boxShadow: '0 12px 28px rgba(15, 23, 42, 0.14)',
+                padding: 12,
+                zIndex: 40,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', marginBottom: 4 }}>Ownership</div>
+                <select
+                  value={ownershipFilter}
+                  onChange={(e) => {
+                    setOwnershipFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="filter-select"
+                  style={{ width: '100%' }}
+                  aria-label="Filter by Ownership"
+                >
+                  <option value="ALL">All Ownership</option>
+                  <option value="Owned">Owned</option>
+                  <option value="Attached">Attached</option>
+                  <option value="Both">Both</option>
+                </select>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', marginBottom: 4 }}>Document Compliance</div>
+                <select
+                  value={docStatusFilter}
+                  onChange={(e) => {
+                    setDocStatusFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="filter-select"
+                  style={{ width: '100%' }}
+                  aria-label="Filter by Document Compliance"
+                >
+                  <option value="ALL">All Documents</option>
+                  <option value="ALL_VERIFIED">All 4 Verified</option>
+                  <option value="HAS_PENDING">Has Pending Docs</option>
+                  <option value="EXPIRED_REJECTED">Expired / Rejected</option>
+                </select>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Reset Button */}
+        <button onClick={handleResetFilters} className="btn-filter-reset" title="Reset all search queries and filters">
+          <RotateCcw size={14} />
+          <span>Reset</span>
+        </button>
+      </div>
+
+      {/* Active Filter Chips Strip */}
+      {(searchQuery || vendorFilter !== 'ALL' || categoryFilter !== 'ALL' || ownershipFilter !== 'ALL' || statusFilter !== 'ALL' || bodyTypeFilter !== 'ALL' || docStatusFilter !== 'ALL') && (
+        <div className="active-filters-chips-bar" role="region" aria-label="Active filters">
+          <span style={{ fontSize: 12, fontWeight: 700, color: "#64748B", marginRight: 4 }}>
+            Active Filters:
+          </span>
+          {searchQuery && (
+            <div className="filter-chip-tag">
+              <span>Query: <strong>"{searchQuery}"</strong></span>
+              <button className="filter-chip-remove-btn" onClick={() => { setSearchQuery(''); setDebouncedSearchQuery(''); setPage(1); }} aria-label="Remove search filter">
+                <X size={12} />
+              </button>
+            </div>
+          )}
+          {categoryFilter !== 'ALL' && (
+            <div className="filter-chip-tag">
+              <span>Category: <strong>{categoryFilter}</strong></span>
+              <button className="filter-chip-remove-btn" onClick={() => { setCategoryFilter('ALL'); setPage(1); }} aria-label="Remove category filter">
+                <X size={12} />
+              </button>
+            </div>
+          )}
+          {ownershipFilter !== 'ALL' && (
+            <div className="filter-chip-tag">
+              <span>Ownership: <strong>{ownershipFilter}</strong></span>
+              <button className="filter-chip-remove-btn" onClick={() => { setOwnershipFilter('ALL'); setPage(1); }} aria-label="Remove ownership filter">
+                <X size={12} />
+              </button>
+            </div>
+          )}
+          {statusFilter !== 'ALL' && (
+            <div className="filter-chip-tag">
+              <span>Status: <strong>{statusFilter}</strong></span>
+              <button className="filter-chip-remove-btn" onClick={() => { setStatusFilter('ALL'); setPage(1); }} aria-label="Remove status filter">
+                <X size={12} />
+              </button>
+            </div>
+          )}
+          {bodyTypeFilter !== 'ALL' && (
+            <div className="filter-chip-tag">
+              <span>Body Type: <strong>{bodyTypeFilter}</strong></span>
+              <button className="filter-chip-remove-btn" onClick={() => { setBodyTypeFilter('ALL'); setPage(1); }} aria-label="Remove body type filter">
+                <X size={12} />
+              </button>
+            </div>
+          )}
+          <button className="filter-clear-all-action" onClick={handleResetFilters}>
+            Clear all filters
+          </button>
+        </div>
+      )}
 
       {/* 5. Vehicle Directory Table Card */}
       <div className="client-table-card">
@@ -2545,7 +2746,18 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                               title="View Details"
                               aria-label={`View Details for ${vehicle.registration_number}`}
                             >
-                              <Eye size={18} strokeWidth={1.8} />
+                              <Eye size={16} strokeWidth={1.8} />
+                            </button>
+
+                            {/* Edit Button */}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEdit(vehicle)}
+                              className="table-action-square-btn"
+                              title="Edit Vehicle"
+                              aria-label={`Edit Vehicle ${vehicle.registration_number}`}
+                            >
+                              <Edit2 size={15} strokeWidth={1.8} />
                             </button>
 
                             {/* 40x40px White More Actions Button */}
@@ -2557,7 +2769,7 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                               aria-label={`More Actions for ${vehicle.registration_number}`}
                               aria-expanded={isMenuOpen}
                             >
-                              <MoreVertical size={18} strokeWidth={1.8} />
+                              <MoreVertical size={16} strokeWidth={1.8} />
                             </button>
                           </div>
                         </td>
@@ -2583,24 +2795,27 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               gap: 12,
             }}
           >
-            <div className="text-xs text-slate-500 font-medium">
+            <div style={{ fontSize: 12.5, color: '#64748B', fontWeight: 500 }}>
               Showing {(page - 1) * itemsPerPage + 1} to {Math.min(page * itemsPerPage, total)} of {total} vehicles
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="pagination-controls" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <button
+                type="button"
                 onClick={() => setPage(1)}
                 disabled={page === 1}
-                className="px-2.5 h-8 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="page-btn"
+                style={{ width: 'auto', padding: '0 10px', fontSize: 12, fontWeight: 600 }}
                 title="First page"
               >
                 First
               </button>
 
               <button
+                type="button"
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 disabled={page === 1}
-                className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="page-btn"
                 title="Previous page"
               >
                 <ChevronLeft size={14} />
@@ -2613,12 +2828,10 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                 }
                 return (
                   <button
+                    type="button"
                     key={pageNum}
                     onClick={() => setPage(pageNum)}
-                    className={`w-8 h-8 rounded-lg text-xs font-bold transition-colors ${page === pageNum
-                      ? 'bg-[#F05A22] text-white'
-                      : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
-                      }`}
+                    className={`page-num-btn ${page === pageNum ? 'active-page' : ''}`}
                   >
                     {pageNum}
                   </button>
@@ -2626,18 +2839,21 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
               })}
 
               <button
+                type="button"
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 disabled={page === totalPages}
-                className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="page-btn"
                 title="Next page"
               >
                 <ChevronRight size={14} />
               </button>
 
               <button
+                type="button"
                 onClick={() => setPage(totalPages)}
                 disabled={page === totalPages}
-                className="px-2.5 h-8 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="page-btn"
+                style={{ width: 'auto', padding: '0 10px', fontSize: 12, fontWeight: 600 }}
                 title="Last page"
               >
                 Last
@@ -2649,7 +2865,8 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
                   setItemsPerPage(Number(e.target.value));
                   setPage(1);
                 }}
-                className="ml-2 text-xs font-medium border border-slate-200 rounded-lg px-2 py-1.5 bg-white text-slate-700 outline-none"
+                className="page-size-select"
+                style={{ marginLeft: 4 }}
               >
                 <option value={10}>10 / page</option>
                 <option value={25}>25 / page</option>

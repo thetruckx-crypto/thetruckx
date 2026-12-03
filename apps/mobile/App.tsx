@@ -511,6 +511,8 @@ export default function App() {
     }
   }, []);
 
+  const [liveInAppNotif, setLiveInAppNotif] = useState<{ title: string; body: string } | null>(null);
+
   // Foreground FCM Push Notification, Token Refresh & Notification Tap Listeners
   useEffect(() => {
     const unsubscribeForeground = mobileNotificationService.setupForegroundHandler((remoteMessage) => {
@@ -578,10 +580,56 @@ export default function App() {
       }
     });
 
+    // Supabase Realtime live notification listener (works in Expo Go, Web, and Native APK)
+    let notifChannel: any = null;
+    if (session?.userId) {
+      const candidateIds = new Set<string>([String(session.userId)]);
+      if ((session as any)?.vendorId) candidateIds.add(String((session as any).vendorId));
+      if ((session as any)?.clientId) candidateIds.add(String((session as any).clientId));
+      if ((session as any)?.driverId) candidateIds.add(String((session as any).driverId));
+      const roleUpper = String(session.role || selectedRole || '').toUpperCase();
+
+      notifChannel = supabase
+        .channel(`app-live-notifs-${session.userId}-${Date.now()}`)
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload: any) => {
+          const row = payload?.new;
+          if (!row) return;
+          const rowRole = String(row.user_role || '').toUpperCase();
+          if (rowRole && roleUpper && rowRole !== roleUpper) return;
+          if (row.user_id && !candidateIds.has(String(row.user_id))) return;
+
+          const title = row.title || 'THE TRUCKX Notification';
+          const body = row.message || 'You have a new update.';
+          setLiveInAppNotif({ title, body });
+          showSystemPushNotification(title, body, { entityType: row.related_entity_type, entityId: row.related_entity_id }).catch(() => {});
+          mobileNotificationService.fetchAndCacheNotifications(session.userId, session.role).catch(() => {});
+          setTimeout(() => setLiveInAppNotif((prev) => (prev?.title === title && prev?.body === body ? null : prev)), 6000);
+        })
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'audit_logs' }, (payload: any) => {
+          const row = payload?.new;
+          if (!row || row.action !== 'PRE_TRIP_VENDOR_DOCS_REQUESTED' || roleUpper !== 'VENDOR') return;
+          const vId = row?.payload_after?.vendor_id ? String(row.payload_after.vendor_id) : '';
+          if (vId && !candidateIds.has(vId)) return;
+
+          const reqDocs = Array.isArray(row?.payload_after?.requested_docs)
+            ? row.payload_after.requested_docs.join(', ')
+            : 'Pre-Trip Documents';
+          const title = 'Missing Pre-Trip Documents Requested';
+          const body = `Please upload: ${reqDocs}`;
+          setLiveInAppNotif({ title, body });
+          showSystemPushNotification(title, body, { entityType: 'VENDOR_DOC_REQUEST', entityId: row.entity_id }).catch(() => {});
+          setTimeout(() => setLiveInAppNotif((prev) => (prev?.title === title && prev?.body === body ? null : prev)), 6000);
+        })
+        .subscribe();
+    }
+
     return () => {
       unsubscribeForeground();
       unsubscribeRefresh();
       unsubscribeOpened();
+      if (notifChannel) {
+        supabase.removeChannel(notifChannel).catch(() => {});
+      }
     };
   }, [session?.userId, session?.role, selectedRole]);
 
@@ -1471,6 +1519,38 @@ export default function App() {
         backgroundColor={isLightStatusBar ? '#0A1931' : '#FFFFFF'}
         translucent={false}
       />
+
+      {liveInAppNotif && (
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onPress={() => {
+            setLiveInAppNotif(null);
+            setCurrentScreen('NOTIFICATIONS');
+          }}
+          style={{
+            backgroundColor: '#0A1931',
+            borderBottomWidth: 2,
+            borderBottomColor: '#F05A22',
+            paddingHorizontal: 16,
+            paddingVertical: 12,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            zIndex: 120,
+          }}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }} numberOfLines={1}>
+              {liveInAppNotif.title}
+            </Text>
+            <Text style={{ color: '#CBD5E1', fontSize: 11.5, marginTop: 2 }} numberOfLines={2}>
+              {liveInAppNotif.body}
+            </Text>
+          </View>
+          <Text style={{ color: '#F05A22', fontSize: 12, fontWeight: '800' }}>View</Text>
+        </TouchableOpacity>
+      )}
 
       {isResumingRegistration &&
         !session?.isRegistrationComplete &&
@@ -2827,7 +2907,15 @@ export default function App() {
           onViewFleet={() => setCurrentScreen('VENDOR_FLEET_MANAGEMENT')}
           onViewDrivers={() => setCurrentScreen('VENDOR_DRIVER_MANAGEMENT')}
           onViewTrips={() => setCurrentScreen('VENDOR_TRIP_MANAGEMENT')}
+          onViewTripDetails={(tripId) => {
+            setActiveVendorTripId(tripId);
+            setCurrentScreen('VENDOR_TRIP_DETAILS');
+          }}
           onViewTripDocuments={() => setCurrentScreen('VENDOR_TRIP_MANAGEMENT')}
+          onViewTripDocumentsForTrip={(tripId) => {
+            setActiveVendorTripId(tripId);
+            setCurrentScreen('VENDOR_TRIP_DOCUMENTS');
+          }}
           onViewVerificationStatus={() => setCurrentScreen('VENDOR_VERIFICATION_STATUS')}
           onOpenNotifications={() => setCurrentScreen('NOTIFICATIONS')}
           onOpenProfile={() => setCurrentScreen('PROFILE')}
@@ -3406,6 +3494,7 @@ export default function App() {
       {currentScreen === 'DRIVER_ASSIGNED_TRIPS' && (
         <DriverAssignedTripsScreen
           driverId={effectiveDriverId}
+          initialMobile={mobileNumber}
           onBack={() => setCurrentScreen('DRIVER_DASHBOARD')}
           onSelectTrip={(tripId) => {
             setActiveDriverTripId(tripId);
@@ -3503,6 +3592,7 @@ export default function App() {
       {currentScreen === 'DRIVER_TRIP_HISTORY' && (
         <DriverTripHistoryScreen
           driverId={effectiveDriverId}
+          initialMobile={mobileNumber}
           onBack={() => setCurrentScreen('DRIVER_DASHBOARD')}
           onSelectTrip={(tripId) => {
             setActiveDriverTripId(tripId);
@@ -3581,18 +3671,18 @@ export default function App() {
       {selectedRole === 'DRIVER' &&
         (currentScreen === 'DRIVER_DASHBOARD' ||
           currentScreen === 'DRIVER_ASSIGNED_TRIPS' ||
+          currentScreen === 'DRIVER_TRIP_HISTORY' ||
           currentScreen === 'DRIVER_DOCUMENTS' ||
           currentScreen === 'DRIVER_VERIFICATION_STATUS' ||
-          currentScreen === 'NOTIFICATIONS' ||
           currentScreen === 'PROFILE') && (
           <DriverBottomNavBar
             activeTab={
               currentScreen === 'DRIVER_ASSIGNED_TRIPS'
                 ? 'TRIPS'
-                : currentScreen === 'DRIVER_DOCUMENTS' || currentScreen === 'DRIVER_VERIFICATION_STATUS'
-                  ? 'VERIFICATION'
-                  : currentScreen === 'NOTIFICATIONS'
-                    ? 'NOTIFICATIONS'
+                : currentScreen === 'DRIVER_TRIP_HISTORY'
+                  ? 'HISTORY'
+                  : currentScreen === 'DRIVER_DOCUMENTS' || currentScreen === 'DRIVER_VERIFICATION_STATUS'
+                    ? 'VERIFICATION'
                     : currentScreen === 'PROFILE'
                       ? 'PROFILE'
                       : 'HOME'
@@ -3600,8 +3690,8 @@ export default function App() {
             onSelectTab={(tab: DriverNavTab) => {
               if (tab === 'HOME') setCurrentScreen('DRIVER_DASHBOARD');
               else if (tab === 'TRIPS') setCurrentScreen('DRIVER_ASSIGNED_TRIPS');
+              else if (tab === 'HISTORY') setCurrentScreen('DRIVER_TRIP_HISTORY');
               else if (tab === 'VERIFICATION') setCurrentScreen('DRIVER_DOCUMENTS');
-              else if (tab === 'NOTIFICATIONS') setCurrentScreen('NOTIFICATIONS');
               else if (tab === 'PROFILE') setCurrentScreen('PROFILE');
             }}
           />

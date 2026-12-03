@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,8 @@ import {
   ActivityIndicator,
   Modal,
   Platform,
+  AppState,
+  AppStateStatus,
 } from 'react-native';
 import {
   Truck,
@@ -31,6 +33,7 @@ import {
   Weight,
   Eye,
   ShieldCheck,
+  Bell,
 } from 'lucide-react-native';
 import { vendorService } from '../../../services/vendorService';
 import { authService, AuthSessionData } from '../../../services/authService';
@@ -39,6 +42,7 @@ import { VendorNavTab } from '../../../components/VendorBottomNavBar';
 import { VendorReportsModal } from './VendorReportsModal';
 import { VendorOperationsHubModal } from './VendorOperationsHubModal';
 import { BrandLogoHeader } from '../../../components/BrandLogoHeader';
+import { getTripStageLabel } from '../../../constants/tripStages';
 
 interface VendorDashboardScreenProps {
   session: AuthSessionData | null;
@@ -51,7 +55,9 @@ interface VendorDashboardScreenProps {
   onViewFleet: () => void;
   onViewDrivers: () => void;
   onViewTrips: () => void;
+  onViewTripDetails?: (tripId: string) => void;
   onViewTripDocuments?: () => void;
+  onViewTripDocumentsForTrip?: (tripId: string) => void;
   onViewVerificationStatus: () => void;
   onOpenNotifications?: () => void;
   onOpenProfile?: () => void;
@@ -103,7 +109,9 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
   onViewFleet,
   onViewDrivers,
   onViewTrips,
+  onViewTripDetails,
   onViewTripDocuments,
+  onViewTripDocumentsForTrip,
   onViewVerificationStatus,
   onOpenNotifications,
   onOpenProfile,
@@ -129,6 +137,8 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
     driversCount: 0,
   });
   const [recentReqs, setRecentReqs] = useState<any[]>(FALLBACK_LIVE_RFQS);
+  const [activeTripsList, setActiveTripsList] = useState<any[]>([]);
+  const [docRequestNotifs, setDocRequestNotifs] = useState<any[]>([]);
   const [unreadNotifCount, setUnreadNotifCount] = useState<number>(1);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -139,31 +149,18 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
   const [showReportsModal, setShowReportsModal] = useState(false);
   const [showOperationsHubModal, setShowOperationsHubModal] = useState(false);
 
-  const loadDashboardData = useCallback(async () => {
-    setErrorMessage(null);
+  const isFetchingRef = useRef(false);
+
+  const loadDashboardData = useCallback(async (silent = false) => {
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
+    if (!silent) setErrorMessage(null);
     try {
-      // 1. Fetch vendor company and user profile from database
+      // 1. Fetch vendor company and user profile from database (by mobile number & vendorId)
       try {
-        if (vendorId && vendorId.includes('-')) {
-          const { data: vRecord } = await supabase
-            .from('vendor_companies')
-            .select('name, vendor_name, company_name, legal_name, contact_person, vendor_code')
-            .eq('id', vendorId)
-            .maybeSingle();
-          if (vRecord) {
-            const resolvedCompany = vRecord.company_name || vRecord.vendor_name || vRecord.name || vRecord.legal_name;
-            if (resolvedCompany) setProfileCompanyName(resolvedCompany);
-            if (vRecord.contact_person) setProfileName(vRecord.contact_person);
-          }
-          const { data: uRecord } = await supabase
-            .from('vendor_users')
-            .select('name, full_name, account_id')
-            .eq('vendor_id', vendorId)
-            .maybeSingle();
-          if (uRecord?.name || uRecord?.full_name) {
-            setProfileName(uRecord.name || uRecord.full_name);
-          }
-        }
+        const vProf = await vendorService.getVendorProfile(vendorId, session?.mobile);
+        if (vProf?.companyName) setProfileCompanyName(vProf.companyName);
+        if (vProf?.fullName) setProfileName(vProf.fullName);
       } catch (profErr) {
         console.warn('Authoritative profile fetch notice:', profErr);
       }
@@ -179,9 +176,21 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
         authService.fetchRealNotifications().catch(() => []),
       ]);
 
-      const activeTripsCount = trips.filter(
-        (t) => t.tripStatus !== 'COMPLETED' && t.tripStatus !== 'CANCELLED'
-      ).length;
+      const activeList = (trips || []).filter(
+        (t) =>
+          t.tripStatus !== 'COMPLETED' &&
+          t.tripStatus !== 'CANCELLED' &&
+          t.tripStatus !== 'DRIVER_REJECTED'
+      );
+      setActiveTripsList(activeList);
+
+      const pendingDocReqs = (notifs || []).filter(
+        (n: any) =>
+          n.notificationType === 'VENDOR_DOC_REQUEST' && !n.isRead
+      );
+      setDocRequestNotifs(pendingDocReqs);
+
+      const activeTripsCount = activeList.length;
 
       const unreadCount = (notifs || []).filter((n: any) => !n.isRead).length;
       setUnreadNotifCount(unreadCount);
@@ -245,25 +254,43 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
       setErrorMessage(err?.message || 'Unable to sync live carrier data.');
       setRecentReqs([]);
     } finally {
+      isFetchingRef.current = false;
       setLoading(false);
       setRefreshing(false);
     }
-  }, [vendorId]);
+  }, [vendorId, session?.mobile]);
 
   useEffect(() => {
-    loadDashboardData();
+    loadDashboardData(false);
 
-    // Supabase Realtime synchronization
+    // Supabase Realtime synchronization across all vendor operational tables
     const channel = supabase
-      .channel('carrier_control_tower_live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => loadDashboardData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'quotations' }, () => loadDashboardData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicles' }, () => loadDashboardData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'requirements' }, () => loadDashboardData())
+      .channel(`carrier_control_tower_live_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => loadDashboardData(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => loadDashboardData(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quotations' }, () => loadDashboardData(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendor_requests' }, () => loadDashboardData(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicles' }, () => loadDashboardData(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, () => loadDashboardData(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requirements' }, () => loadDashboardData(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => loadDashboardData(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'audit_logs' }, () => loadDashboardData(true))
       .subscribe();
+
+    const pollTimer = setInterval(() => {
+      loadDashboardData(true);
+    }, 12000);
+
+    const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        loadDashboardData(true);
+      }
+    });
 
     return () => {
       supabase.removeChannel(channel);
+      clearInterval(pollTimer);
+      appStateSub.remove();
     };
   }, [loadDashboardData]);
 
@@ -312,6 +339,38 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
           >
             <Search size={22} color="#0F172A" strokeWidth={2} />
           </TouchableOpacity>
+
+          {/* Notification Bell with Badge */}
+          <TouchableOpacity
+            style={styles.headerIconBtn}
+            onPress={() => onOpenNotifications && onOpenNotifications()}
+            accessibilityLabel="Notifications"
+            activeOpacity={0.7}
+          >
+            <Bell size={22} color="#0F172A" strokeWidth={2} />
+            {unreadNotifCount > 0 && (
+              <View
+                style={{
+                  position: 'absolute',
+                  top: 2,
+                  right: 2,
+                  minWidth: 16,
+                  height: 16,
+                  borderRadius: 8,
+                  backgroundColor: '#EF4444',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  paddingHorizontal: 3,
+                  borderWidth: 1.5,
+                  borderColor: '#FFFFFF',
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 9.5, fontWeight: '800' }}>
+                  {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -332,7 +391,7 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
               <Text style={styles.errorTitle}>Network Sync Error</Text>
               <Text style={styles.errorSub}>{errorMessage}</Text>
             </View>
-            <TouchableOpacity style={styles.retryBtn} onPress={loadDashboardData} activeOpacity={0.8}>
+            <TouchableOpacity style={styles.retryBtn} onPress={() => loadDashboardData(false)} activeOpacity={0.8}>
               <RefreshCw size={13} color="#FFFFFF" />
               <Text style={styles.retryBtnText}>Retry</Text>
             </TouchableOpacity>
@@ -521,10 +580,6 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
         ) : recentReqs.length === 0 ? (
           <View style={styles.loadingBox}>
             <Text style={styles.loadingText}>No active transport requirements currently open for bidding.</Text>
-            <TouchableOpacity style={[styles.retryBtn, { marginTop: 10 }]} onPress={loadDashboardData} activeOpacity={0.8}>
-              <RefreshCw size={13} color="#FFFFFF" />
-              <Text style={styles.retryBtnText}>Refresh</Text>
-            </TouchableOpacity>
           </View>
         ) : (
           <View style={styles.rfqListCol}>
@@ -643,6 +698,176 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
                   </TouchableOpacity>
                 </View>
               </View>
+            ))}
+          </View>
+        )}
+
+        {/* ── 5. Admin Pending Document Requests (If Any) ── */}
+        {docRequestNotifs.length > 0 && (
+          <View style={{ marginTop: 20 }}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>Action Required: Document Requests</Text>
+            </View>
+            <View style={{ gap: 10 }}>
+              {docRequestNotifs.slice(0, 3).map((req) => (
+                <View
+                  key={req.id}
+                  style={{
+                    backgroundColor: '#FFF7ED',
+                    borderWidth: 1.5,
+                    borderColor: '#FDBA74',
+                    borderRadius: 14,
+                    padding: 14,
+                    gap: 8,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <AlertCircle size={17} color="#EA580C" />
+                    <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#9A3412', flex: 1 }}>
+                      {req.title || 'Missing Pre-Trip Documents Requested'}
+                    </Text>
+                  </View>
+                  <Text style={{ fontSize: 12.5, color: '#7C2D12', lineHeight: 18 }}>
+                    {req.subtitle || req.content}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                    <TouchableOpacity
+                      style={{
+                        flex: 1,
+                        backgroundColor: '#F05A22',
+                        paddingVertical: 10,
+                        borderRadius: 10,
+                        alignItems: 'center',
+                      }}
+                      onPress={() => {
+                        if (req.entityId && onViewTripDocumentsForTrip) {
+                          onViewTripDocumentsForTrip(req.entityId);
+                        } else if (onViewTripDocuments) {
+                          onViewTripDocuments();
+                        } else {
+                          onViewFleet();
+                        }
+                      }}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' }}>
+                        Upload Trip / Vehicle Docs
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={{
+                        paddingHorizontal: 14,
+                        backgroundColor: '#FFFFFF',
+                        borderWidth: 1,
+                        borderColor: '#FDBA74',
+                        paddingVertical: 10,
+                        borderRadius: 10,
+                        alignItems: 'center',
+                      }}
+                      onPress={onViewDrivers}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={{ color: '#EA580C', fontSize: 12.5, fontWeight: '700' }}>
+                        Driver Docs
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* ── 6. Live Vehicle & Trip Status Tracking (Below Live RFQs) ── */}
+        <View style={[styles.sectionHeaderRow, { marginTop: 22 }]}>
+          <Text style={styles.sectionTitle}>Live Vehicle & Trip Tracking</Text>
+          <TouchableOpacity
+            onPress={onViewTrips}
+            activeOpacity={0.7}
+            style={styles.viewAllBtn}
+          >
+            <Text style={styles.viewAllText}>
+              View All ({activeTripsList.length})
+            </Text>
+            <ChevronRight size={15} color="#F05A22" strokeWidth={2.5} />
+          </TouchableOpacity>
+        </View>
+
+        {activeTripsList.length === 0 ? (
+          <View style={styles.loadingBox}>
+            <Text style={styles.loadingText}>
+              No vehicles currently on active trips. Assign a vehicle to an awarded booking to track live progress.
+            </Text>
+          </View>
+        ) : (
+          <View style={{ gap: 10, marginBottom: 16 }}>
+            {activeTripsList.slice(0, 4).map((t) => (
+              <TouchableOpacity
+                key={t.id}
+                style={{
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 14,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  padding: 14,
+                  gap: 8,
+                }}
+                onPress={() => {
+                  if (onViewTripDetails) onViewTripDetails(t.id);
+                  else onViewTrips();
+                }}
+                activeOpacity={0.85}
+              >
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                    <View
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: 10,
+                        backgroundColor: '#FFF7ED',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Truck size={17} color="#F05A22" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }} numberOfLines={1}>
+                        {t.vehicleNumber || 'Vehicle Assigned'}
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: '#64748B' }} numberOfLines={1}>
+                        Driver: {t.driverName || 'Assigned Driver'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View
+                    style={{
+                      backgroundColor: '#FFF7ED',
+                      borderWidth: 1,
+                      borderColor: '#FED7AA',
+                      paddingHorizontal: 9,
+                      paddingVertical: 4,
+                      borderRadius: 8,
+                    }}
+                  >
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#EA580C' }}>
+                      {getTripStageLabel(t.tripStatus)}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: '#334155', flex: 1 }} numberOfLines={1}>
+                    {t.origin} → {t.destination}
+                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#F05A22' }}>Track</Text>
+                    <ArrowRight size={13} color="#F05A22" />
+                  </View>
+                </View>
+              </TouchableOpacity>
             ))}
           </View>
         )}

@@ -44,6 +44,7 @@ export interface DriverDetailsDrawerProps {
   onClose: () => void;
   onEditDriver: (driver: any) => void;
   onAssignVehicle: (driver: any) => void;
+  onUnassignVehicle?: (driver: any) => Promise<void> | void;
   onUpdateTransportStatus: (driver: any) => void;
   onApproveDriver: (driver: any) => Promise<void>;
   onRejectDriver: (driver: any, reason: string) => Promise<void>;
@@ -61,6 +62,7 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
   onClose,
   onEditDriver,
   onAssignVehicle,
+  onUnassignVehicle,
   onUpdateTransportStatus,
   onApproveDriver,
   onRejectDriver,
@@ -71,47 +73,79 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
   const [documents, setDocuments] = useState<any[]>([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<any | null>(null);
+  const [driverTrips, setDriverTrips] = useState<any[]>([]);
+  const [loadingTrips, setLoadingTrips] = useState(false);
+  const [tripStatusFilter, setTripStatusFilter] = useState<'ALL' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED'>('ALL');
+  const [tripPage, setTripPage] = useState(1);
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [loadingAudit, setLoadingAudit] = useState(false);
 
-  // Approval & Rejection State
+  // Approval, Rejection & Document Reason State
   const [isApproving, setIsApproving] = useState(false);
+  const [showApproveConfirm, setShowApproveConfirm] = useState(false);
   const [isRejecting, setIsRejecting] = useState(false);
   const [showRejectInput, setShowRejectInput] = useState(false);
   const [rejectionReason, setRejectionReason] = useState(driver?.rejection_reason || '');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
   // Document action state
   const [processingDocId, setProcessingDocId] = useState<string | null>(null);
+  const [docActionTarget, setDocActionTarget] = useState<{ docId: string; mode: 'REJECTED' | 'CORRECTION_REQUIRED' } | null>(null);
+  const [docActionReason, setDocActionReason] = useState('');
 
-  // Load Driver Documents
+  // Load Driver Documents, Trips, and Audit Logs from DB
   useEffect(() => {
     if (!isOpen || !driver?.id) return;
     setActionError(null);
+    setActionSuccess(null);
     setShowRejectInput(false);
+    setShowApproveConfirm(false);
+    setDocActionTarget(null);
+    setDocActionReason('');
+    setTripPage(1);
     setRejectionReason(driver.rejection_reason || '');
 
-    const fetchDocs = async () => {
+    const fetchDrawerData = async () => {
       setLoadingDocs(true);
+      setLoadingTrips(true);
+      setLoadingAudit(true);
       try {
-        const { data, error } = await supabase
-          .from('documents')
-          .select('*')
-          .eq('reference_id', driver.id)
-          .order('created_at', { ascending: true });
+        const [docsRes, tripsRes, auditRes] = await Promise.all([
+          supabase
+            .from('documents')
+            .select('*')
+            .eq('reference_id', driver.id)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('trips')
+            .select('*, booking:bookings(id, booking_code, requirement:requirements(pickup_address, destination_address, client:client_companies(company_name))), vehicle:vehicles(registration_number)')
+            .eq('driver_id', driver.id)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('auth_audit_log')
+            .select('*')
+            .eq('user_id', driver.id)
+            .order('created_at', { ascending: false })
+            .limit(30),
+        ]);
 
-        if (!error && data) {
-          setDocuments(data);
-        } else {
-          setDocuments([]);
-        }
+        setDocuments(!docsRes.error && docsRes.data ? docsRes.data : []);
+        setDriverTrips(!tripsRes.error && tripsRes.data ? tripsRes.data : []);
+        setAuditLogs(!auditRes.error && auditRes.data ? auditRes.data : []);
       } catch (err: any) {
-        console.warn('Error fetching driver documents for drawer:', err.message);
+        console.warn('Error fetching driver drawer details:', err.message);
         setDocuments([]);
+        setDriverTrips([]);
+        setAuditLogs([]);
       } finally {
         setLoadingDocs(false);
+        setLoadingTrips(false);
+        setLoadingAudit(false);
       }
     };
 
-    fetchDocs();
+    fetchDrawerData();
   }, [isOpen, driver?.id]);
 
   if (!isOpen || !driver) return null;
@@ -228,6 +262,8 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
     setIsApproving(true);
     try {
       await onApproveDriver(driver);
+      setShowApproveConfirm(false);
+      setActionSuccess('Driver approved and activated successfully.');
     } catch (err: any) {
       setActionError(err.message || 'Failed to approve driver');
     } finally {
@@ -244,6 +280,7 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
     try {
       await onRejectDriver(driver, rejectionReason.trim());
       setShowRejectInput(false);
+      setActionSuccess('Driver verification rejected.');
     } catch (err: any) {
       setActionError(err.message || 'Failed to reject driver');
     } finally {
@@ -251,9 +288,10 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
     }
   };
 
-  const isApproved = driver.status === 'APPROVED';
-  const isRejected = driver.status === 'REJECTED';
-  const isPending = driver.status === 'PENDING' || driver.status === 'PENDING_APPROVAL';
+  const isRejected = driver.status === 'REJECTED' || driver.verification_status === 'REJECTED';
+  const isApproved = !isRejected && (driver.status === 'APPROVED' || driver.verification_status === 'APPROVED');
+  const isPending = !isRejected && !isApproved;
+  const effectiveStageStatus = isRejected ? 'REJECTED' : isApproved ? 'APPROVED' : (driver.verification_status || driver.status || 'PENDING');
 
   // Derived Transport Status
   const getTransportStatusBadge = () => {
@@ -288,53 +326,106 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
       <div className="vfv-backdrop" onClick={onClose}>
         <div className="vfv-drawer" onClick={(e) => e.stopPropagation()}>
           {/* Header */}
-          <div className="vfv-header">
-            <div className="vfv-breadcrumb-row">
-              <div className="vfv-breadcrumbs">
-                <span>Drivers</span>
-                <span className="vfv-breadcrumb-sep">›</span>
-                <span>Verification Queue</span>
-                <span className="vfv-breadcrumb-sep">›</span>
-                <span className="vfv-breadcrumb-active">{driver.full_name}</span>
+          <div className="vfv-header" style={{ padding: '18px 24px 16px' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800, color: '#0F172A', letterSpacing: '-0.01em' }}>
+                  Driver Details
+                </h2>
+                <p style={{ margin: '2px 0 0', fontSize: 12.5, color: '#64748B' }}>
+                  Verify driver information, documents and vehicle assignment.
+                </p>
               </div>
               <button
                 className="vfv-close-btn"
                 onClick={onClose}
                 aria-label="Close driver drawer"
                 id="btn-close-driver-drawer"
+                style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', color: '#475569' }}
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
-              <div>
-                <h2 className="vfv-title" style={{ margin: '0 0 6px 0' }}>
-                  {driver.full_name}
-                </h2>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <div className="vfv-plate-badge">
-                    <span className="vfv-plate-ind">IND</span>
-                    <span className="vfv-plate-number">{driverDisplayId}</span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, marginTop: 14, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
+                {driver.profile_photo_url ? (
+                  <img
+                    src={driver.profile_photo_url}
+                    alt={driver.full_name}
+                    style={{ width: 52, height: 52, borderRadius: '50%', objectFit: 'cover', border: '2px solid #FED7AA', flexShrink: 0 }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: 52,
+                      height: 52,
+                      borderRadius: '50%',
+                      background: '#FFF1E8',
+                      border: '2px solid #FED7AA',
+                      color: '#F05A22',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 800,
+                      fontSize: 17,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {(driver.full_name || 'DR').split(/\s+/).slice(0, 2).map((p: string) => p[0]?.toUpperCase()).join('')}
                   </div>
-                  <span className="vfv-meta-dot">•</span>
-                  <span style={{ fontSize: 13, color: '#E2E8F0', fontWeight: 500 }}>
-                    {vendorName}
-                  </span>
+                )}
+
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 16, fontWeight: 800, color: '#0F172A' }}>{driver.full_name}</span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '2px 9px',
+                        borderRadius: 999,
+                        background: isApproved ? '#ECFDF5' : isRejected ? '#FEF2F2' : '#FFFBEB',
+                        color: isApproved ? '#16A34A' : isRejected ? '#DC2626' : '#B45309',
+                        border: `1px solid ${isApproved ? '#A7F3D0' : isRejected ? '#FECACA' : '#FDE68A'}`,
+                      }}
+                    >
+                      • {isApproved ? 'Verified' : isRejected ? 'Rejected' : 'Pending Review'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
+                    <span style={{ fontSize: 11.5, color: '#0F172A', background: '#F1F5F9', padding: '1px 7px', borderRadius: 5, fontFamily: 'monospace', fontWeight: 700 }}>
+                      {driverDisplayId}
+                    </span>
+                    <span style={{ fontSize: 12, color: '#475569', fontFamily: 'monospace' }}>
+                      DL: {driver.licence_number || driver.license_number || '—'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 4, fontSize: 12, color: '#64748B' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Building2 size={12} color="#F05A22" />
+                      <span>{vendorName}</span>
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Phone size={12} color="#0F172A" />
+                      <span>{driver.mobile || driver.phone || '—'}</span>
+                    </span>
+                  </div>
                 </div>
               </div>
 
               {/* Header Quick Actions */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
                 <button
                   type="button"
                   className="vfv-edit-btn"
                   onClick={() => onEditDriver(driver)}
                   title="Edit driver profile"
                   id="btn-drawer-edit-driver"
+                  style={{ justifyContent: 'center', background: '#FFFFFF', border: '1px solid #E2E8F0', color: '#0F172A', padding: '6px 12px', borderRadius: 8 }}
                 >
-                  <Edit2 size={13} />
-                  <span>Edit Profile</span>
+                  <Edit2 size={13} color="#F05A22" />
+                  <span>Edit</span>
                 </button>
                 <button
                   type="button"
@@ -342,24 +433,13 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                   onClick={() => onAssignVehicle(driver)}
                   title="Assign or change vehicle"
                   id="btn-drawer-assign-veh"
+                  style={{ justifyContent: 'center', background: '#FFF7ED', border: '1px solid #FED7AA', color: '#C2410C', padding: '6px 12px', borderRadius: 8 }}
                 >
-                  <Truck size={13} />
+                  <Truck size={13} color="#F05A22" />
                   <span>Assign Vehicle</span>
                 </button>
               </div>
             </div>
-          </div>
-
-          {/* 5-Stage Onboarding & Approval Progress */}
-          <div style={{ padding: '12px 24px 0 24px', background: '#F8FAFC' }}>
-            <RegistrationStageTracker
-              entityType="DRIVER"
-              status={driver.verification_status || driver.status}
-              hasFullDetails={Boolean(driver.full_name && (driver.mobile || driver.phone) && driver.licence_number)}
-              docsSubmitted={verifiedCount > 0 || Boolean(driver.licence_number)}
-              docsVerified={totalMandatoryDocs > 0 && verifiedCount >= totalMandatoryDocs}
-              onStepClick={(tab) => setActiveTab(tab)}
-            />
           </div>
 
           {/* Tab Navigation */}
@@ -370,15 +450,17 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
               background: '#FFFFFF',
               borderBottom: '1px solid #E2E8F0',
               padding: '0 24px',
-              gap: 20,
+              gap: 18,
               flexShrink: 0,
+              overflowX: 'auto',
+              whiteSpace: 'nowrap',
             }}
           >
             {[
-              { key: 'overview', label: 'Overview & Details', icon: User },
-              { key: 'documents', label: `Documents (${verifiedCount}/${totalMandatoryDocs})`, icon: FileText },
-              { key: 'fleet', label: 'Vendor & Vehicle', icon: Truck },
-              { key: 'trips', label: 'Transport & Trips', icon: Zap },
+              { key: 'overview', label: 'Overview', icon: User },
+              { key: 'documents', label: `Documents (${uploadedCount || documents.length})`, icon: FileText },
+              { key: 'fleet', label: 'Vehicle Assignment', icon: Truck },
+              { key: 'trips', label: 'Trip History', icon: Zap },
               { key: 'audit', label: 'Audit Trail', icon: Clock },
             ].map((tab) => {
               const Icon = tab.icon;
@@ -414,6 +496,25 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
 
           {/* Scrollable Body */}
           <div className="vfv-body">
+            {actionSuccess && (
+              <div
+                style={{
+                  background: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  borderRadius: 8,
+                  padding: '10px 14px',
+                  color: '#065F46',
+                  fontSize: 13,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <CheckCircle2 size={16} />
+                <span>{actionSuccess}</span>
+              </div>
+            )}
+
             {actionError && (
               <div
                 style={{
@@ -495,6 +596,16 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
             {/* Tab 1: Overview & Details */}
             {activeTab === 'overview' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {/* 5-Stage Onboarding & Approval Progress */}
+                <RegistrationStageTracker
+                  entityType="DRIVER"
+                  status={effectiveStageStatus}
+                  hasFullDetails={Boolean(driver.full_name && (driver.mobile || driver.phone) && (driver.licence_number || driver.license_number))}
+                  docsSubmitted={uploadedCount > 0 || Boolean(driver.licence_number || driver.license_number)}
+                  docsVerified={totalMandatoryDocs > 0 && verifiedCount >= totalMandatoryDocs}
+                  onStepClick={(tab) => setActiveTab(tab)}
+                />
+
                 {/* Personal & Contact Details */}
                 <div className="vfv-card">
                   <div className="vfv-card-header">
@@ -525,9 +636,19 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                     </div>
                     <div className="vfv-info-row">
                       <div className="vfv-info-label">DL Expiry Date</div>
-                      <div className="vfv-info-value font-mono">
+                      <div
+                        className="vfv-info-value font-mono font-semibold"
+                        style={{
+                          color:
+                            licenceInfo.color === 'green'
+                              ? '#16A34A'
+                              : licenceInfo.color === 'amber'
+                              ? '#D97706'
+                              : '#DC2626',
+                        }}
+                      >
                         {driver.licence_expiry_date
-                          ? new Date(driver.licence_expiry_date).toLocaleDateString('en-IN')
+                          ? `${new Date(driver.licence_expiry_date).toLocaleDateString('en-IN')} (${licenceInfo.label})`
                           : 'Not Specified'}
                       </div>
                     </div>
@@ -546,28 +667,30 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                     <div className="vfv-card-title">Residential & Emergency Contact</div>
                   </div>
                   <div className="vfv-info-grid">
-                    <div className="vfv-info-row" style={{ gridColumn: 'span 2' }}>
+                    <div className="vfv-info-row" style={{ gridColumn: '1 / -1' }}>
                       <div className="vfv-info-label">Residential Address</div>
                       <div className="vfv-info-value">
                         {driver.address || 'Address not registered on file'}
                       </div>
                     </div>
                     <div className="vfv-info-row">
-                      <div className="vfv-info-label">City & State</div>
-                      <div className="vfv-info-value">
-                        {driver.city ? `${driver.city}, ${driver.state || 'Assam'}` : driver.state || '—'}
-                      </div>
+                      <div className="vfv-info-label">City</div>
+                      <div className="vfv-info-value">{driver.city || '—'}</div>
                     </div>
                     <div className="vfv-info-row">
-                      <div className="vfv-info-label">Pincode</div>
-                      <div className="vfv-info-value">{driver.pincode || '—'}</div>
+                      <div className="vfv-info-label">State</div>
+                      <div className="vfv-info-value">{driver.state || '—'}</div>
+                    </div>
+                    <div className="vfv-info-row">
+                      <div className="vfv-info-label">PIN Code</div>
+                      <div className="vfv-info-value font-mono">{driver.pincode || '—'}</div>
                     </div>
                     <div className="vfv-info-row">
                       <div className="vfv-info-label">Emergency Contact Name</div>
                       <div className="vfv-info-value">{driver.emergency_contact_name || '—'}</div>
                     </div>
                     <div className="vfv-info-row">
-                      <div className="vfv-info-label">Emergency Contact Phone</div>
+                      <div className="vfv-info-label">Emergency Contact Number</div>
                       <div className="vfv-info-value font-mono">{driver.emergency_contact_phone || '—'}</div>
                     </div>
                   </div>
@@ -578,13 +701,13 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
             {/* Tab 2: Documents & KYC */}
             {activeTab === 'documents' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                   <div>
                     <h4 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0F172A' }}>
-                      Identity & Driving Licence Verification
+                      Uploaded Driver & Compliance Documents
                     </h4>
                     <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748B' }}>
-                      Inspect original uploads and approve or reject documents individually.
+                      Inspect database uploads, download copies, and approve, reject, or request re-upload.
                     </p>
                   </div>
                   <span
@@ -593,36 +716,51 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                       fontWeight: 700,
                       padding: '3px 10px',
                       borderRadius: 12,
-                      background: verifiedCount === totalMandatoryDocs ? '#ECFDF5' : '#FFFBEB',
-                      color: verifiedCount === totalMandatoryDocs ? '#16A34A' : '#D97706',
+                      background: documents.length > 0 && documents.every((d) => d.verification_status === 'APPROVED' || d.verification_status === 'VERIFIED') ? '#ECFDF5' : '#FFFBEB',
+                      color: documents.length > 0 && documents.every((d) => d.verification_status === 'APPROVED' || d.verification_status === 'VERIFIED') ? '#16A34A' : '#D97706',
                       border: '1px solid #E2E8F0',
                     }}
                   >
-                    {verifiedCount}/{totalMandatoryDocs} Verified
+                    {documents.filter((d) => d.verification_status === 'APPROVED' || d.verification_status === 'VERIFIED').length}/{documents.length} Verified
                   </span>
                 </div>
 
                 {loadingDocs ? (
                   <div style={{ padding: 30, textAlign: 'center', color: '#64748B' }}>
                     <RefreshCw size={20} className="animate-spin" style={{ margin: '0 auto 8px' }} />
-                    <p style={{ margin: 0, fontSize: 13 }}>Loading verification documents...</p>
+                    <p style={{ margin: 0, fontSize: 13 }}>Loading uploaded documents...</p>
+                  </div>
+                ) : documents.length === 0 ? (
+                  <div className="vfv-card" style={{ padding: 28, textAlign: 'center' }}>
+                    <FileText size={28} color="#94A3B8" style={{ margin: '0 auto 8px' }} />
+                    <div style={{ fontSize: 14, fontWeight: 700, color: '#0F172A' }}>No Uploaded Documents Found</div>
+                    <p style={{ margin: '4px 0 0', fontSize: 12.5, color: '#64748B' }}>
+                      Only documents uploaded to the database for this driver are displayed here.
+                    </p>
                   </div>
                 ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
-                    {[
-                      { key: 'dl_front', label: 'Driving Licence — Front', doc: dlFront, required: true },
-                      { key: 'dl_back', label: 'Driving Licence — Back', doc: dlBack, required: true },
-                      { key: 'aadhaar_front', label: 'Aadhaar Card — Front', doc: aadhaarFront, required: true },
-                      { key: 'aadhaar_back', label: 'Aadhaar Card — Back', doc: aadhaarBack, required: true },
-                    ].map((item) => {
-                      const doc = item.doc;
-                      const hasDoc = Boolean(doc);
-                      const isDocApproved = doc?.verification_status === 'APPROVED' || doc?.verification_status === 'VERIFIED';
-                      const isDocRejected = doc?.verification_status === 'REJECTED';
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
+                    {documents.map((doc) => {
+                      const docStatus = String(doc.verification_status || 'PENDING').toUpperCase();
+                      const isDocApproved = docStatus === 'APPROVED' || docStatus === 'VERIFIED';
+                      const isDocRejected = docStatus === 'REJECTED';
+                      const isDocCorrection = docStatus === 'CORRECTION_REQUIRED';
+                      const docLabel =
+                        doc.document_type === 'LICENCE'
+                          ? `Driving Licence${doc.doc_side ? ` (${doc.doc_side})` : ''}`
+                          : doc.document_type === 'AADHAAR'
+                            ? `Aadhaar / ID Proof${doc.doc_side ? ` (${doc.doc_side})` : ''}`
+                            : String(doc.document_type || 'Compliance Document').replace(/_/g, ' ');
+                      const docNumber =
+                        doc.document_number ||
+                        (doc.document_type === 'LICENCE' ? driver.licence_number || driver.license_number : null);
+                      const docExpiry =
+                        doc.expiry_date || (doc.document_type === 'LICENCE' ? driver.licence_expiry_date : null);
+                      const docUrl = doc.file_url || doc.storage_path || '';
 
                       return (
                         <div
-                          key={item.key}
+                          key={doc.id}
                           style={{
                             background: '#FFFFFF',
                             border: '1px solid #E2E8F0',
@@ -635,49 +773,93 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                           }}
                         >
                           <div>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                              <span style={{ fontSize: 13, fontWeight: 700, color: '#0F172A' }}>
-                                {item.label}
-                              </span>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                              <span style={{ fontSize: 13.5, fontWeight: 700, color: '#0F172A' }}>{docLabel}</span>
                               <span
                                 style={{
                                   fontSize: 11,
                                   fontWeight: 700,
                                   padding: '2px 8px',
-                                  borderRadius: 10,
-                                  background: !hasDoc
-                                    ? '#FEE2E2'
-                                    : isDocApproved
-                                    ? '#ECFDF5'
-                                    : isDocRejected
-                                    ? '#FEF2F2'
-                                    : '#FEF3C7',
-                                  color: !hasDoc
-                                    ? '#991B1B'
-                                    : isDocApproved
-                                    ? '#16A34A'
-                                    : isDocRejected
-                                    ? '#EF4444'
-                                    : '#D97706',
+                                  borderRadius: 999,
+                                  background: isDocApproved ? '#ECFDF5' : isDocRejected ? '#FEF2F2' : '#FEF3C7',
+                                  color: isDocApproved ? '#16A34A' : isDocRejected ? '#DC2626' : '#B45309',
                                 }}
                               >
-                                {!hasDoc ? 'Missing' : isDocApproved ? 'Verified' : isDocRejected ? 'Rejected' : 'Pending'}
+                                {isDocApproved ? 'Verified' : isDocRejected ? 'Rejected' : isDocCorrection ? 'Re-upload Req.' : 'Pending'}
                               </span>
                             </div>
-                            <p style={{ margin: 0, fontSize: 11.5, color: '#64748B', wordBreak: 'break-all' }}>
-                              {doc?.file_name || 'No document file uploaded yet'}
-                            </p>
+
+                            <div style={{ fontSize: 12, color: '#334155', fontWeight: 500, wordBreak: 'break-word', marginBottom: 6 }}>
+                              {doc.file_name || 'Uploaded Document'}
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: 11.5, color: '#64748B' }}>
+                              <div>
+                                <span style={{ display: 'block', fontSize: 10.5, textTransform: 'uppercase', color: '#94A3B8', fontWeight: 700 }}>Doc Number</span>
+                                <span style={{ fontFamily: 'monospace', color: '#0F172A', fontWeight: 600 }}>{docNumber || '—'}</span>
+                              </div>
+                              <div>
+                                <span style={{ display: 'block', fontSize: 10.5, textTransform: 'uppercase', color: '#94A3B8', fontWeight: 700 }}>Uploaded</span>
+                                <span>{doc.created_at ? new Date(doc.created_at).toLocaleDateString('en-IN') : '—'}</span>
+                              </div>
+                              {docExpiry && (
+                                <div style={{ gridColumn: 'span 2' }}>
+                                  <span style={{ display: 'block', fontSize: 10.5, textTransform: 'uppercase', color: '#94A3B8', fontWeight: 700 }}>Expiry Date</span>
+                                  <span style={{ fontFamily: 'monospace', color: '#0F172A' }}>
+                                    {new Date(docExpiry).toLocaleDateString('en-IN')}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+
+                            {doc.rejection_reason && (
+                              <div style={{ marginTop: 6, fontSize: 11.5, color: '#B91C1C', background: '#FEF2F2', padding: '4px 8px', borderRadius: 6 }}>
+                                Note: {doc.rejection_reason}
+                              </div>
+                            )}
                           </div>
 
-                          {hasDoc ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {docActionTarget?.docId === doc.id ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <input
+                                type="text"
+                                placeholder={docActionTarget.mode === 'CORRECTION_REQUIRED' ? 'Reason for re-upload...' : 'Reason for rejection...'}
+                                value={docActionReason}
+                                onChange={(e) => setDocActionReason(e.target.value)}
+                                style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12 }}
+                              />
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  disabled={processingDocId === doc.id}
+                                  onClick={async () => {
+                                    if (!docActionReason.trim()) return;
+                                    await handleUpdateDocumentStatus(doc.id, docActionTarget.mode, docActionReason.trim());
+                                    setDocActionTarget(null);
+                                    setDocActionReason('');
+                                  }}
+                                  style={{ flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', background: '#DC2626', color: '#FFF', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { setDocActionTarget(null); setDocActionReason(''); }}
+                                  style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #CBD5E1', background: '#FFF', fontSize: 12, cursor: 'pointer' }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <button
                                 type="button"
                                 onClick={() =>
                                   setPreviewDoc({
-                                    documentTitle: item.label,
-                                    fileName: doc.file_name || item.label,
-                                    fileUrlOrPath: doc.file_url || doc.storage_path,
+                                    documentTitle: docLabel,
+                                    fileName: doc.file_name || docLabel,
+                                    fileUrlOrPath: docUrl,
                                     verificationStatus: doc.verification_status,
                                     rejectionReason: doc.rejection_reason,
                                     uploadedAt: doc.created_at,
@@ -689,7 +871,8 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                                 }
                                 style={{
                                   flex: 1,
-                                  display: 'flex',
+                                  minWidth: 80,
+                                  display: 'inline-flex',
                                   alignItems: 'center',
                                   justifyContent: 'center',
                                   gap: 4,
@@ -707,6 +890,31 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                                 <span>Preview</span>
                               </button>
 
+                              {docUrl && (
+                                <a
+                                  href={docUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  download={doc.file_name || true}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    padding: '6px 9px',
+                                    borderRadius: 6,
+                                    border: '1px solid #CBD5E1',
+                                    background: '#FFFFFF',
+                                    color: '#334155',
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    textDecoration: 'none',
+                                  }}
+                                  title="Download document"
+                                >
+                                  <ExternalLink size={13} />
+                                </a>
+                              )}
+
                               {!isDocApproved && (
                                 <button
                                   type="button"
@@ -716,7 +924,7 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                                     padding: '6px 10px',
                                     borderRadius: 6,
                                     border: 'none',
-                                    background: '#10B981',
+                                    background: '#16A34A',
                                     fontSize: 12,
                                     fontWeight: 700,
                                     color: '#FFFFFF',
@@ -732,10 +940,7 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                                 <button
                                   type="button"
                                   disabled={processingDocId === doc.id}
-                                  onClick={() => {
-                                    const r = prompt('Enter rejection reason for this document:');
-                                    if (r) handleUpdateDocumentStatus(doc.id, 'REJECTED', r);
-                                  }}
+                                  onClick={() => { setDocActionTarget({ docId: doc.id, mode: 'REJECTED' }); setDocActionReason(''); }}
                                   style={{
                                     padding: '6px 10px',
                                     borderRadius: 6,
@@ -751,10 +956,25 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                                   <X size={13} />
                                 </button>
                               )}
-                            </div>
-                          ) : (
-                            <div style={{ fontSize: 11, color: '#EF4444', fontStyle: 'italic' }}>
-                              ⚠️ Mandatory compliance document missing
+
+                              <button
+                                type="button"
+                                disabled={processingDocId === doc.id}
+                                onClick={() => { setDocActionTarget({ docId: doc.id, mode: 'CORRECTION_REQUIRED' }); setDocActionReason(''); }}
+                                style={{
+                                  padding: '6px 9px',
+                                  borderRadius: 6,
+                                  border: '1px solid #FDBA74',
+                                  background: '#FFF7ED',
+                                  fontSize: 11.5,
+                                  fontWeight: 600,
+                                  color: '#C2410C',
+                                  cursor: 'pointer',
+                                }}
+                                title="Request Re-upload"
+                              >
+                                Re-upload
+                              </button>
                             </div>
                           )}
                         </div>
@@ -822,26 +1042,48 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                 {/* Assigned Vehicle Card */}
                 <div className="vfv-card">
                   <div className="vfv-card-header">
-                    <div className="vfv-card-title">Assigned Fleet Vehicle</div>
-                    <button
-                      type="button"
-                      className="vfv-edit-btn"
-                      onClick={() => onAssignVehicle(driver)}
-                    >
-                      <Truck size={13} />
-                      <span>{assignedVehicle ? 'Change Assignment' : 'Assign Vehicle'}</span>
-                    </button>
+                    <div className="vfv-card-title">Vehicle Assignment</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {assignedVehicle && onUnassignVehicle && (
+                        <button
+                          type="button"
+                          disabled={Boolean(activeTrip)}
+                          onClick={() => onUnassignVehicle(driver)}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: 6,
+                            border: '1px solid #FECACA',
+                            background: activeTrip ? '#F8FAFC' : '#FEF2F2',
+                            color: activeTrip ? '#94A3B8' : '#DC2626',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: activeTrip ? 'not-allowed' : 'pointer',
+                          }}
+                          title={activeTrip ? 'Cannot unassign while on active trip' : 'Unassign vehicle'}
+                        >
+                          Unassign
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="vfv-edit-btn"
+                        onClick={() => onAssignVehicle(driver)}
+                      >
+                        <Truck size={13} />
+                        <span>{assignedVehicle ? 'Change Assignment' : 'Assign Vehicle'}</span>
+                      </button>
+                    </div>
                   </div>
                   {assignedVehicle ? (
                     <div className="vfv-info-grid">
                       <div className="vfv-info-row">
-                        <div className="vfv-info-label">Registration Plate</div>
+                        <div className="vfv-info-label">Registration Number</div>
                         <div className="vfv-info-value font-mono font-bold text-slate-900 text-sm">
                           {assignedVehicle.registration_number}
                         </div>
                       </div>
                       <div className="vfv-info-row">
-                        <div className="vfv-info-label">Vehicle Category</div>
+                        <div className="vfv-info-label">Vehicle Type</div>
                         <div className="vfv-info-value">{assignedVehicle.vehicle_type || 'Standard Lorry'}</div>
                       </div>
                       <div className="vfv-info-row">
@@ -852,6 +1094,32 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                         <div className="vfv-info-label">Rated Capacity</div>
                         <div className="vfv-info-value">
                           {assignedVehicle.rated_capacity_mt ? `${assignedVehicle.rated_capacity_mt} MT` : '—'}
+                        </div>
+                      </div>
+                      <div className="vfv-info-row">
+                        <div className="vfv-info-label">Vendor Name</div>
+                        <div className="vfv-info-value">{vendorName}</div>
+                      </div>
+                      <div className="vfv-info-row">
+                        <div className="vfv-info-label">Assignment Date</div>
+                        <div className="vfv-info-value">
+                          {activeTrip?.started_at || driver.updated_at
+                            ? new Date(activeTrip?.started_at || driver.updated_at).toLocaleDateString('en-IN')
+                            : '—'}
+                        </div>
+                      </div>
+                      <div className="vfv-info-row">
+                        <div className="vfv-info-label">Vehicle Availability</div>
+                        <div className="vfv-info-value">
+                          {activeTrip ? 'Allocated to Trip' : assignedVehicle.status || 'Available'}
+                        </div>
+                      </div>
+                      <div className="vfv-info-row">
+                        <div className="vfv-info-label">Assignment Status</div>
+                        <div className="vfv-info-value">
+                          <span className="status-badge-pastel active">
+                            {activeTrip ? 'Active Dispatch' : 'Assigned'}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -882,134 +1150,207 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
               </div>
             )}
 
-            {/* Tab 4: Transport & Trips */}
-            {activeTab === 'trips' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="vfv-card">
-                  <div className="vfv-card-header">
-                    <div className="vfv-card-title">Operational Availability Status</div>
-                    <button
-                      type="button"
-                      className="vfv-edit-btn"
-                      onClick={() => onUpdateTransportStatus(driver)}
-                    >
-                      <SlidersHorizontal size={13} />
-                      <span>Update Status</span>
-                    </button>
-                  </div>
-                  <div className="vfv-info-grid">
-                    <div className="vfv-info-row">
-                      <div className="vfv-info-label">Current Availability</div>
-                      <div className="vfv-info-value">
-                        <span
-                          style={{
-                            padding: '3px 10px',
-                            borderRadius: 12,
-                            fontSize: 12,
-                            fontWeight: 700,
-                            background: transportBadge.bg,
-                            color: transportBadge.color,
-                            border: `1px solid ${transportBadge.border}`,
-                          }}
-                        >
-                          {transportBadge.label}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="vfv-info-row">
-                      <div className="vfv-info-label">Account Active</div>
-                      <div className="vfv-info-value font-semibold">
-                        {driver.is_active !== false ? 'Yes (Enabled for dispatch)' : 'No (Suspended)'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+            {/* Tab 4: Trip History */}
+            {activeTab === 'trips' && (() => {
+              const filteredTrips = driverTrips.filter((t) => {
+                if (tripStatusFilter === 'ACTIVE') return !['COMPLETED', 'DELIVERED', 'CANCELLED'].includes(t.trip_status);
+                if (tripStatusFilter === 'COMPLETED') return ['COMPLETED', 'DELIVERED'].includes(t.trip_status);
+                if (tripStatusFilter === 'CANCELLED') return t.trip_status === 'CANCELLED';
+                return true;
+              });
+              const tripsPerPage = 5;
+              const totalTripPages = Math.max(1, Math.ceil(filteredTrips.length / tripsPerPage));
+              const pagedTrips = filteredTrips.slice((tripPage - 1) * tripsPerPage, tripPage * tripsPerPage);
 
-                {/* Active Trip Info */}
-                <div className="vfv-card">
-                  <div className="vfv-card-header">
-                    <div className="vfv-card-title">Active Freight Dispatch / Trip</div>
-                  </div>
-                  {activeTrip ? (
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div className="vfv-card">
+                    <div className="vfv-card-header">
+                      <div className="vfv-card-title">Operational Availability Status</div>
+                      <button
+                        type="button"
+                        className="vfv-edit-btn"
+                        onClick={() => onUpdateTransportStatus(driver)}
+                      >
+                        <SlidersHorizontal size={13} />
+                        <span>Update Status</span>
+                      </button>
+                    </div>
                     <div className="vfv-info-grid">
                       <div className="vfv-info-row">
-                        <div className="vfv-info-label">Trip Reference ID</div>
-                        <div className="vfv-info-value font-mono font-semibold">
-                          #{activeTrip.id.slice(0, 8).toUpperCase()}
-                        </div>
-                      </div>
-                      <div className="vfv-info-row">
-                        <div className="vfv-info-label">Trip Status</div>
+                        <div className="vfv-info-label">Current Availability</div>
                         <div className="vfv-info-value">
-                          <span className="status-badge-pastel active">{activeTrip.trip_status}</span>
+                          <span
+                            style={{
+                              padding: '3px 10px',
+                              borderRadius: 12,
+                              fontSize: 12,
+                              fontWeight: 700,
+                              background: transportBadge.bg,
+                              color: transportBadge.color,
+                              border: `1px solid ${transportBadge.border}`,
+                            }}
+                          >
+                            {transportBadge.label}
+                          </span>
                         </div>
                       </div>
                       <div className="vfv-info-row">
-                        <div className="vfv-info-label">Assigned Vehicle</div>
-                        <div className="vfv-info-value font-mono">
-                          {activeTrip.vehicle?.registration_number || assignedVehicle?.registration_number || '—'}
-                        </div>
-                      </div>
-                      <div className="vfv-info-row">
-                        <div className="vfv-info-label">Started Timestamp</div>
-                        <div className="vfv-info-value">
-                          {activeTrip.started_at ? new Date(activeTrip.started_at).toLocaleString('en-IN') : 'En Route / Active'}
+                        <div className="vfv-info-label">Account Active</div>
+                        <div className="vfv-info-value font-semibold">
+                          {driver.is_active !== false ? 'Yes (Enabled for dispatch)' : 'No (Suspended)'}
                         </div>
                       </div>
                     </div>
-                  ) : (
-                    <div style={{ padding: 16, textAlign: 'center', background: '#F8FAFC', borderRadius: 8 }}>
+                  </div>
+
+                  {/* Trip History Table */}
+                  <div className="vfv-card">
+                    <div className="vfv-card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+                      <div className="vfv-card-title">Trip History ({filteredTrips.length})</div>
+                      <select
+                        value={tripStatusFilter}
+                        onChange={(e) => { setTripStatusFilter(e.target.value as any); setTripPage(1); }}
+                        style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12, color: '#334155' }}
+                      >
+                        <option value="ALL">All Trips</option>
+                        <option value="ACTIVE">Active Trips</option>
+                        <option value="COMPLETED">Completed</option>
+                        <option value="CANCELLED">Cancelled</option>
+                      </select>
+                    </div>
+
+                  {loadingTrips ? (
+                    <div style={{ padding: 24, textAlign: 'center', color: '#64748B', fontSize: 13 }}>Loading trip history...</div>
+                  ) : pagedTrips.length === 0 ? (
+                    <div style={{ padding: 20, margin: '14px 18px', textAlign: 'center', background: '#F8FAFC', borderRadius: 8 }}>
                       <p style={{ margin: 0, fontSize: 13, color: '#64748B' }}>
-                        No active freight trip ongoing. Driver is ready for fresh dispatch allocation.
+                        No trips found for the selected filter.
                       </p>
                     </div>
-                  )}
+                  ) : (
+                    <div className="vfv-card-body">
+                        <div style={{ overflowX: 'auto' }}>
+                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                            <thead>
+                              <tr style={{ background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', textAlign: 'left', color: '#64748B' }}>
+                                <th style={{ padding: '8px 10px' }}>Booking ID</th>
+                                <th style={{ padding: '8px 10px' }}>Client</th>
+                                <th style={{ padding: '8px 10px' }}>Route</th>
+                                <th style={{ padding: '8px 10px' }}>Vehicle</th>
+                                <th style={{ padding: '8px 10px' }}>Trip Date</th>
+                                <th style={{ padding: '8px 10px' }}>Status</th>
+                                <th style={{ padding: '8px 10px' }}>Completed</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {pagedTrips.map((t) => {
+                                const bookingObj = Array.isArray(t.booking) ? t.booking[0] : t.booking;
+                                const reqObj = Array.isArray(bookingObj?.requirement) ? bookingObj.requirement[0] : bookingObj?.requirement;
+                                const clientObj = Array.isArray(reqObj?.client) ? reqObj.client[0] : reqObj?.client;
+                                const vehObj = Array.isArray(t.vehicle) ? t.vehicle[0] : t.vehicle;
+                                return (
+                                  <tr key={t.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                                    <td style={{ padding: '8px 10px', fontFamily: 'monospace', fontWeight: 600 }}>
+                                      {bookingObj?.booking_code || (t.booking_id ? `#${String(t.booking_id).slice(0, 8).toUpperCase()}` : '—')}
+                                    </td>
+                                    <td style={{ padding: '8px 10px' }}>{clientObj?.company_name || 'Client Enterprise'}</td>
+                                    <td style={{ padding: '8px 10px' }}>
+                                      {reqObj?.pickup_address?.split(',')[0] || 'Origin'} → {reqObj?.destination_address?.split(',')[0] || 'Destination'}
+                                    </td>
+                                    <td style={{ padding: '8px 10px', fontFamily: 'monospace' }}>
+                                      {vehObj?.registration_number || assignedVehicle?.registration_number || '—'}
+                                    </td>
+                                    <td style={{ padding: '8px 10px' }}>
+                                      {t.started_at || t.created_at ? new Date(t.started_at || t.created_at).toLocaleDateString('en-IN') : '—'}
+                                    </td>
+                                    <td style={{ padding: '8px 10px' }}>
+                                      <span className="status-badge-pastel active">{t.trip_status}</span>
+                                    </td>
+                                    <td style={{ padding: '8px 10px' }}>
+                                      {t.completed_at ? new Date(t.completed_at).toLocaleDateString('en-IN') : '—'}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                        {totalTripPages > 1 && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, fontSize: 12, color: '#64748B' }}>
+                            <span>Page {tripPage} of {totalTripPages}</span>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button type="button" disabled={tripPage <= 1} onClick={() => setTripPage((p) => p - 1)} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #CBD5E1', background: '#FFF', cursor: 'pointer' }}>Prev</button>
+                              <button type="button" disabled={tripPage >= totalTripPages} onClick={() => setTripPage((p) => p + 1)} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #CBD5E1', background: '#FFF', cursor: 'pointer' }}>Next</button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Tab 5: Audit Trail */}
             {activeTab === 'audit' && (
               <div className="vfv-card">
                 <div className="vfv-card-header">
-                  <div className="vfv-card-title">Verification Audit Trail & Security Log</div>
+                  <div className="vfv-card-title">Verification Audit Trail & Activity Timeline</div>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
-                  <div style={{ display: 'flex', gap: 12 }}>
-                    <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#F05A22', marginTop: 6 }} />
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 700, color: '#0F172A' }}>Driver Record Registered</div>
-                      <div style={{ fontSize: 11.5, color: '#64748B' }}>
-                        Created on {driver.created_at ? new Date(driver.created_at).toLocaleString('en-IN') : '—'}
+                {loadingAudit ? (
+                  <div style={{ padding: 24, textAlign: 'center', color: '#64748B', fontSize: 13 }}>Loading audit history...</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
+                    {auditLogs.map((log) => (
+                      <div key={log.id} style={{ display: 'flex', gap: 12 }}>
+                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#F05A22', marginTop: 6, flexShrink: 0 }} />
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: '#0F172A' }}>
+                            {String(log.event_type || 'ACTIVITY').replace(/_/g, ' ')}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: '#64748B' }}>
+                            {log.created_at ? new Date(log.created_at).toLocaleString('en-IN') : '—'} • {log.user_type || 'SYSTEM'}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
+                    ))}
 
-                  {driver.verified_at && (
                     <div style={{ display: 'flex', gap: 12 }}>
-                      <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981', marginTop: 6 }} />
+                      <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#F05A22', marginTop: 6, flexShrink: 0 }} />
                       <div>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: '#0F172A' }}>Driver Approval Decision</div>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: '#0F172A' }}>Driver Record Registered</div>
                         <div style={{ fontSize: 11.5, color: '#64748B' }}>
-                          Verified by {driver.verified_by || 'Admin Desk'} on{' '}
-                          {new Date(driver.verified_at).toLocaleString('en-IN')}
+                          Created on {driver.created_at ? new Date(driver.created_at).toLocaleString('en-IN') : '—'}
                         </div>
                       </div>
                     </div>
-                  )}
 
-                  {driver.rejection_reason && !driver.rejection_reason.startsWith('STATUS:') && (
-                    <div style={{ display: 'flex', gap: 12 }}>
-                      <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#EF4444', marginTop: 6 }} />
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: '#EF4444' }}>Rejection Recorded</div>
-                        <div style={{ fontSize: 12, color: '#991B1B', marginTop: 2 }}>
-                          Reason: {driver.rejection_reason}
+                    {driver.verified_at && (
+                      <div style={{ display: 'flex', gap: 12 }}>
+                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981', marginTop: 6, flexShrink: 0 }} />
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: '#0F172A' }}>Driver Approval Decision</div>
+                          <div style={{ fontSize: 11.5, color: '#64748B' }}>
+                            Verified by {driver.verified_by || 'Admin Desk'} on {new Date(driver.verified_at).toLocaleString('en-IN')}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )}
-                </div>
+                    )}
+
+                    {driver.rejection_reason && !driver.rejection_reason.startsWith('STATUS:') && (
+                      <div style={{ display: 'flex', gap: 12 }}>
+                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#EF4444', marginTop: 6, flexShrink: 0 }} />
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: '#EF4444' }}>Rejection Recorded</div>
+                          <div style={{ fontSize: 12, color: '#991B1B', marginTop: 2 }}>
+                            Reason: {driver.rejection_reason}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1027,7 +1368,31 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
               flexShrink: 0,
             }}
           >
-            {showRejectInput ? (
+            {showApproveConfirm ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, width: '100%', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#0F172A' }}>
+                  Confirm approving <strong>{driver.full_name}</strong> for dispatch?
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    disabled={isApproving}
+                    onClick={() => setShowApproveConfirm(false)}
+                    style={{ height: 38, padding: '0 14px', borderRadius: 8, border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isApproving}
+                    onClick={handleApproveClick}
+                    style={{ height: 38, padding: '0 18px', borderRadius: 8, border: 'none', background: '#16A34A', color: '#FFFFFF', fontSize: 13, fontWeight: 700, cursor: isApproving ? 'not-allowed' : 'pointer', opacity: isApproving ? 0.7 : 1 }}
+                  >
+                    {isApproving ? 'Approving...' : 'Confirm Approval'}
+                  </button>
+                </div>
+              </div>
+            ) : showRejectInput ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
                 <input
                   type="text"
@@ -1121,13 +1486,14 @@ export const DriverDetailsDrawer: React.FC<DriverDetailsDrawerProps> = ({
                   {!isApproved && (
                     <button
                       type="button"
-                      disabled={isApproving}
-                      onClick={handleApproveClick}
+                      disabled={isApproving || isRejecting}
+                      onClick={() => setShowApproveConfirm(true)}
                       style={{
-                        padding: '8px 20px',
+                        height: 38,
+                        padding: '0 20px',
                         borderRadius: 8,
                         border: 'none',
-                        background: '#10B981',
+                        background: '#16A34A',
                         color: '#FFFFFF',
                         fontSize: 13,
                         fontWeight: 700,

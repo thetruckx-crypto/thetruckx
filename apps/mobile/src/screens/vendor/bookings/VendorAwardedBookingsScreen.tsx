@@ -104,7 +104,7 @@ export const VendorAwardedBookingsScreen: React.FC<VendorAwardedBookingsScreenPr
                 return (
                   <View key={b.id} style={styles.bookingCard}>
                     <TouchableOpacity
-                      onPress={() => onSelectBooking(b.id)}
+                      onPress={() => onSelectBooking(b.rawBookingId || b.id)}
                       activeOpacity={0.8}
                     >
                       <View style={styles.cardHeaderRow}>
@@ -152,7 +152,7 @@ export const VendorAwardedBookingsScreen: React.FC<VendorAwardedBookingsScreenPr
                       {isAssigned ? (
                         <TouchableOpacity
                           style={styles.viewTripBtn}
-                          onPress={() => onViewTrip(b.tripId || b.id)}
+                          onPress={() => onViewTrip(b.rawTripId || b.tripId || b.rawBookingId || b.id)}
                         >
                           <Navigation size={14} color="#10B981" />
                           <Text style={styles.viewTripText}>Manage Trip & Tracking</Text>

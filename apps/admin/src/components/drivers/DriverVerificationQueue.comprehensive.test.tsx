@@ -142,7 +142,7 @@ describe('Driver Verification Queue Comprehensive Audit & Implementation (Tasks 
 
     it('should resolve connected vendor using database relationships and show Not Assigned when none', () => {
       expect(queueCode).toContain('getVendorInfo');
-      expect(queueCode).toContain('vendor_companies:primary_vendor_id');
+      expect(queueCode).toContain('primary_vendor_id');
       expect(queueCode).toContain('Not Assigned');
     });
 
@@ -201,18 +201,18 @@ describe('Driver Verification Queue Comprehensive Audit & Implementation (Tasks 
     });
 
     it('should provide tabs for Overview, Documents, Fleet, Trips, and Audit Trail', () => {
-      expect(drawerCode).toContain('Overview & Details');
+      expect(drawerCode).toContain("label: 'Overview'");
       expect(drawerCode).toContain('Documents');
-      expect(drawerCode).toContain('Vendor & Vehicle');
-      expect(drawerCode).toContain('Transport & Trips');
-      expect(drawerCode).toContain('Audit Trail');
+      expect(drawerCode).toContain("label: 'Vehicle Assignment'");
+      expect(drawerCode).toContain("label: 'Trip History'");
+      expect(drawerCode).toContain("label: 'Audit Trail'");
     });
 
     it('should display comprehensive personal info, licence, vendor, and active trip data', () => {
       expect(drawerCode).toContain('Personal & Identity Information');
       expect(drawerCode).toContain('Residential Address');
-      expect(drawerCode).toContain('Emergency Contact Phone');
-      expect(drawerCode).toContain('Active Freight Dispatch / Trip');
+      expect(drawerCode).toContain('Emergency Contact Number');
+      expect(drawerCode).toContain('Trip History');
     });
   });
 
@@ -248,7 +248,7 @@ describe('Driver Verification Queue Comprehensive Audit & Implementation (Tasks 
   describe('Task 16, 17, 18: Document Verification & Driver Approval Workflow', () => {
     it('should allow individual document approve, reject with reason, and preview in drawer', () => {
       expect(drawerCode).toContain('handleUpdateDocumentStatus');
-      expect(drawerCode).toContain('Enter rejection reason for this document');
+      expect(drawerCode).toContain('Reason for rejection...');
       expect(drawerCode).toContain('DocumentPreviewModal');
     });
 

@@ -19,27 +19,36 @@ import {
   ArrowRight,
 } from 'lucide-react-native';
 import { driverService } from '../../../services/driverService';
+import { supabase } from '../../../supabase';
 import { DriverTripItem } from '../../../types';
 import { formatDisplayId } from '../../../utils/idGenerator';
+import { getTripStageLabel } from '../../../constants/tripStages';
 
 interface DriverTripHistoryScreenProps {
   driverId?: string;
+  initialMobile?: string;
   onBack: () => void;
   onSelectTrip: (tripId: string) => void;
 }
 
 export const DriverTripHistoryScreen: React.FC<DriverTripHistoryScreenProps> = ({
   driverId,
+  initialMobile,
   onBack,
   onSelectTrip,
 }) => {
   const [trips, setTrips] = useState<DriverTripItem[]>([]);
+  const [resolvedDriverId, setResolvedDriverId] = useState<string | undefined>(driverId);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [statusTab, setStatusTab] = useState<'ALL' | 'ACTIVE' | 'PENDING' | 'REJECTED' | 'COMPLETED'>('ALL');
 
   const loadHistory = useCallback(async () => {
     try {
-      const data = await driverService.getDriverTripHistory(driverId || 'drv-temp');
+      const profile = await driverService.getDriverProfile(driverId, initialMobile);
+      const effectiveId = profile?.id || driverId || '';
+      if (profile?.id) setResolvedDriverId(profile.id);
+      const data = effectiveId ? await driverService.getDriverTripHistory(effectiveId, initialMobile) : [];
       setTrips(data);
     } catch {
       // Fallback
@@ -47,16 +56,41 @@ export const DriverTripHistoryScreen: React.FC<DriverTripHistoryScreenProps> = (
       setLoading(false);
       setRefreshing(false);
     }
-  }, [driverId]);
+  }, [driverId, initialMobile]);
 
   useEffect(() => {
     loadHistory();
-  }, [loadHistory]);
+    const subId = resolvedDriverId || driverId;
+    if (!subId) return;
+    const channel = supabase
+      .channel(`driver_booking_history_${subId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trips', filter: `driver_id=eq.${subId}` },
+        () => loadHistory()
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadHistory, resolvedDriverId, driverId]);
 
   const handleRefresh = () => {
     setRefreshing(true);
     loadHistory();
   };
+
+  const classifyTrip = (status: string): 'ACTIVE' | 'PENDING' | 'REJECTED' | 'COMPLETED' => {
+    const s = String(status || '').toUpperCase();
+    if (s === 'COMPLETED' || s === 'DELIVERED') return 'COMPLETED';
+    if (s === 'DRIVER_REJECTED' || s === 'REJECTED' || s === 'CANCELLED') return 'REJECTED';
+    if (s === 'LORRY_ASSIGNED' || s === 'CREATED') return 'PENDING';
+    return 'ACTIVE';
+  };
+
+  const filteredTrips = trips.filter((t) =>
+    statusTab === 'ALL' ? true : classifyTrip(t.tripStatus) === statusTab
+  );
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -65,7 +99,7 @@ export const DriverTripHistoryScreen: React.FC<DriverTripHistoryScreenProps> = (
         <TouchableOpacity style={styles.backBtn} onPress={onBack} accessibilityLabel="Back">
           <ChevronLeft size={22} color="#172B4D" />
         </TouchableOpacity>
-        <Text style={styles.topBarTitle}>Trip History</Text>
+        <Text style={styles.topBarTitle}>Booking History</Text>
         <View style={{ width: 38 }} />
       </View>
 
@@ -78,84 +112,149 @@ export const DriverTripHistoryScreen: React.FC<DriverTripHistoryScreenProps> = (
       >
         <View style={styles.headingWrap}>
           <Text style={styles.titleText}>
-            Driver <Text style={styles.goldText}>Trip History</Text>
+            Booking & <Text style={styles.goldText}>Trip History</Text>
           </Text>
           <Text style={styles.subText}>
-            Archive of all successfully delivered commercial consignments with verified e-POD records.
+            View all assigned, active, pending, rejected, and completed transport bookings.
           </Text>
         </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }}>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {(['ALL', 'ACTIVE', 'PENDING', 'REJECTED', 'COMPLETED'] as const).map((tab) => {
+              const active = statusTab === tab;
+              return (
+                <TouchableOpacity
+                  key={tab}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 7,
+                    borderRadius: 20,
+                    backgroundColor: active ? '#F05A22' : '#FFFFFF',
+                    borderWidth: 1,
+                    borderColor: active ? '#F05A22' : '#E2E8F0',
+                  }}
+                  onPress={() => setStatusTab(tab)}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '700',
+                      color: active ? '#FFFFFF' : '#64748B',
+                    }}
+                  >
+                    {tab.charAt(0) + tab.slice(1).toLowerCase()}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </ScrollView>
 
         {loading ? (
           <View style={{ padding: 40, alignItems: 'center' }}>
             <ActivityIndicator size="large" color="#F05A22" />
           </View>
-        ) : trips.length === 0 ? (
+        ) : filteredTrips.length === 0 ? (
           <View style={styles.emptyCard}>
             <History size={36} color="#7C7E86" />
-            <Text style={styles.emptyTitle}>No Completed Trips Yet</Text>
+            <Text style={styles.emptyTitle}>No Bookings Found</Text>
             <Text style={styles.emptySub}>
-              Once you deliver consignments and upload the counter-signed POD, they will be archived here.
+              No bookings in the {statusTab.toLowerCase()} category yet.
             </Text>
           </View>
         ) : (
           <View style={styles.tripList}>
-            {trips.map((item) => (
-              <TouchableOpacity
-                key={item.id}
-                style={styles.tripCard}
-                onPress={() => onSelectTrip(item.id)}
-                activeOpacity={0.85}
-              >
-                <View style={styles.cardHeader}>
-                  <View style={styles.podBadge}>
-                    <CheckCircle2 size={12} color="#10B981" />
-                    <Text style={styles.podBadgeText}>e-POD VERIFIED</Text>
-                  </View>
-                  <Text style={styles.tripRef}>
-                    {item.tripCode || formatDisplayId('TR', item.startedAt, item.id)}
-                  </Text>
-                </View>
+            {filteredTrips.map((item) => {
+              const cat = classifyTrip(item.tripStatus);
+              const badgeColor =
+                cat === 'COMPLETED'
+                  ? '#059669'
+                  : cat === 'REJECTED'
+                    ? '#DC2626'
+                    : cat === 'PENDING'
+                      ? '#D97706'
+                      : '#F05A22';
+              const badgeBg =
+                cat === 'COMPLETED'
+                  ? '#ECFDF5'
+                  : cat === 'REJECTED'
+                    ? '#FEF2F2'
+                    : cat === 'PENDING'
+                      ? '#FFFBEB'
+                      : '#FFF7ED';
 
-                {/* Route */}
-                <View style={styles.routeRow}>
-                  <View style={styles.cityCol}>
-                    <Text style={styles.nodeLabel}>FROM</Text>
-                    <Text style={styles.cityName}>{item.origin}</Text>
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.tripCard}
+                  onPress={() => onSelectTrip(item.id)}
+                  activeOpacity={0.85}
+                >
+                  <View style={styles.cardHeader}>
+                    <View style={[styles.podBadge, { backgroundColor: badgeBg }]}>
+                      <CheckCircle2 size={12} color={badgeColor} />
+                      <Text style={[styles.podBadgeText, { color: badgeColor }]}>
+                        {getTripStageLabel(item.tripStatus)}
+                      </Text>
+                    </View>
+                    <Text style={styles.tripRef}>
+                      {item.bookingCode || formatDisplayId('BK', item.bookingId, item.startedAt)}
+                    </Text>
                   </View>
-                  <Truck size={16} color="#F05A22" />
-                  <View style={[styles.cityCol, { alignItems: 'flex-end' }]}>
-                    <Text style={styles.nodeLabel}>TO</Text>
-                    <Text style={styles.cityName}>{item.destination}</Text>
-                  </View>
-                </View>
 
-                {/* Meta Strip */}
-                <View style={styles.metaRow}>
-                  <View style={styles.metaCol}>
-                    <Text style={styles.metaLabel}>CARGO</Text>
-                    <Text style={styles.metaVal}>{item.material}</Text>
+                  {/* Route */}
+                  <View style={styles.routeRow}>
+                    <View style={styles.cityCol}>
+                      <Text style={styles.nodeLabel}>PICKUP</Text>
+                      <Text style={styles.cityName}>{item.origin}</Text>
+                    </View>
+                    <Truck size={16} color="#F05A22" />
+                    <View style={[styles.cityCol, { alignItems: 'flex-end' }]}>
+                      <Text style={styles.nodeLabel}>DESTINATION</Text>
+                      <Text style={styles.cityName}>{item.destination}</Text>
+                    </View>
                   </View>
-                  <View style={styles.metaCol}>
-                    <Text style={styles.metaLabel}>VEHICLE</Text>
-                    <Text style={styles.metaVal}>{item.vehicleNumber}</Text>
-                  </View>
-                  <View style={styles.metaCol}>
-                    <Text style={styles.metaLabel}>PAYOUT</Text>
-                    <Text style={[styles.metaVal, { color: '#F05A22' }]}>₹{item.rate}</Text>
-                  </View>
-                </View>
 
-                <View style={styles.cardBottom}>
-                  <Text style={styles.completedDate}>
-                    Delivered on {item.completedAt ? new Date(item.completedAt).toLocaleDateString('en-IN') : 'Recent'}
-                  </Text>
-                  <View style={styles.viewRow}>
-                    <Text style={styles.viewText}>View Summary</Text>
-                    <ArrowRight size={13} color="#F05A22" />
+                  {/* Meta Strip */}
+                  <View style={styles.metaRow}>
+                    <View style={styles.metaCol}>
+                      <Text style={styles.metaLabel}>VEHICLE</Text>
+                      <Text style={styles.metaVal}>{item.vehicleNumber}</Text>
+                    </View>
+                    <View style={styles.metaCol}>
+                      <Text style={styles.metaLabel}>BOOKING DATE</Text>
+                      <Text style={styles.metaVal}>
+                        {item.loadingDatetime
+                          ? new Date(item.loadingDatetime).toLocaleDateString('en-IN')
+                          : '—'}
+                      </Text>
+                    </View>
+                    <View style={styles.metaCol}>
+                      <Text style={styles.metaLabel}>DELIVERY DATE</Text>
+                      <Text style={styles.metaVal}>
+                        {item.completedAt
+                          ? new Date(item.completedAt).toLocaleDateString('en-IN')
+                          : item.expectedDeliveryDatetime
+                            ? new Date(item.expectedDeliveryDatetime).toLocaleDateString('en-IN')
+                            : '—'}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-              </TouchableOpacity>
-            ))}
+
+                  <View style={styles.cardBottom}>
+                    <Text style={styles.completedDate} numberOfLines={1}>
+                      {item.vendorName ? `${item.vendorName} • ` : ''}
+                      {item.tripCode || formatDisplayId('TR', item.id, item.startedAt)}
+                    </Text>
+                    <View style={styles.viewRow}>
+                      <Text style={styles.viewText}>View Trip History</Text>
+                      <ArrowRight size={13} color="#F05A22" />
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         )}
       </ScrollView>

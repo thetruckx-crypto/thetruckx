@@ -107,6 +107,23 @@ export const buildGoogleMapsDirectionsUrl = (options: {
 };
 
 /**
+ * Build a free Google Maps directions URL from a saved address (and optional city).
+ * Returns null if no non-empty address is available so callers can handle missing addresses gracefully.
+ * Omitting `origin` tells Google Maps to use the driver's current location automatically.
+ */
+export const buildAddressDirectionsUrl = (
+  address?: string | null,
+  city?: string | null
+): string | null => {
+  const parts = [address?.trim(), city?.trim()].filter(
+    (part): part is string => Boolean(part && part.length > 0)
+  );
+  if (parts.length === 0) return null;
+  const destination = encodeURIComponent(parts.join(', '));
+  return `https://www.google.com/maps/dir/?api=1&destination=${destination}`;
+};
+
+/**
  * Generate Google Maps search / view URL for a location or address
  */
 export const buildGoogleMapsSearchUrl = (queryOrAddress: string): string => {

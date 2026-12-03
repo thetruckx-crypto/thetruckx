@@ -418,7 +418,15 @@ export const authService = {
         null;
 
       if (matchedVendorUser) {
-        const comp = matchedVendorUser.vendor_companies;
+        let comp = matchedVendorUser.vendor_companies;
+        if (!comp && matchedVendorUser.vendor_id) {
+          const { data: cData } = await supabase
+            .from('vendor_companies')
+            .select('*')
+            .eq('id', matchedVendorUser.vendor_id)
+            .maybeSingle();
+          if (cData) comp = cData;
+        }
         const compStatus = comp?.status || 'PENDING';
         const vendorMissing: string[] = [];
         if (!comp?.vendor_name || comp.vendor_name === 'Active Registration') vendorMissing.push('Transporter Name');
@@ -432,8 +440,10 @@ export const authService = {
             role: 'VENDOR',
             profile: {
               name: matchedVendorUser.full_name || comp?.vendor_name,
+              fullName: matchedVendorUser.full_name || comp?.vendor_name,
               email: matchedVendorUser.email,
-              company: comp?.vendor_name,
+              company: comp?.vendor_name || matchedVendorUser.full_name,
+              companyName: comp?.vendor_name || matchedVendorUser.full_name,
               vendorId: comp?.id || matchedVendorUser.vendor_id || matchedVendorUser.id,
               vendorCode: comp?.vendor_code,
               createdAt: comp?.created_at || matchedVendorUser.created_at,
@@ -2454,16 +2464,41 @@ export const authService = {
       const items: any[] = [];
       if (effectiveUserId) {
         try {
+          const candidateUserIds = [String(effectiveUserId)];
+          if ((session as any)?.vendorId && !candidateUserIds.includes(String((session as any).vendorId))) {
+            candidateUserIds.push(String((session as any).vendorId));
+          }
+          if ((session as any)?.clientId && !candidateUserIds.includes(String((session as any).clientId))) {
+            candidateUserIds.push(String((session as any).clientId));
+          }
+          if ((session as any)?.driverId && !candidateUserIds.includes(String((session as any).driverId))) {
+            candidateUserIds.push(String((session as any).driverId));
+          }
+          if (effectiveRole === 'VENDOR' && cleanPhone.length === 10) {
+            try {
+              const { data: vUsers } = await supabase
+                .from('vendor_users')
+                .select('id, vendor_id')
+                .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
+                .limit(5);
+              (vUsers || []).forEach((u: any) => {
+                if (u?.id && !candidateUserIds.includes(String(u.id))) candidateUserIds.push(String(u.id));
+                if (u?.vendor_id && !candidateUserIds.includes(String(u.vendor_id))) candidateUserIds.push(String(u.vendor_id));
+              });
+            } catch {}
+          }
+
           const { data: dbNotifs } = await supabase
             .from('notifications')
             .select('*')
-            .eq('user_id', String(effectiveUserId))
-            .eq('user_role', effectiveRole)
-            .eq('is_deleted', false)
+            .in('user_id', candidateUserIds)
+            .ilike('user_role', effectiveRole)
             .order('created_at', { ascending: false })
             .limit(40);
 
-          (dbNotifs || []).forEach((n: any) => {
+          (dbNotifs || [])
+            .filter((n: any) => n.is_deleted !== true)
+            .forEach((n: any) => {
             items.push({
               id: n.id,
               category: n.category || 'general',
@@ -2487,6 +2522,63 @@ export const authService = {
         } catch {
           // Table may not be migrated yet; continue with live operational tables below
         }
+
+        // Fallback: also synthesize VENDOR_DOC_REQUEST from audit_logs if direct notifications insert was blocked by RLS
+        if (effectiveRole === 'VENDOR') {
+          try {
+            const candidateIds = [String(effectiveUserId)];
+            if ((session as any)?.vendorId && !candidateIds.includes(String((session as any).vendorId))) {
+              candidateIds.push(String((session as any).vendorId));
+            }
+            const { data: docAuditLogs } = await supabase
+              .from('audit_logs')
+              .select('id, entity_id, payload_after, created_at')
+              .eq('action', 'PRE_TRIP_VENDOR_DOCS_REQUESTED')
+              .order('created_at', { ascending: false })
+              .limit(20);
+
+            (docAuditLogs || []).forEach((log: any) => {
+              const payload = log?.payload_after || {};
+              const logVendorId = payload?.vendor_id ? String(payload.vendor_id) : '';
+              if (logVendorId && !candidateIds.includes(logVendorId)) return;
+
+              const tripId = String(log.entity_id || payload?.trip_id || '');
+              const alreadyHasNotif = items.some(
+                (it) =>
+                  it.notificationType === 'VENDOR_DOC_REQUEST' &&
+                  String(it.entityId || it.refId || '') === tripId
+              );
+              if (alreadyHasNotif) return;
+
+              const reqDocs = Array.isArray(payload?.requested_docs)
+                ? payload.requested_docs.join(', ')
+                : 'Required Pre-Trip Documents';
+              const tripRef = payload?.trip_reference || tripId.slice(0, 8);
+              const remarks = payload?.remarks ? ` Note: ${payload.remarks}` : '';
+              const msg = `Trip ${tripRef}: Please upload ${reqDocs}.${remarks}`;
+
+              items.push({
+                id: `audit-doc-req-${log.id}`,
+                category: 'document_clearance',
+                notificationType: 'VENDOR_DOC_REQUEST',
+                entityType: 'TRIP',
+                entityId: tripId,
+                refId: tripId || String(log.id),
+                deepLink: 'VENDOR_TRIP_DETAILS',
+                title: 'Missing Pre-Trip Documents Requested',
+                subtitle: msg,
+                content: msg,
+                time: log.created_at
+                  ? new Date(log.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                  : 'Recently',
+                timestamp: log.created_at ? new Date(log.created_at) : new Date(),
+                isRead: false,
+                read: false,
+                isImportant: true,
+              });
+            });
+          } catch {}
+        }
       }
 
       // 2. Fetch role-specific operational database notifications
@@ -2496,21 +2588,22 @@ export const authService = {
           // Vendor awarded trips & fleet assignments
           let tripsQuery = supabase
             .from('trips')
-            .select('*, vehicles(registration_number), requirements(material_type, pickup_address, destination_address)')
+            .select('*, vehicles(registration_number), bookings(requirements(material_type, pickup_address, destination_address))')
             .order('created_at', { ascending: false })
             .limit(6);
-          if (targetVendorId) {
-            tripsQuery = tripsQuery.or(`vendor_id.eq.${targetVendorId},transporter_id.eq.${targetVendorId}`);
+          if (targetVendorId && targetVendorId.includes('-')) {
+            tripsQuery = tripsQuery.eq('vendor_id', targetVendorId);
           }
           const { data: vTrips } = await tripsQuery;
 
           (vTrips || []).forEach((t: any) => {
             const hasDriver = !!t.driver_id;
+            const reqInfo = t.bookings?.requirements;
             items.push({
               id: `v-trip-${t.id}`,
               category: 'shipment',
               title: hasDriver ? `Trip Awarded: ${t.trip_status || 'CONFIRMED'}` : 'Action Required: Assign Driver & Lorry',
-              subtitle: `Lorry: ${t.vehicles?.registration_number || 'Pending'} | Route: ${t.requirements?.pickup_address || 'Origin'} → ${t.requirements?.destination_address || 'Dest'}`,
+              subtitle: `Lorry: ${t.vehicles?.registration_number || 'Pending'} | Route: ${reqInfo?.pickup_address || 'Origin'} → ${reqInfo?.destination_address || 'Dest'}`,
               time: t.created_at ? new Date(t.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Recent Award',
               isRead: hasDriver,
               isImportant: !hasDriver,

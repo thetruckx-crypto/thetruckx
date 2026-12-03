@@ -164,29 +164,59 @@ export const ShipmentTrackingScreen: React.FC<ShipmentTrackingScreenProps> = ({
     statusBadgeSub = 'Consignee Sign-off Verified';
     statusColor = '#059669';
     statusBg = '#ECFDF5';
-  } else if (rawTripStatus === 'AT_DESTINATION' || rawTripStatus === 'UNLOADING') {
-    statusBadgeTitle = 'At Destination Yard';
+  } else if (
+    rawTripStatus === 'AT_DESTINATION' ||
+    rawTripStatus === 'UNLOADING' ||
+    rawTripStatus === 'REACHED_DESTINATION' ||
+    rawTripStatus === 'AT_UNLOADING' ||
+    rawTripStatus === 'UNLOADING_STARTED' ||
+    rawTripStatus === 'UNLOADING_COMPLETED'
+  ) {
+    statusBadgeTitle =
+      rawTripStatus === 'UNLOADING_COMPLETED'
+        ? 'Unloading Completed'
+        : rawTripStatus === 'UNLOADING_STARTED'
+          ? 'Unloading Started'
+          : 'Reached Destination';
     statusBadgeSub = 'Unloading & Weighment in Progress';
     statusColor = '#7C3AED';
     statusBg = '#F5F3FF';
-  } else if (rawTripStatus === 'IN_TRANSIT') {
-    statusBadgeTitle = 'In Transit';
+  } else if (rawTripStatus === 'IN_TRANSIT' || rawTripStatus === 'TRIP_STARTED') {
+    statusBadgeTitle = rawTripStatus === 'TRIP_STARTED' ? 'Trip Started' : 'In Transit';
     statusBadgeSub = 'On Highway Freight Corridor';
     statusColor = '#F15A24';
     statusBg = '#FFF5ED';
-  } else if (rawTripStatus === 'LOADED') {
-    statusBadgeTitle = 'Cargo Loaded';
-    statusBadgeSub = 'Dispatched from Hub';
+  } else if (rawTripStatus === 'LOADED' || rawTripStatus === 'LOADING_COMPLETED') {
+    statusBadgeTitle = 'Loading Completed';
+    statusBadgeSub = 'Cargo Secured & Ready for Departure';
     statusColor = '#F15A24';
     statusBg = '#FFF5ED';
-  } else if (rawTripStatus === 'AT_LOADING') {
-    statusBadgeTitle = 'At Loading Gate';
+  } else if (
+    rawTripStatus === 'AT_LOADING' ||
+    rawTripStatus === 'REACHED_PICKUP' ||
+    rawTripStatus === 'LOADING_STARTED'
+  ) {
+    statusBadgeTitle = rawTripStatus === 'LOADING_STARTED' ? 'Loading Started' : 'Reached Pickup';
     statusBadgeSub = 'Placement Verified at Origin';
     statusColor = '#D97706';
     statusBg = '#FFFBEB';
-  } else if (isDriverAssigned || isVehicleAssigned || rawTripStatus === 'LORRY_ASSIGNED') {
-    statusBadgeTitle = 'Lorry Assigned';
-    statusBadgeSub = 'En Route to Origin Hub';
+  } else if (
+    isDriverAssigned ||
+    isVehicleAssigned ||
+    rawTripStatus === 'LORRY_ASSIGNED' ||
+    rawTripStatus === 'DRIVER_ACCEPTED' ||
+    rawTripStatus === 'VEHICLE_READY' ||
+    rawTripStatus === 'STARTED_TOWARDS_PICKUP'
+  ) {
+    statusBadgeTitle =
+      rawTripStatus === 'STARTED_TOWARDS_PICKUP'
+        ? 'Started Towards Pickup'
+        : rawTripStatus === 'VEHICLE_READY'
+          ? 'Vehicle Ready'
+          : rawTripStatus === 'DRIVER_ACCEPTED'
+            ? 'Driver Accepted'
+            : 'Booking Assigned';
+    statusBadgeSub = 'Driver & Vehicle Mobilized';
     statusColor = '#2563EB';
     statusBg = '#EFF6FF';
   } else if (rawTripStatus === 'CANCELLED') {
@@ -201,26 +231,44 @@ export const ShipmentTrackingScreen: React.FC<ShipmentTrackingScreenProps> = ({
     if (rawTripStatus === 'DELIVERED' || rawTripStatus === 'COMPLETED') {
       return 'COMPLETED';
     }
-    if (rawTripStatus === 'AT_DESTINATION' || rawTripStatus === 'UNLOADING') {
+    if (
+      rawTripStatus === 'AT_DESTINATION' ||
+      rawTripStatus === 'UNLOADING' ||
+      rawTripStatus === 'REACHED_DESTINATION' ||
+      rawTripStatus === 'AT_UNLOADING' ||
+      rawTripStatus === 'UNLOADING_STARTED' ||
+      rawTripStatus === 'UNLOADING_COMPLETED'
+    ) {
       if (stepIndex <= 6) return 'COMPLETED';
       return 'CURRENT';
     }
-    if (rawTripStatus === 'IN_TRANSIT') {
+    if (rawTripStatus === 'IN_TRANSIT' || rawTripStatus === 'TRIP_STARTED') {
       if (stepIndex <= 4) return 'COMPLETED';
       if (stepIndex === 5) return 'CURRENT';
       return 'PENDING';
     }
-    if (rawTripStatus === 'LOADED') {
+    if (rawTripStatus === 'LOADED' || rawTripStatus === 'LOADING_COMPLETED') {
       if (stepIndex <= 3) return 'COMPLETED';
       if (stepIndex === 4) return 'CURRENT';
       return 'PENDING';
     }
-    if (rawTripStatus === 'AT_LOADING') {
+    if (
+      rawTripStatus === 'AT_LOADING' ||
+      rawTripStatus === 'REACHED_PICKUP' ||
+      rawTripStatus === 'LOADING_STARTED'
+    ) {
       if (stepIndex <= 2) return 'COMPLETED';
       if (stepIndex === 3) return 'CURRENT';
       return 'PENDING';
     }
-    if (isDriverAssigned || isVehicleAssigned || rawTripStatus === 'LORRY_ASSIGNED') {
+    if (
+      isDriverAssigned ||
+      isVehicleAssigned ||
+      rawTripStatus === 'LORRY_ASSIGNED' ||
+      rawTripStatus === 'DRIVER_ACCEPTED' ||
+      rawTripStatus === 'VEHICLE_READY' ||
+      rawTripStatus === 'STARTED_TOWARDS_PICKUP'
+    ) {
       if (stepIndex === 1) return 'COMPLETED';
       if (stepIndex === 2) return 'CURRENT';
       return 'PENDING';

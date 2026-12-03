@@ -27,8 +27,11 @@ import {
   Layers,
 } from 'lucide-react-native';
 import { driverService } from '../../../services/driverService';
+import { authService } from '../../../services/authService';
+import { supabase } from '../../../supabase';
 import { DriverTripItem } from '../../../types';
 import { formatDisplayId } from '../../../utils/idGenerator';
+import { getTripStageLabel, maskPhoneNumber } from '../../../constants/tripStages';
 
 interface DriverTripDetailsScreenProps {
   tripId: string;
@@ -50,11 +53,23 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
   const [trip, setTrip] = useState<DriverTripItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [isAuthorizedUser, setIsAuthorizedUser] = useState(false);
 
   const loadDetails = useCallback(async () => {
     try {
-      const data = await driverService.getTripDetails(tripId);
+      const [data, session] = await Promise.all([
+        driverService.getTripDetails(tripId),
+        authService.getCurrentSession(),
+      ]);
       setTrip(data);
+      const role = session?.role?.toUpperCase();
+      const authorized = Boolean(
+        session &&
+          (role === 'ADMIN' ||
+            role === 'VENDOR' ||
+            (role === 'DRIVER' && (!data?.driverId || !session.userId || data.driverId === session.userId)))
+      );
+      setIsAuthorizedUser(authorized);
     } catch {
       // Fallback
     } finally {
@@ -65,7 +80,25 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
 
   useEffect(() => {
     loadDetails();
-  }, [loadDetails]);
+
+    const channel = supabase
+      .channel(`driver_trip_details_${tripId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trips', filter: `id=eq.${tripId}` },
+        () => loadDetails()
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'trip_waypoint_events', filter: `trip_id=eq.${tripId}` },
+        () => loadDetails()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadDetails, tripId]);
 
   const handleRefresh = () => {
     setRefreshing(true);
@@ -74,18 +107,8 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
 
   const getNextAction = (t: DriverTripItem) => {
     switch (t.tripStatus) {
-      case 'LORRY_ASSIGNED':
-      case 'AT_LOADING':
-        return {
-          title: 'Confirm Pickup & Start Transit',
-          onPress: () => onNavigatePickupConfirm(t.id),
-        };
-      case 'IN_TRANSIT':
-        return {
-          title: 'Update Milestones & Track Route',
-          onPress: () => onNavigateProgress(t.id),
-        };
       case 'AT_UNLOADING':
+      case 'UNLOADING_COMPLETED':
         return {
           title: 'Confirm Unloading & Delivery',
           onPress: () => onNavigateDeliveryConfirm(t.id),
@@ -97,7 +120,7 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
         };
       default:
         return {
-          title: 'View In-Transit Milestones',
+          title: 'Update 13-Stage Trip Progress',
           onPress: () => onNavigateProgress(t.id),
         };
     }
@@ -138,7 +161,7 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
                   <Text style={styles.statusText}>{trip.tripStatus.replace(/_/g, ' ')}</Text>
                 </View>
                 <Text style={styles.tripId}>
-                  {trip.tripCode || formatDisplayId('TR', trip.startedAt, trip.id)}
+                  {trip.tripCode || formatDisplayId('TR', trip.id, trip.startedAt)}
                 </Text>
               </View>
 
@@ -169,24 +192,32 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
 
               <View style={styles.contactRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.contactName}>{trip.pickupContactName || 'Warehouse Loading Desk'}</Text>
-                  <Text style={styles.contactPhone}>{trip.pickupContactPhone || '+91 98480 11223'}</Text>
+                  <Text style={styles.contactName}>{trip.pickupContactName || 'Pickup Contact'}</Text>
+                  <Text style={styles.contactPhone}>
+                    {trip.pickupContactPhone
+                      ? maskPhoneNumber(trip.pickupContactPhone, isAuthorizedUser)
+                      : 'Contact number not provided'}
+                  </Text>
                 </View>
                 <View style={styles.actionPillRow}>
-                  <TouchableOpacity
-                    style={styles.actionIconBtn}
-                    onPress={() => driverService.callPhone(trip.pickupContactPhone || '+91 98480 11223')}
-                    accessibilityLabel="Call Consignor"
-                  >
-                    <Phone size={18} color="#10B981" />
-                  </TouchableOpacity>
+                  {isAuthorizedUser && trip.pickupContactPhone ? (
+                    <TouchableOpacity
+                      style={styles.actionIconBtn}
+                      onPress={() => driverService.callPhone(trip.pickupContactPhone!)}
+                      accessibilityLabel="Call Consignor"
+                    >
+                      <Phone size={18} color="#10B981" />
+                    </TouchableOpacity>
+                  ) : null}
                   <TouchableOpacity
                     style={styles.actionNavBtn}
-                    onPress={() => driverService.openNavigation(trip.pickupAddress, trip.origin)}
+                    onPress={() =>
+                      driverService.openNavigation(trip.pickupAddress, trip.origin, { label: 'pickup' })
+                    }
                     accessibilityLabel="Navigate to Pickup"
                   >
                     <Navigation size={16} color="#38BDF8" />
-                    <Text style={styles.actionNavText}>Navigate</Text>
+                    <Text style={styles.actionNavText}>Navigate to Pickup</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -200,30 +231,42 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.nodeType}>CONSIGNEE DELIVERY ADDRESS</Text>
-                  <Text style={styles.nodeAddress}>{trip.destinationAddress}</Text>
+                  <Text style={styles.nodeAddress}>
+                    {trip.destinationAddress || 'Destination address not saved'}
+                  </Text>
                 </View>
               </View>
 
               <View style={styles.contactRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.contactName}>{trip.dropContactName || 'Receiving In-charge'}</Text>
-                  <Text style={styles.contactPhone}>{trip.dropContactPhone || '+91 98490 33445'}</Text>
+                  <Text style={styles.contactName}>{trip.dropContactName || 'Consignee Contact'}</Text>
+                  <Text style={styles.contactPhone}>
+                    {trip.dropContactPhone
+                      ? maskPhoneNumber(trip.dropContactPhone, isAuthorizedUser)
+                      : 'Contact number not provided'}
+                  </Text>
                 </View>
                 <View style={styles.actionPillRow}>
-                  <TouchableOpacity
-                    style={styles.actionIconBtn}
-                    onPress={() => driverService.callPhone(trip.dropContactPhone || '+91 98490 33445')}
-                    accessibilityLabel="Call Consignee"
-                  >
-                    <Phone size={18} color="#F05A22" />
-                  </TouchableOpacity>
+                  {isAuthorizedUser && trip.dropContactPhone ? (
+                    <TouchableOpacity
+                      style={styles.actionIconBtn}
+                      onPress={() => driverService.callPhone(trip.dropContactPhone!)}
+                      accessibilityLabel="Call Consignee"
+                    >
+                      <Phone size={18} color="#F05A22" />
+                    </TouchableOpacity>
+                  ) : null}
                   <TouchableOpacity
                     style={styles.actionNavBtn}
-                    onPress={() => driverService.openNavigation(trip.destinationAddress, trip.destination)}
-                    accessibilityLabel="Navigate to Delivery"
+                    onPress={() =>
+                      driverService.openNavigation(trip.destinationAddress, trip.destination, {
+                        label: 'destination',
+                      })
+                    }
+                    accessibilityLabel="Navigate to Destination"
                   >
                     <Navigation size={16} color="#38BDF8" />
-                    <Text style={styles.actionNavText}>Navigate</Text>
+                    <Text style={styles.actionNavText}>Navigate to Destination</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -239,13 +282,13 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
               <View style={styles.infoRow}>
                 <Text style={styles.label}>Trip ID:</Text>
                 <Text style={[styles.value, { color: '#F05A22', fontWeight: '700' }]}>
-                  {trip.tripCode || formatDisplayId('TR', trip.startedAt, trip.id)}
+                  {trip.tripCode || formatDisplayId('TR', trip.id, trip.startedAt)}
                 </Text>
               </View>
               <View style={styles.infoRow}>
                 <Text style={styles.label}>Booking ID:</Text>
                 <Text style={styles.value}>
-                  {trip.bookingCode || formatDisplayId('BK', trip.startedAt, trip.bookingId)}
+                  {trip.bookingCode || formatDisplayId('BK', trip.bookingId, trip.startedAt)}
                 </Text>
               </View>
               {trip.reqCode ? (
@@ -254,6 +297,26 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
                   <Text style={styles.value}>{trip.reqCode}</Text>
                 </View>
               ) : null}
+              <View style={styles.infoRow}>
+                <Text style={styles.label}>Current Stage:</Text>
+                <Text style={[styles.value, { color: '#F05A22', fontWeight: '700' }]}>
+                  {getTripStageLabel(trip.tripStatus)}
+                </Text>
+              </View>
+              <View style={styles.infoRow}>
+                <Text style={styles.label}>Pickup Date & Time:</Text>
+                <Text style={styles.value}>
+                  {trip.loadingDatetime ? new Date(trip.loadingDatetime).toLocaleString() : 'Scheduled'}
+                </Text>
+              </View>
+              <View style={styles.infoRow}>
+                <Text style={styles.label}>Expected Delivery:</Text>
+                <Text style={styles.value}>
+                  {trip.expectedDeliveryDatetime
+                    ? new Date(trip.expectedDeliveryDatetime).toLocaleString()
+                    : 'As per transit SLA'}
+                </Text>
+              </View>
               <View style={styles.infoRow}>
                 <Text style={styles.label}>Digital LR Number:</Text>
                 <Text style={styles.value}>{trip.lrNumber || trip.tripCode || formatDisplayId('TR', trip.startedAt, trip.id)}</Text>
@@ -264,11 +327,11 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
               </View>
             </View>
 
-            {/* Cargo & Lorry Specs Card */}
+            {/* Cargo, Vehicle & Driver Specs Card */}
             <View style={styles.sectionCard}>
               <View style={styles.cardHeader}>
                 <Package size={16} color="#F05A22" />
-                <Text style={styles.cardHeaderText}>Cargo & Vehicle Specifications</Text>
+                <Text style={styles.cardHeaderText}>Vehicle, Driver & Cargo Details</Text>
               </View>
 
               <View style={styles.infoRow}>
@@ -281,15 +344,23 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
               </View>
               <View style={styles.infoRow}>
                 <Text style={styles.label}>Assigned Vehicle:</Text>
-                <Text style={styles.value}>{trip.vehicleNumber} ({trip.vehicleType})</Text>
+                <Text style={styles.value}>
+                  {trip.vehicleNumber} • {trip.vehicleType}{trip.vehicleModel ? ` (${trip.vehicleModel})` : ''}
+                </Text>
               </View>
               <View style={styles.infoRow}>
-                <Text style={styles.label}>Transporter:</Text>
-                <Text style={styles.value}>{trip.vendorName}</Text>
+                <Text style={styles.label}>Assigned Driver:</Text>
+                <Text style={styles.value}>
+                  {trip.driverName || 'Assigned Driver'}
+                  {trip.driverMobile ? ` (${maskPhoneNumber(trip.driverMobile, isAuthorizedUser)})` : ''}
+                </Text>
               </View>
               <View style={styles.infoRow}>
-                <Text style={styles.label}>Contracted Freight:</Text>
-                <Text style={[styles.value, { color: '#F05A22' }]}>₹{trip.rate}</Text>
+                <Text style={styles.label}>Transporter (Vendor):</Text>
+                <Text style={styles.value}>
+                  {trip.vendorName}
+                  {trip.vendorPhone ? ` (${maskPhoneNumber(trip.vendorPhone, isAuthorizedUser)})` : ''}
+                </Text>
               </View>
             </View>
 

@@ -33,6 +33,7 @@ import {
   Share2,
 } from 'lucide-react-native';
 import { vendorService } from '../../../services/vendorService';
+import { supabase } from '../../../supabase';
 import { VendorBottomNavBar, VendorNavTab } from '../../../components/VendorBottomNavBar';
 
 interface VendorLoadsHubScreenProps {
@@ -87,7 +88,25 @@ export const VendorLoadsHubScreen: React.FC<VendorLoadsHubScreenProps> = ({
 
   useEffect(() => {
     fetchRequirements();
-  }, [fetchRequirements]);
+
+    const channel = supabase
+      .channel(`vendor_loads_hub_${vendorId || 'all'}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'requirements' },
+        () => fetchRequirements()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'quotations' },
+        () => fetchRequirements()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchRequirements, vendorId]);
 
   // Filter Logic
   useEffect(() => {

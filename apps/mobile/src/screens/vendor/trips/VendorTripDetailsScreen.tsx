@@ -28,6 +28,15 @@ import {
 } from 'lucide-react-native';
 import { BrandLogoHeader } from '../../../components/BrandLogoHeader';
 import { vendorService } from '../../../services/vendorService';
+import { authService } from '../../../services/authService';
+import { supabase } from '../../../supabase';
+import {
+  TRIP_WORKFLOW_STAGES,
+  getTripStageIndex,
+  getNextTripStage,
+  getTripStageLabel,
+  parseWaypointActor,
+} from '../../../constants/tripStages';
 
 interface VendorTripDetailsScreenProps {
   tripId: string;
@@ -57,14 +66,64 @@ export const VendorTripDetailsScreen: React.FC<VendorTripDetailsScreenProps> = (
 
   useEffect(() => {
     loadTrip();
-  }, [loadTrip]);
 
-  const advanceTripStatus = async (nextStatus: any) => {
-    if (!trip) return;
+    const channel = supabase
+      .channel(`vendor_trip_details_${tripId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trips', filter: `id=eq.${tripId}` },
+        () => loadTrip()
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'trip_waypoint_events', filter: `trip_id=eq.${tripId}` },
+        () => loadTrip()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadTrip, tripId]);
+
+  const advanceTripStatus = async (nextStatus: string) => {
+    if (!trip || updating) return;
     setUpdating(true);
     try {
-      await vendorService.updateTripStatus(trip.id, trip.bookingId, nextStatus);
-      Alert.alert('Trip Status Updated', `Trip lifecycle transitioned to: ${nextStatus}`);
+      const session = await authService.getCurrentSession();
+      const actorName = session?.fullName || trip.vendorName || 'Vendor';
+      const ok = await vendorService.updateTripStatus(
+        trip.rawId || trip.id,
+        trip.rawBookingId || trip.bookingId,
+        nextStatus,
+        {
+          userId: session?.userId,
+          userName: actorName,
+        }
+      );
+      if (!ok) {
+        Alert.alert('Update Failed', 'Could not update trip stage. Please check your connection and try again.');
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      // Reflect immediately in UI before background reload
+      setTrip((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              tripStatus: nextStatus,
+              waypointEvents: [
+                ...(prev.waypointEvents || []),
+                {
+                  id: `local-${Date.now()}`,
+                  eventType: nextStatus,
+                  notes: `Stage updated to ${getTripStageLabel(nextStatus)} [VENDOR: ${actorName}]`,
+                  triggeredAt: nowIso,
+                },
+              ],
+            }
+          : prev
+      );
       await loadTrip();
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Could not update status');
@@ -123,17 +182,24 @@ export const VendorTripDetailsScreen: React.FC<VendorTripDetailsScreenProps> = (
 
   const currentStatus = trip.tripStatus;
   const isCompleted = currentStatus === 'COMPLETED';
+  const currentIdx = getTripStageIndex(currentStatus);
+  const nextStage = getNextTripStage(currentStatus);
+  const waypointEvents: any[] = trip.waypointEvents || [];
 
-  const stages = [
-    { key: 'LORRY_ASSIGNED', label: 'Lorry Allocated' },
-    { key: 'AT_LOADING', label: 'At Loading Dock' },
-    { key: 'IN_TRANSIT', label: 'In Transit' },
-    { key: 'AT_UNLOADING', label: 'At Unloading Hub' },
-    { key: 'DELIVERED', label: 'Delivered (POD Pending)' },
-    { key: 'COMPLETED', label: 'Trip Completed' },
-  ];
-
-  const currentIdx = stages.findIndex((s) => s.key === currentStatus);
+  const stages = TRIP_WORKFLOW_STAGES.map((st) => {
+    const matching = waypointEvents.find((ev) => ev.eventType === st.id);
+    const actor = parseWaypointActor(matching?.notes);
+    return {
+      key: st.id,
+      step: st.step,
+      label: st.title,
+      actionLabel: st.actionLabel,
+      vendorPermitted: st.vendorPermitted,
+      recordedAt: matching?.triggeredAt,
+      updatedByRole: actor.role,
+      updatedByName: actor.name,
+    };
+  });
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -151,31 +217,43 @@ export const VendorTripDetailsScreen: React.FC<VendorTripDetailsScreenProps> = (
 
         {/* Content */}
         <View style={styles.contentWrap}>
-          <View style={styles.headerRow}>
-            <View>
-              <Text style={styles.titleText}>Trip Execution</Text>
-              <Text style={styles.subText}>{trip.id}</Text>
-              {trip.bookingId && (
-                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#64748B', marginTop: 2 }}>
-                  Booking: <Text style={{ color: '#F05A22' }}>{trip.bookingId}</Text>
-                </Text>
-              )}
-              {trip.lrNumber && (
-                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#64748B', marginTop: 1 }}>
-                  LR No: <Text style={{ color: '#0C1A34' }}>{trip.lrNumber}</Text>
-                </Text>
-              )}
-            </View>
+          <View style={styles.headerCard}>
+            <View style={styles.headerRow}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.titleText}>Trip Execution</Text>
+                <Text style={styles.subText} numberOfLines={1}>{trip.tripCode || trip.id}</Text>
+                {trip.bookingId && (
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#64748B', marginTop: 4 }} numberOfLines={1}>
+                    Booking: <Text style={{ color: '#F05A22' }}>{trip.bookingCode || trip.bookingId}</Text>
+                  </Text>
+                )}
+                {trip.lrNumber && (
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#64748B', marginTop: 2 }} numberOfLines={1}>
+                    LR No: <Text style={{ color: '#0F172A' }}>{trip.lrNumber}</Text>
+                  </Text>
+                )}
+              </View>
 
-            <View style={styles.statusPill}>
-              {isCompleted ? (
-                <CheckCircle2 size={12} color="#10B981" />
-              ) : (
-                <Clock size={12} color="#F05A22" />
-              )}
-              <Text style={[styles.statusText, isCompleted && styles.textCompleted]}>
-                {trip.tripStatus}
-              </Text>
+              <View
+                style={[
+                  styles.statusPill,
+                  {
+                    flexShrink: 0,
+                    maxWidth: '48%',
+                    backgroundColor: isCompleted ? '#ECFDF5' : '#FFF7ED',
+                    borderColor: isCompleted ? '#A7F3D0' : '#FED7AA',
+                  },
+                ]}
+              >
+                {isCompleted ? (
+                  <CheckCircle2 size={12} color="#059669" />
+                ) : (
+                  <Clock size={12} color="#F05A22" />
+                )}
+                <Text style={[styles.statusText, isCompleted && styles.textCompleted]} numberOfLines={1}>
+                  {getTripStageLabel(trip.tripStatus)}
+                </Text>
+              </View>
             </View>
           </View>
 
@@ -189,8 +267,8 @@ export const VendorTripDetailsScreen: React.FC<VendorTripDetailsScreenProps> = (
 
             <View style={styles.stepperCol}>
               {stages.map((st, idx) => {
-                const isPast = idx < currentIdx;
-                const isCurrent = idx === currentIdx;
+                const isPast = isCompleted ? idx <= currentIdx : idx < currentIdx;
+                const isCurrent = !isCompleted && idx === currentIdx;
                 return (
                   <View key={st.key} style={styles.stepRow}>
                     <View style={styles.stepLeft}>
@@ -217,8 +295,16 @@ export const VendorTripDetailsScreen: React.FC<VendorTripDetailsScreenProps> = (
                           isCurrent && styles.labelCurrent,
                         ]}
                       >
-                        {st.label}
+                        {st.step}. {st.label}
                       </Text>
+                      {st.recordedAt ? (
+                        <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+                          {new Date(st.recordedAt).toLocaleString()}
+                          {st.updatedByRole
+                            ? ` • ${st.updatedByRole}${st.updatedByName ? ` (${st.updatedByName})` : ''}`
+                            : ''}
+                        </Text>
+                      ) : null}
                     </View>
                   </View>
                 );
@@ -226,61 +312,23 @@ export const VendorTripDetailsScreen: React.FC<VendorTripDetailsScreenProps> = (
             </View>
           </View>
 
-          {/* Lifecycle Action Buttons */}
+          {/* Lifecycle Action Buttons (Vendor Backup Controls) */}
           <View style={styles.actionCard}>
-            <Text style={styles.actionCardTitle}>TRIP STATUS CONTROLS</Text>
+            <Text style={styles.actionCardTitle}>VENDOR BACKUP STATUS CONTROLS</Text>
 
             {updating ? (
               <ActivityIndicator color="#F05A22" style={{ marginVertical: 12 }} />
             ) : (
               <View style={styles.buttonStack}>
-                {currentStatus === 'LORRY_ASSIGNED' && (
+                {nextStage && nextStage.vendorPermitted && (
                   <TouchableOpacity
                     style={styles.actionBtn}
-                    onPress={() => advanceTripStatus('AT_LOADING')}
+                    onPress={() => advanceTripStatus(nextStage.id)}
                   >
-                    <Text style={styles.actionBtnText}>1. Confirm Lorry at Loading Dock</Text>
+                    <Text style={styles.actionBtnText}>
+                      Stage {nextStage.step}: {nextStage.actionLabel} (Vendor Backup)
+                    </Text>
                     <ArrowRight size={16} color="#FFFFFF" strokeWidth={2.5} />
-                  </TouchableOpacity>
-                )}
-
-                {currentStatus === 'AT_LOADING' && (
-                  <TouchableOpacity
-                    style={styles.actionBtn}
-                    onPress={() => advanceTripStatus('IN_TRANSIT')}
-                  >
-                    <Text style={styles.actionBtnText}>2. Dispatch Shipment (In Transit)</Text>
-                    <ArrowRight size={16} color="#FFFFFF" strokeWidth={2.5} />
-                  </TouchableOpacity>
-                )}
-
-                {currentStatus === 'IN_TRANSIT' && (
-                  <TouchableOpacity
-                    style={styles.actionBtn}
-                    onPress={() => advanceTripStatus('AT_UNLOADING')}
-                  >
-                    <Text style={styles.actionBtnText}>3. Mark Arrived at Destination Hub</Text>
-                    <ArrowRight size={16} color="#FFFFFF" strokeWidth={2.5} />
-                  </TouchableOpacity>
-                )}
-
-                {currentStatus === 'AT_UNLOADING' && (
-                  <TouchableOpacity
-                    style={styles.actionBtn}
-                    onPress={() => advanceTripStatus('DELIVERED')}
-                  >
-                    <Text style={styles.actionBtnText}>4. Confirm Unloading (Delivered)</Text>
-                    <ArrowRight size={16} color="#FFFFFF" strokeWidth={2.5} />
-                  </TouchableOpacity>
-                )}
-
-                {currentStatus === 'DELIVERED' && (
-                  <TouchableOpacity
-                    style={styles.actionBtn}
-                    onPress={() => advanceTripStatus('COMPLETED')}
-                  >
-                    <Text style={styles.actionBtnText}>5. Complete Trip & Settle Freight</Text>
-                    <CheckCircle2 size={16} color="#FFFFFF" strokeWidth={2.5} />
                   </TouchableOpacity>
                 )}
 
@@ -363,11 +411,13 @@ export const VendorTripDetailsScreen: React.FC<VendorTripDetailsScreenProps> = (
           {/* Documents CTA */}
           <TouchableOpacity
             style={styles.docsBtn}
-            onPress={() => onViewDocuments(trip.id)}
+            onPress={() => onViewDocuments(trip.rawId || trip.id)}
             activeOpacity={0.85}
           >
             <FileText size={16} color="#F05A22" />
-            <Text style={styles.docsBtnText}>Trip Documents & Proof of Delivery (POD)</Text>
+            <Text style={styles.docsBtnText} numberOfLines={1}>
+              Trip Documents & Proof of Delivery (POD)
+            </Text>
             <ArrowRight size={16} color="#F05A22" />
           </TouchableOpacity>
         </View>
@@ -420,13 +470,21 @@ const styles = StyleSheet.create({
   },
   contentWrap: {
     paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingTop: 14,
+  },
+  headerCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 14,
+    marginBottom: 12,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
+    alignItems: 'flex-start',
+    gap: 10,
   },
   titleText: {
     color: '#0F172A',
@@ -435,24 +493,27 @@ const styles = StyleSheet.create({
   },
   subText: {
     color: '#64748B',
-    fontSize: 11,
+    fontSize: 11.5,
+    marginTop: 2,
   },
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     backgroundColor: '#FFF7ED',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
   },
   statusText: {
-    color: '#F05A22',
-    fontSize: 10,
+    color: '#EA580C',
+    fontSize: 10.5,
     fontWeight: '800',
   },
   textCompleted: {
-    color: '#10B981',
+    color: '#059669',
   },
   stepperCard: {
     backgroundColor: '#FFFFFF',
@@ -493,9 +554,9 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#4B5563',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -509,16 +570,19 @@ const styles = StyleSheet.create({
   },
   stepLine: {
     width: 2,
-    height: 24,
-    backgroundColor: '#F1F5F9',
+    flex: 1,
+    minHeight: 18,
+    marginVertical: 2,
+    backgroundColor: '#E2E8F0',
   },
   linePast: {
     backgroundColor: '#10B981',
   },
   stepRight: {
     flex: 1,
-    paddingLeft: 8,
-    paddingBottom: 16,
+    paddingLeft: 10,
+    paddingTop: 2,
+    paddingBottom: 14,
   },
   stepLabel: {
     color: '#64748B',
@@ -553,35 +617,44 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     backgroundColor: '#F05A22',
-    height: 46,
-    borderRadius: 23,
+    minHeight: 48,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 10,
     shadowColor: '#F05A22',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 3,
   },
   actionBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '800',
+    textAlign: 'center',
+    lineHeight: 18,
+    flexShrink: 1,
   },
   completedNotice: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(16, 185, 129, 0.08)',
-    borderRadius: 8,
+    gap: 10,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 10,
     padding: 12,
   },
   completedNoticeText: {
+    flex: 1,
     color: '#047857',
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '700',
+    lineHeight: 17,
   },
   card: {
     backgroundColor: '#FFFFFF',
@@ -613,21 +686,28 @@ const styles = StyleSheet.create({
   gridRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 12,
+    paddingVertical: 4,
   },
   label: {
     color: '#64748B',
     fontSize: 12,
+    flexShrink: 0,
   },
   valWhite: {
-    color: '#FFFFFF',
-    fontSize: 12,
+    color: '#0F172A',
+    fontSize: 12.5,
     fontWeight: '700',
+    flex: 1,
+    textAlign: 'right',
   },
   valGold: {
     color: '#F05A22',
     fontSize: 13,
     fontWeight: '800',
+    flex: 1,
+    textAlign: 'right',
   },
   callDriverBtn: {
     flexDirection: 'row',
@@ -688,14 +768,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#FDBA74',
     borderRadius: 12,
-    padding: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
     marginTop: 2,
   },
   docsBtnText: {
+    flex: 1,
     color: '#F05A22',
     fontSize: 13,
     fontWeight: '700',

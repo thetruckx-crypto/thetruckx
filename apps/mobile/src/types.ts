@@ -534,7 +534,8 @@ export interface DriverTripItem {
   reqCode?: string;
   driverId?: string;
   driverName?: string;
-  tripStatus: 'CREATED' | 'LORRY_ASSIGNED' | 'DISPATCHED' | 'AT_LOADING' | 'IN_TRANSIT' | 'AT_UNLOADING' | 'DELIVERED' | 'COMPLETED' | string;
+  driverMobile?: string;
+  tripStatus: string;
   origin: string;
   destination: string;
   pickupAddress: string;
@@ -548,10 +549,19 @@ export interface DriverTripItem {
   material: string;
   capacityMt?: number;
   loadingDatetime?: string;
+  expectedDeliveryDatetime?: string;
   clientName?: string;
   vendorName?: string;
+  vendorPhone?: string;
   vehicleNumber: string;
   vehicleType: string;
+  vehicleModel?: string;
+  waypointEvents?: {
+    id: string;
+    eventType: string;
+    notes?: string;
+    triggeredAt: string;
+  }[];
   rate?: number;
   lrNumber?: string;
   ewaybillNumber?: string;

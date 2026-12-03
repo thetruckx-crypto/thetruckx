@@ -24,8 +24,16 @@ import {
   AlertTriangle,
 } from 'lucide-react-native';
 import { driverService } from '../../../services/driverService';
+import { authService } from '../../../services/authService';
+import { supabase } from '../../../supabase';
 import { DriverTripItem } from '../../../types';
 import { formatDisplayId } from '../../../utils/idGenerator';
+import {
+  TRIP_WORKFLOW_STAGES,
+  getTripStageIndex,
+  getNextTripStage,
+  parseWaypointActor,
+} from '../../../constants/tripStages';
 
 interface DriverTripProgressScreenProps {
   tripId: string;
@@ -59,7 +67,25 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
 
   useEffect(() => {
     loadTrip();
-  }, [loadTrip]);
+
+    const channel = supabase
+      .channel(`driver_trip_progress_${tripId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trips', filter: `id=eq.${tripId}` },
+        () => loadTrip()
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'trip_waypoint_events', filter: `trip_id=eq.${tripId}` },
+        () => loadTrip()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadTrip, tripId]);
 
   const handleRefresh = () => {
     setRefreshing(true);
@@ -67,44 +93,73 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
   };
 
   const getMilestones = (currentStatus: string) => {
-    const list = [
-      { id: 'LORRY_ASSIGNED', title: 'Lorry Assigned to Driver', desc: 'Vehicle linked at loading gate' },
-      { id: 'AT_LOADING', title: 'Weighment & Loading Completed', desc: 'Gross tare MT registered & LR signed' },
-      { id: 'IN_TRANSIT', title: 'Commercial Highway Transit', desc: 'National freight corridor GPS active' },
-      { id: 'AT_UNLOADING', title: 'Reached Consignee Destination', desc: 'Reported at unloading gate' },
-      { id: 'DELIVERED', title: 'Cargo Delivered & Inspected', desc: 'Sign-off acknowledgment by receiver' },
-      { id: 'COMPLETED', title: 'POD Verified & Trip Closed', desc: 'e-POD accepted; settlement approved' },
-    ];
+    const currentIndex = getTripStageIndex(currentStatus);
+    const events = trip?.waypointEvents || [];
 
-    const order = ['LORRY_ASSIGNED', 'AT_LOADING', 'IN_TRANSIT', 'AT_UNLOADING', 'DELIVERED', 'COMPLETED'];
-    const currentIndex = order.indexOf(currentStatus);
-
-    return list.map((m, index) => {
-      const isCompleted = index < currentIndex;
-      const isActive = index === currentIndex;
+    return TRIP_WORKFLOW_STAGES.map((stage, index) => {
+      const isCompleted = index < currentIndex || (currentStatus === 'COMPLETED' && index === currentIndex);
+      const isActive = index === currentIndex && currentStatus !== 'COMPLETED';
+      const matchingEvent = events.find((ev) => ev.eventType === stage.id);
+      const actor = parseWaypointActor(matchingEvent?.notes);
       return {
-        ...m,
+        ...stage,
+        desc: stage.description,
         isCompleted,
         isActive,
+        recordedAt: matchingEvent?.triggeredAt,
+        updatedByRole: actor.role,
+        updatedByName: actor.name,
       };
     });
   };
 
-  const handleAdvanceStatus = async () => {
-    if (!trip) return;
+  const nextStage = trip ? getNextTripStage(trip.tripStatus) : null;
 
-    if (trip.tripStatus === 'IN_TRANSIT') {
-      setAdvancing(true);
-      await driverService.updateTripMilestone(trip.id, trip.bookingId, 'AT_UNLOADING');
-      setAdvancing(false);
-      onNavigateDeliveryConfirm(trip.id);
-    } else if (trip.tripStatus === 'AT_UNLOADING') {
-      onNavigateDeliveryConfirm(trip.id);
-    } else if (trip.tripStatus === 'DELIVERED') {
+  const executeStageAdvance = async (stageId: string) => {
+    if (!trip || advancing) return;
+
+    if (stageId === 'DELIVERED') {
       onNavigatePodUpload(trip.id);
-    } else {
-      Alert.alert('Notice', 'Trip is already at milestone: ' + trip.tripStatus);
+      return;
     }
+
+    setAdvancing(true);
+    try {
+      const session = await authService.getCurrentSession();
+      const res = await driverService.updateTripMilestone(trip.id, trip.bookingId, stageId, undefined, {
+        userId: session?.userId,
+        userName: session?.fullName,
+      });
+      if (!res.success) {
+        if (stageId === 'COMPLETED') {
+          onNavigatePodUpload(trip.id);
+          return;
+        }
+        Alert.alert('Update Failed', res.message || 'Unable to update trip stage. Check network and retry.');
+        return;
+      }
+      await loadTrip();
+    } finally {
+      setAdvancing(false);
+    }
+  };
+
+  const handleAdvanceStatus = () => {
+    if (!trip || !nextStage || advancing) return;
+
+    if (nextStage.requiresConfirmation) {
+      Alert.alert(
+        `Confirm: ${nextStage.title}`,
+        `Are you sure you want to update trip status to "${nextStage.title}"?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Confirm', onPress: () => executeStageAdvance(nextStage.id) },
+        ]
+      );
+      return;
+    }
+
+    executeStageAdvance(nextStage.id);
   };
 
   const milestones = trip ? getMilestones(trip.tripStatus) : [];
@@ -145,7 +200,7 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
                   <Text style={styles.radioText}>GPS TRACKING ACTIVE</Text>
                 </View>
                 <Text style={styles.tripId}>
-                  {trip.tripCode || formatDisplayId('TR', trip.startedAt, trip.id)}
+                  {trip.tripCode || formatDisplayId('TR', trip.id, trip.startedAt)}
                 </Text>
               </View>
 
@@ -161,19 +216,31 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
                 </View>
               </View>
 
-              <TouchableOpacity
-                style={styles.gpsNavBtn}
-                onPress={() => driverService.openNavigation(trip.destinationAddress, trip.destination)}
-                activeOpacity={0.85}
-              >
-                <Navigation size={16} color="#FFFFFF" />
-                <Text style={styles.gpsNavText}>Navigate to Destination Unloading Gate</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TouchableOpacity
+                  style={[styles.gpsNavBtn, { flex: 1, backgroundColor: '#0F172A' }]}
+                  onPress={() => driverService.openNavigation(trip.pickupAddress, trip.origin, { label: 'pickup' })}
+                  activeOpacity={0.85}
+                >
+                  <Navigation size={14} color="#FFFFFF" />
+                  <Text style={styles.gpsNavText}>Navigate to Pickup</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.gpsNavBtn, { flex: 1 }]}
+                  onPress={() =>
+                    driverService.openNavigation(trip.destinationAddress, trip.destination, { label: 'destination' })
+                  }
+                  activeOpacity={0.85}
+                >
+                  <Navigation size={14} color="#FFFFFF" />
+                  <Text style={styles.gpsNavText}>Navigate to Destination</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             {/* Consignment Milestones Stepper */}
             <View style={styles.stepperCard}>
-              <Text style={styles.stepperCardTitle}>Trip Progression Milestones</Text>
+              <Text style={styles.stepperCardTitle}>13-Stage Trip Progression</Text>
 
               <View style={styles.milestoneList}>
                 {milestones.map((m, idx) => {
@@ -215,9 +282,15 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
                             m.isCompleted && styles.milestoneTitleCompleted,
                           ]}
                         >
-                          {m.title}
+                          {m.step}. {m.title}
                         </Text>
                         <Text style={styles.milestoneDesc}>{m.desc}</Text>
+                        {m.recordedAt ? (
+                          <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+                            {new Date(m.recordedAt).toLocaleString()}
+                            {m.updatedByRole ? ` • Updated by ${m.updatedByRole}${m.updatedByName ? ` (${m.updatedByName})` : ''}` : ''}
+                          </Text>
+                        ) : null}
                       </View>
                     </View>
                   );
@@ -226,7 +299,7 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
             </View>
 
             {/* Fast Action CTA */}
-            {trip.tripStatus === 'IN_TRANSIT' && (
+            {nextStage && (
               <TouchableOpacity
                 style={[styles.goldPillBtn, advancing && styles.goldPillBtnDisabled]}
                 onPress={handleAdvanceStatus}
@@ -237,16 +310,18 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <>
-                    <Text style={styles.goldPillText}>Arrived at Destination Gate</Text>
+                    <Text style={styles.goldPillText}>
+                      Stage {nextStage.step}: {nextStage.actionLabel}
+                    </Text>
                     <ArrowRight size={18} color="#FFFFFF" strokeWidth={2.5} />
                   </>
                 )}
               </TouchableOpacity>
             )}
 
-            {(trip.tripStatus === 'AT_UNLOADING' || trip.tripStatus === 'DELIVERED') && (
+            {(trip.tripStatus === 'UNLOADING_COMPLETED' || trip.tripStatus === 'AT_UNLOADING' || trip.tripStatus === 'DELIVERED') && (
               <TouchableOpacity
-                style={styles.goldPillBtn}
+                style={[styles.goldPillBtn, { backgroundColor: '#0F172A', marginTop: 8 }]}
                 onPress={() => onNavigatePodUpload(trip.id)}
                 activeOpacity={0.85}
               >

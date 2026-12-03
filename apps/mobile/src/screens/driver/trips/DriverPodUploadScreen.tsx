@@ -227,7 +227,7 @@ export const DriverPodUploadScreen: React.FC<DriverPodUploadScreenProps> = ({
                 {trip.origin} ➔ {trip.destination}
               </Text>
               <Text style={styles.refSub}>
-                Vehicle: {trip.vehicleNumber} • Trip: {trip.tripCode || formatDisplayId('TR', trip.startedAt, trip.id)} • Booking: {trip.bookingCode || formatDisplayId('BK', trip.startedAt, trip.bookingId)}
+                Vehicle: {trip.vehicleNumber} • Trip: {trip.tripCode || formatDisplayId('TR', trip.id, trip.startedAt)} • Booking: {trip.bookingCode || formatDisplayId('BK', trip.bookingId, trip.startedAt)}
               </Text>
             </View>
 

@@ -27,6 +27,8 @@ import {
   Copy,
 } from 'lucide-react-native';
 import { AuthSessionData, authService } from '../../../services/authService';
+import { driverService } from '../../../services/driverService';
+import { vendorService } from '../../../services/vendorService';
 import { formatDisplayId } from '../../../utils/idGenerator';
 
 interface ProfileScreenProps {
@@ -55,8 +57,22 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onLogoutConfirm,
 }) => {
   const [showLogoutModal, setShowLogoutModal] = useState(false);
-  const [profileName, setProfileName] = useState(session?.fullName || 'Pavani');
-  const [profileOrg, setProfileOrg] = useState(session?.companyName || 'ABC Logistics Pvt Ltd');
+  const [profileName, setProfileName] = useState(
+    session?.fullName && session.fullName !== 'Registration in progress'
+      ? session.fullName
+      : session?.role === 'DRIVER'
+        ? 'Driver Account'
+        : 'User Account'
+  );
+  const [profileOrg, setProfileOrg] = useState(
+    session?.companyName || (session?.role === 'DRIVER' ? 'Independent Driver' : 'THE TRUCKX')
+  );
+  const [driverCodeOverride, setDriverCodeOverride] = useState<string | null>(null);
+  const [vendorCodeOverride, setVendorCodeOverride] = useState<string | null>(null);
+  const [accountCodeOverride, setAccountCodeOverride] = useState<string | null>(null);
+  const [verificationStatus, setVerificationStatus] = useState<string>(
+    (session as any)?.verificationStatus || (session?.role === 'DRIVER' ? 'PENDING' : 'APPROVED')
+  );
   const [photoUrl, setPhotoUrl] = useState(session?.profilePhotoUrl || '');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -67,24 +83,81 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   };
 
   useEffect(() => {
-    if (session?.fullName) setProfileName(session.fullName);
+    if (session?.fullName && session.fullName !== 'Registration in progress') {
+      setProfileName(session.fullName);
+    }
     if (session?.companyName) setProfileOrg(session.companyName);
     if (session?.profilePhotoUrl) setPhotoUrl(session.profilePhotoUrl);
+    if ((session as any)?.verificationStatus) {
+      setVerificationStatus((session as any).verificationStatus);
+    }
 
-    if (session?.mobile) {
-      (async () => {
-        try {
+    (async () => {
+      try {
+        if (session?.role === 'DRIVER') {
+          const drvProfile = await driverService.getDriverProfile(
+            session?.driverId || session?.userId,
+            session?.mobile
+          );
+          if (drvProfile) {
+            if (drvProfile.fullName && drvProfile.fullName !== 'Registration in progress') {
+              setProfileName(drvProfile.fullName);
+            }
+            if (drvProfile.vendorName) {
+              setProfileOrg(drvProfile.vendorName);
+            }
+            if (drvProfile.driverCode) {
+              setDriverCodeOverride(drvProfile.driverCode);
+            }
+            if (drvProfile.accountId) {
+              setAccountCodeOverride(drvProfile.accountId);
+            }
+            if (drvProfile.status) {
+              setVerificationStatus(String(drvProfile.status).toUpperCase());
+            }
+            return;
+          }
+        }
+
+        if (session?.role === 'VENDOR') {
+          const vndProfile = await vendorService.getVendorProfile(
+            session?.vendorId || session?.userId,
+            session?.mobile
+          );
+          if (vndProfile) {
+            if (vndProfile.fullName && vndProfile.fullName !== 'Registration in progress') {
+              setProfileName(vndProfile.fullName);
+            }
+            if (vndProfile.companyName) {
+              setProfileOrg(vndProfile.companyName);
+            }
+            if (vndProfile.vendorCode) {
+              setVendorCodeOverride(vndProfile.vendorCode);
+            }
+            if (vndProfile.accountId) {
+              setAccountCodeOverride(vndProfile.accountId);
+            }
+            if (vndProfile.status) {
+              setVerificationStatus(String(vndProfile.status).toUpperCase());
+            }
+            return;
+          }
+        }
+
+        if (session?.mobile) {
           const cleanPhone = session.mobile.replace(/[^0-9]/g, '').slice(-10);
           const registry = await authService.getLocalRegistry();
           const target = registry.find((u) => u.mobile === cleanPhone);
           if (target) {
-            if (target.fullName) setProfileName(target.fullName);
+            if (target.fullName && target.fullName !== 'Registration in progress') {
+              setProfileName(target.fullName);
+            }
             if (target.companyName) setProfileOrg(target.companyName);
             if (target.profilePhotoUrl) setPhotoUrl(target.profilePhotoUrl);
           }
-        } catch {}
-      })();
-    }
+        }
+      } catch {}
+    })();
   }, [session]);
 
   const role = session?.role || 'CLIENT';
@@ -94,6 +167,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   // Account ID and Role-specific ID in canonical TRUCKX format
   const accountId =
+    accountCodeOverride ||
     session?.accountId ||
     formatDisplayId('AC', session?.userId, session?.createdAt);
 
@@ -102,10 +176,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     formatDisplayId('CL', session?.clientId || session?.userId, session?.createdAt);
 
   const vendorId =
+    vendorCodeOverride ||
     session?.vendorCode ||
     formatDisplayId('VD', session?.vendorId || session?.userId, session?.createdAt);
 
   const driverId =
+    driverCodeOverride ||
     session?.driverCode ||
     formatDisplayId('DR', session?.driverId || session?.userId, session?.createdAt);
 
@@ -299,41 +375,69 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             <ChevronRight size={18} color="#94A3B8" />
           </TouchableOpacity>
 
+          {role === 'CLIENT' && (
+            <>
+              <View style={styles.itemDivider} />
+
+              {/* 2. Saved Hubs & Addresses */}
+              <TouchableOpacity
+                style={styles.menuItem}
+                onPress={onNavigateToSavedAddresses || onNavigateToEditProfile}
+                activeOpacity={0.75}
+              >
+                <View style={[styles.menuIconWrap, { backgroundColor: '#FFF7ED' }]}>
+                  <Building2 size={18} color="#F05A24" />
+                </View>
+                <View style={styles.menuTextCol}>
+                  <Text style={styles.menuTitle}>Saved Hubs & Addresses</Text>
+                  <Text style={styles.menuSubtitle}>Manage factory and dispatch locations</Text>
+                </View>
+                <ChevronRight size={18} color="#94A3B8" />
+              </TouchableOpacity>
+            </>
+          )}
+
           <View style={styles.itemDivider} />
 
-          {/* 2. Saved Hubs & Addresses */}
-          <TouchableOpacity
-            style={styles.menuItem}
-            onPress={onNavigateToSavedAddresses || onNavigateToEditProfile}
-            activeOpacity={0.75}
-          >
-            <View style={[styles.menuIconWrap, { backgroundColor: '#FFF7ED' }]}>
-              <Building2 size={18} color="#F05A24" />
-            </View>
-            <View style={styles.menuTextCol}>
-              <Text style={styles.menuTitle}>Saved Hubs & Addresses</Text>
-              <Text style={styles.menuSubtitle}>Manage factory and dispatch locations</Text>
-            </View>
-            <ChevronRight size={18} color="#94A3B8" />
-          </TouchableOpacity>
-
-          <View style={styles.itemDivider} />
-
-          {/* 4. Registration & KYC Status with Verified Badge */}
+          {/* 4. Registration & KYC Status with real verification status */}
           <TouchableOpacity
             style={styles.menuItem}
             onPress={onNavigateToRegistrationStatus}
             activeOpacity={0.75}
           >
-            <View style={[styles.menuIconWrap, { backgroundColor: '#ECFDF5' }]}>
-              <ShieldCheck size={18} color="#10B981" />
+            <View style={[styles.menuIconWrap, { backgroundColor: verificationStatus === 'APPROVED' ? '#ECFDF5' : '#FFF7ED' }]}>
+              <ShieldCheck size={18} color={verificationStatus === 'APPROVED' ? '#10B981' : '#F05A22'} />
             </View>
             <View style={styles.menuTextCol}>
               <Text style={styles.menuTitle}>Registration & KYC Status</Text>
               <Text style={styles.menuSubtitle}>Verification progress and approval stage</Text>
             </View>
-            <View style={styles.verifiedBadge}>
-              <Text style={styles.verifiedBadgeText}>Verified</Text>
+            <View
+              style={[
+                styles.verifiedBadge,
+                verificationStatus === 'APPROVED'
+                  ? { backgroundColor: '#ECFDF5' }
+                  : verificationStatus === 'REJECTED'
+                    ? { backgroundColor: '#FEF2F2' }
+                    : { backgroundColor: '#FFF7ED' },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.verifiedBadgeText,
+                  verificationStatus === 'APPROVED'
+                    ? { color: '#059669' }
+                    : verificationStatus === 'REJECTED'
+                      ? { color: '#DC2626' }
+                      : { color: '#EA580C' },
+                ]}
+              >
+                {verificationStatus === 'APPROVED'
+                  ? 'Verified'
+                  : verificationStatus === 'REJECTED'
+                    ? 'Rejected'
+                    : 'Pending'}
+              </Text>
             </View>
             <ChevronRight size={18} color="#94A3B8" />
           </TouchableOpacity>

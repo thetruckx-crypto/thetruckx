@@ -15,6 +15,7 @@ import {
 import { documentWorkflowService } from './documentWorkflowService';
 import { formatDisplayId, generateDbTruckxId } from '../utils/idGenerator';
 import { uploadDocumentToStorage, getSecureDocumentSignedUrl } from '../utils/mobileStorageHelper';
+import { getTripStageIndex, mapToLegacyDbTripStatus } from '../constants/tripStages';
 
 const DRIVER_DRAFT_KEY = '@necl_driver_registration_draft';
 
@@ -590,50 +591,82 @@ export const driverService = {
   async getDriverProfile(driverId?: string, mobile?: string): Promise<any | null> {
     try {
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      let query = supabase.from('drivers').select('*');
+      let data: any = null;
 
-      // Prefer exact UUID match when available — ensures cross-account isolation
+      // 1. Try exact UUID match on drivers.id first
       if (driverId && isUuid.test(driverId)) {
-        query = query.eq('id', driverId);
-      } else if (driverId && mobile) {
-        const cleanPhone = mobile.replace(/[^0-9]/g, '').slice(-10);
-        query = query.or(`id.eq.${driverId},driver_code.eq.${driverId},application_number.eq.${driverId},mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone},phone.eq.${cleanPhone},phone.eq.+91${cleanPhone}`);
-      } else if (driverId) {
-        query = query.or(`id.eq.${driverId},driver_code.eq.${driverId},application_number.eq.${driverId}`);
-      } else if (mobile) {
-        const cleanPhone = mobile.replace(/[^0-9]/g, '').slice(-10);
-        query = query.or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone},phone.eq.${cleanPhone},phone.eq.+91${cleanPhone}`);
-      } else {
-        return null;
+        const res = await supabase.from('drivers').select('*').eq('id', driverId).maybeSingle();
+        if (!res.error && res.data) data = res.data;
       }
 
-      const { data, error } = await query.maybeSingle();
+      // 2. Try driver_code / application_number if non-UUID driverId provided
+      if (!data && driverId && !isUuid.test(driverId)) {
+        const res = await supabase
+          .from('drivers')
+          .select('*')
+          .or(`driver_code.eq.${driverId},application_number.eq.${driverId}`)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (!res.error && res.data) data = res.data;
+      }
 
-      if (!error && data) {
-        // Query associated vendor
-        let vendorName: string | undefined;
-        if (data.primary_vendor_id) {
+      // 3. Always fall back to mobile number lookup (handles cases where session.userId != drivers.id)
+      if (!data && mobile) {
+        const cleanPhone = mobile.replace(/[^0-9]/g, '').slice(-10);
+        if (cleanPhone.length >= 10) {
+          const res = await supabase
+            .from('drivers')
+            .select('*')
+            .or(`mobile.ilike.%${cleanPhone}%,phone.ilike.%${cleanPhone}%`)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (!res.error && res.data) data = res.data;
+        }
+      }
+
+      if (data) {
+        // Query associated vendor, documents, and assigned vehicle in parallel
+        const [docsRes, vehicleRes] = await Promise.all([
+          supabase
+            .from('documents')
+            .select('*')
+            .eq('category', 'DRIVER')
+            .eq('reference_id', data.id),
+          data.assigned_vehicle_id
+            ? supabase
+                .from('vehicles')
+                .select('*')
+                .eq('id', data.assigned_vehicle_id)
+                .maybeSingle()
+            : supabase
+                .from('vehicles')
+                .select('*')
+                .eq('assigned_driver_id', data.id)
+                .limit(1)
+                .maybeSingle(),
+        ]);
+
+        const docs = docsRes.data;
+        const veh = vehicleRes.data;
+        const resolvedVendorId = data.primary_vendor_id || data.vendor_id || veh?.vendor_id || null;
+        let vendorName: string | undefined = data.transporter_name || undefined;
+        if (resolvedVendorId) {
           const { data: vData } = await supabase
             .from('vendor_companies')
             .select('vendor_name')
-            .eq('id', data.primary_vendor_id)
+            .eq('id', resolvedVendorId)
             .maybeSingle();
-          vendorName = vData?.vendor_name;
+          if (vData?.vendor_name) vendorName = vData.vendor_name;
         }
-
-        // Query documents
-        const { data: docs } = await supabase
-          .from('documents')
-          .select('*')
-          .eq('category', 'DRIVER')
-          .eq('reference_id', data.id);
 
         const driverCode = data.driver_code?.startsWith('TRUCKX-DR-')
           ? data.driver_code
-          : formatDisplayId('DR', data.created_at, data.id);
+          : formatDisplayId('DR', data.driver_code || data.id, data.created_at);
         const accountId = data.account_id?.startsWith('TRUCKX-AC-')
           ? data.account_id
-          : formatDisplayId('AC', data.created_at, data.id);
+          : formatDisplayId('AC', data.account_id || data.id, data.created_at);
 
         return {
           id: data.id,
@@ -648,6 +681,20 @@ export const driverService = {
           rejectionReason: data.rejection_reason,
           primaryVendorId: data.primary_vendor_id,
           vendorName: vendorName || 'Direct / Independent Fleet',
+          vehicleRegistrationNumber: veh?.registration_number || undefined,
+          vehicleCategory: veh?.vehicle_type || data.vehicle_category || undefined,
+          assignedVehicle: veh
+            ? {
+                id: veh.id,
+                registrationNumber: veh.registration_number,
+                vehicleType: veh.vehicle_type,
+                model: veh.model || veh.vehicle_model || '',
+                bodyType: veh.body_type || '',
+                capacityMt: veh.capacity_mt || veh.rated_capacity_mt || null,
+                verificationStatus: veh.verification_status || 'PENDING',
+                vehicleCode: veh.vehicle_code || '',
+              }
+            : null,
           address: data.address,
           city: data.city,
           state: data.state,
@@ -658,6 +705,7 @@ export const driverService = {
           documents: (docs || []).map((d) => ({
             id: d.id,
             docType: d.document_type,
+            fileName: d.file_name,
             title: d.document_type.replace(/_/g, ' '),
             fileUrl: d.file_url,
             status: d.verification_status,
@@ -716,49 +764,103 @@ export const driverService = {
     }
   },
 
-  // ─── 5. Re-Upload / Document Correction ───────────────────────────────────
+  // ─── 5. Re-Upload / Document Correction / Renewal ─────────────────────────
   async reuploadDriverDocument(
     driverId: string,
     docId: string,
     docType: string,
     fileUrl: string,
-    expiryDate?: string
-  ): Promise<{ success: boolean; message: string }> {
+    expiryDate?: string,
+    fileMeta?: { fileName?: string; mimeType?: string }
+  ): Promise<{ success: boolean; message: string; fileUrl?: string }> {
     try {
-      let storagePath = fileUrl;
-      if (fileUrl.startsWith('file:') || fileUrl.startsWith('content:') || fileUrl.startsWith('data:')) {
-        const up = await uploadDocumentToStorage({
-          uri: fileUrl,
-          fileName: `${docType.toLowerCase()}-reupload.jpg`,
-          storagePath: `drivers/${driverId}/${docType.toLowerCase()}-reupload-${Date.now()}.jpg`,
-        });
-        if (up.success) storagePath = up.storagePath;
+      if (!driverId || !docType || !fileUrl) {
+        return { success: false, message: 'Missing driver ID, document type, or file.' };
       }
 
-      if (docId && docId.includes('-')) {
-        await supabase
+      const upperType = docType.toUpperCase();
+      const dbDocType = upperType.includes('AADHA')
+        ? 'AADHAAR'
+        : upperType.includes('FITNESS') || upperType.includes('MEDICAL')
+          ? 'FITNESS'
+          : upperType.includes('POLICE') || upperType.includes('PERMIT')
+            ? 'PERMIT'
+            : 'LICENCE';
+
+      const rawName = fileMeta?.fileName || fileUrl.split('/').pop() || `${docType.toLowerCase()}.jpg`;
+      const storedFileName = rawName.startsWith(`${docType}:`) ? rawName : `${docType}: ${rawName}`;
+      const isPdf =
+        fileMeta?.mimeType?.includes('pdf') || rawName.toLowerCase().endsWith('.pdf');
+      const ext = isPdf ? 'pdf' : rawName.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
+
+      let storagePath = fileUrl;
+      if (fileUrl.startsWith('file:') || fileUrl.startsWith('content:') || fileUrl.startsWith('data:') || fileUrl.startsWith('blob:')) {
+        const up = await uploadDocumentToStorage({
+          uri: fileUrl,
+          fileName: `${docType.toLowerCase()}-${Date.now()}.${ext}`,
+          storagePath: `drivers/${driverId}/${docType.toLowerCase()}-${Date.now()}.${ext}`,
+        });
+        if (!up.success || !up.storagePath) {
+          return {
+            success: false,
+            message: up.error || 'Unable to upload document file to storage. Please check your network and retry.',
+          };
+        }
+        storagePath = up.storagePath;
+      }
+
+      const now = new Date().toISOString();
+
+      // Prevent duplicate document records: update existing row by docId or (reference_id + document_type)
+      let targetDocId = docId && /^[0-9a-f-]{36}$/i.test(docId) ? docId : '';
+      if (!targetDocId) {
+        const { data: existingDoc } = await supabase
+          .from('documents')
+          .select('id')
+          .eq('category', 'DRIVER')
+          .eq('reference_id', driverId)
+          .eq('document_type', dbDocType)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (existingDoc?.id) {
+          targetDocId = existingDoc.id;
+        }
+      }
+
+      if (targetDocId) {
+        const { error: updErr } = await supabase
           .from('documents')
           .update({
             file_url: storagePath,
             storage_path: storagePath,
+            file_name: storedFileName,
             verification_status: 'PENDING',
             rejection_reason: null,
             validity_expiry_date: expiryDate || null,
           })
-          .eq('id', docId);
+          .eq('id', targetDocId);
+        if (updErr) {
+          return { success: false, message: updErr.message || 'Failed to update document record.' };
+        }
       } else {
-        await supabase.from('documents').insert([
+        const { error: insErr } = await supabase.from('documents').insert([
           {
             category: 'DRIVER',
-            document_type: docType,
+            document_type: dbDocType,
             reference_id: driverId,
             file_url: storagePath,
             storage_path: storagePath,
+            file_name: storedFileName,
             verification_status: 'PENDING',
             uploaded_by: driverId,
             validity_expiry_date: expiryDate || null,
+            created_at: now,
           },
         ]);
+        if (insErr) {
+          return { success: false, message: insErr.message || 'Failed to save document record.' };
+        }
       }
 
       // Re-trigger driver status to PENDING for admin review
@@ -773,25 +875,41 @@ export const driverService = {
 
       return {
         success: true,
-        message: 'Document submitted for review. TRUCKS compliance desk will re-verify within 2-4 hours.',
+        fileUrl: storagePath,
+        message: 'Document uploaded and submitted for verification.',
       };
     } catch (e: any) {
-      return { success: false, message: e.message || 'Correction upload failed.' };
+      return { success: false, message: e.message || 'Document upload failed.' };
     }
   },
 
   // ─── 6. Assigned Trips for Authenticated Driver ───────────────────────────
-  async getDriverTrips(driverId: string): Promise<DriverTripItem[]> {
+  async getDriverTrips(driverId: string, mobile?: string): Promise<DriverTripItem[]> {
     try {
-      if (!driverId || !driverId.includes('-')) {
+      let resolvedDriverId = driverId;
+      let resolvedMobile = mobile;
+
+      if (!resolvedMobile) {
+        const session = await authService.getCurrentSession();
+        if (session?.mobile) resolvedMobile = session.mobile;
+      }
+
+      if (resolvedMobile) {
+        const profile = await this.getDriverProfile(driverId, resolvedMobile);
+        if (profile?.id) {
+          resolvedDriverId = profile.id;
+        }
+      }
+
+      if (!resolvedDriverId || !resolvedDriverId.includes('-')) {
         return [];
       }
 
       // 1. Try Backend REST API first
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2000);
-        const apiRes = await fetch(`${getBackendApiUrl()}/driver/trips?driverId=${encodeURIComponent(driverId)}`, {
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
+        const apiRes = await fetch(`${getBackendApiUrl()}/driver/trips?driverId=${encodeURIComponent(resolvedDriverId)}`, {
           headers: await getAuthHeaders(),
           signal: controller.signal,
         }).finally(() => clearTimeout(timeoutId));
@@ -803,7 +921,11 @@ export const driverService = {
               id: t.id,
               tripCode: t.tripCode,
               bookingId: t.bookingId,
-              tripStatus: t.tripStatus || 'ASSIGNED',
+              bookingCode: t.bookingCode,
+              driverId: resolvedDriverId,
+              driverName: t.driver?.fullName,
+              driverMobile: t.driver?.mobile,
+              tripStatus: t.tripStatus || 'LORRY_ASSIGNED',
               origin: (t.origin || '').split(',')[0].trim() || 'Pickup',
               destination: (t.destination || '').split(',')[0].trim() || 'Destination',
               pickupAddress: t.origin,
@@ -817,10 +939,13 @@ export const driverService = {
               material: t.materialType || 'General Cargo',
               capacityMt: Number(t.capacityMt || 0),
               loadingDatetime: t.loadingDatetime,
+              expectedDeliveryDatetime: t.expectedDeliveryDatetime,
               clientName: t.clientName || 'Client Enterprise',
               vendorName: t.transporterName || 'Transporter',
+              vendorPhone: t.vendorPhone || '',
               vehicleNumber: t.vehicle?.registrationNumber || 'N/A',
               vehicleType: t.vehicle?.vehicleType || 'Commercial Vehicle',
+              vehicleModel: t.vehicle?.model || '',
               lrNumber: t.lrNumber || undefined,
               ewaybillNumber: t.ewaybillNumber || undefined,
               startedAt: t.startedAt,
@@ -872,8 +997,8 @@ export const driverService = {
             phone
           )
         `)
-        .eq('driver_id', driverId)
-        .order('started_at', { ascending: false });
+        .eq('driver_id', resolvedDriverId)
+        .order('created_at', { ascending: false });
 
       if (!error && data && data.length > 0) {
         return data.map((t: any) => this.mapTripItem(t));
@@ -999,18 +1124,18 @@ export const driverService = {
       ? t.trip_code
       : (t.trip_number?.startsWith('TRUCKX-TR-')
         ? t.trip_number
-        : formatDisplayId('TR', t.started_at || t.created_at, t.id));
+        : formatDisplayId('TR', t.trip_code || t.id, t.created_at));
 
     const bookingCode = t.bookings?.booking_code?.startsWith('TRUCKX-BK-')
       ? t.bookings.booking_code
       : (t.bookings?.booking_number?.startsWith('TRUCKX-BK-')
         ? t.bookings.booking_number
-        : (t.booking_id ? formatDisplayId('BK', t.bookings?.created_at || t.created_at, t.booking_id) : ''));
+        : (t.booking_id ? formatDisplayId('BK', t.bookings?.booking_code || t.booking_id, t.bookings?.created_at || t.created_at) : ''));
 
     const reqId = t.bookings?.requirements?.id;
     const reqCode = t.bookings?.requirements?.requirement_code?.startsWith('TRUCKX-REQ-')
       ? t.bookings.requirements.requirement_code
-      : (reqId ? formatDisplayId('REQ', t.bookings?.requirements?.created_at || t.created_at, reqId) : '');
+      : (reqId ? formatDisplayId('REQ', t.bookings?.requirements?.requirement_code || reqId, t.bookings?.requirements?.created_at || t.created_at) : '');
 
     return {
       id: t.id,
@@ -1019,7 +1144,10 @@ export const driverService = {
       bookingCode,
       reqId,
       reqCode,
-      tripStatus: t.trip_status || 'ASSIGNED',
+      driverId: t.driver_id || t.drivers?.id,
+      driverName: t.drivers?.full_name || t.drivers?.name || undefined,
+      driverMobile: t.drivers?.mobile || t.drivers?.phone || undefined,
+      tripStatus: t.trip_status || 'LORRY_ASSIGNED',
       origin: originCity,
       destination: destCity,
       pickupAddress: pickup,
@@ -1033,10 +1161,13 @@ export const driverService = {
       material: t.bookings?.requirements?.material_type || 'General Cargo',
       capacityMt: Number(t.bookings?.requirements?.required_capacity_mt) || 0,
       loadingDatetime: t.bookings?.requirements?.loading_datetime,
+      expectedDeliveryDatetime: t.bookings?.requirements?.expected_delivery_datetime || t.bookings?.requirements?.unloading_datetime,
       clientName: t.bookings?.requirements?.client_companies?.company_name || 'Client Enterprise',
       vendorName: t.vendor_companies?.vendor_name || 'Transporter',
+      vendorPhone: t.vendor_companies?.phone || t.vendor_companies?.contact_phone || '',
       vehicleNumber: t.vehicles?.registration_number || 'N/A',
       vehicleType: t.vehicles?.vehicle_type || 'Vehicle',
+      vehicleModel: t.vehicles?.model || t.vehicles?.vehicle_model || '',
       lrNumber: t.lr_number || tripCode,
       ewaybillNumber: t.ewaybill_number || undefined,
       rate: Number(t.vendor_rate) || 0,
@@ -1091,11 +1222,15 @@ export const driverService = {
         .maybeSingle();
 
       if (!error && data) {
-        // Query documents for this trip
-        const { data: docs } = await supabase
-          .from('documents')
-          .select('*')
-          .eq('reference_id', tripId);
+        // Query documents and waypoint events for this trip
+        const [{ data: docs }, { data: waypoints }] = await Promise.all([
+          supabase.from('documents').select('*').eq('reference_id', tripId),
+          supabase
+            .from('trip_waypoint_events')
+            .select('*')
+            .eq('trip_id', tripId)
+            .order('triggered_at', { ascending: true }),
+        ]);
 
         const mapped = this.mapTripItem(data);
         mapped.documents = (docs || []).map((d) => ({
@@ -1106,6 +1241,21 @@ export const driverService = {
           consigneeStampVerified: d.consignee_stamp_verified,
           uploadedAt: d.created_at,
         }));
+        mapped.waypointEvents = (waypoints || []).map((w: any) => ({
+          id: w.id,
+          eventType: w.event_type,
+          notes: w.notes,
+          triggeredAt: w.triggered_at || w.created_at,
+        }));
+        if (mapped.waypointEvents.length > 0) {
+          const latestWp = mapped.waypointEvents[mapped.waypointEvents.length - 1];
+          if (
+            latestWp?.eventType &&
+            getTripStageIndex(latestWp.eventType) >= getTripStageIndex(mapped.tripStatus)
+          ) {
+            mapped.tripStatus = latestWp.eventType;
+          }
+        }
         return mapped;
       }
       return null;
@@ -1215,8 +1365,9 @@ export const driverService = {
   async updateTripMilestone(
     tripId: string,
     bookingId: string,
-    nextStatus: 'AT_LOADING' | 'IN_TRANSIT' | 'AT_UNLOADING' | 'DELIVERED' | 'COMPLETED',
-    notes?: string
+    nextStatus: string,
+    notes?: string,
+    actor?: { userId?: string; userName?: string }
   ): Promise<{ success: boolean; message: string }> {
     try {
       // Strict workflow guard: Delivery completion is NOT permitted without POD
@@ -1230,12 +1381,19 @@ export const driverService = {
         }
       }
 
-      // 1. Try Backend REST Milestone API first
+      // 1. Try Backend REST Milestone API first (handles push notifications, audit logs, and booking sync)
       try {
+        const headers = await getAuthHeaders();
         const res = await fetch(`${getBackendApiUrl()}/trips/${tripId}/milestone`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ newStatus: nextStatus, notes }),
+          headers,
+          body: JSON.stringify({
+            newStatus: nextStatus,
+            notes,
+            updatedBy: actor?.userId,
+            updatedByRole: 'DRIVER',
+            updatedByName: actor?.userName,
+          }),
         });
         const resJson = await res.json();
         if (res.ok && resJson.success) {
@@ -1246,14 +1404,52 @@ export const driverService = {
       } catch {}
 
       // 2. Direct Supabase Fallback
+      const now = new Date().toISOString();
       const updatePayload: any = { trip_status: nextStatus };
-      if (nextStatus === 'COMPLETED') {
-        updatePayload.completed_at = new Date().toISOString();
+      if (nextStatus === 'TRIP_STARTED' || nextStatus === 'IN_TRANSIT') {
+        updatePayload.started_at = now;
+      }
+      if (nextStatus === 'COMPLETED' || nextStatus === 'DELIVERED') {
+        updatePayload.completed_at = now;
       }
 
-      await supabase.from('trips').update(updatePayload).eq('id', tripId);
+      let { error: tripErr } = await supabase.from('trips').update(updatePayload).eq('id', tripId);
+      if (tripErr) {
+        const legacyPayload = { ...updatePayload, trip_status: mapToLegacyDbTripStatus(nextStatus) };
+        const retry = await supabase.from('trips').update(legacyPayload).eq('id', tripId);
+        tripErr = retry.error;
+      }
+      if (tripErr) {
+        return { success: false, message: tripErr.message || 'Unable to update trip status.' };
+      }
 
-      if (nextStatus === 'IN_TRANSIT') {
+      try {
+        await supabase.from('trip_waypoint_events').insert([
+          {
+            trip_id: tripId,
+            event_type: nextStatus,
+            notes: notes ? `${notes} [DRIVER${actor?.userName ? `: ${actor.userName}` : ''}]` : `Stage updated to ${nextStatus} [DRIVER${actor?.userName ? `: ${actor.userName}` : ''}]`,
+            triggered_at: now,
+            created_at: now,
+          },
+        ]);
+      } catch {}
+
+      if (
+        [
+          'STARTED_TOWARDS_PICKUP',
+          'REACHED_PICKUP',
+          'AT_LOADING',
+          'LOADING_STARTED',
+          'LOADING_COMPLETED',
+          'TRIP_STARTED',
+          'IN_TRANSIT',
+          'REACHED_DESTINATION',
+          'AT_UNLOADING',
+          'UNLOADING_STARTED',
+          'UNLOADING_COMPLETED',
+        ].includes(nextStatus)
+      ) {
         await supabase
           .from('bookings')
           .update({ booking_status: 'IN_PROGRESS' })
@@ -1437,56 +1633,9 @@ export const driverService = {
     };
   },
 
-  // ─── 12. Trip History ─────────────────────────────────────────────────────
-  async getDriverTripHistory(driverId: string): Promise<DriverTripItem[]> {
-    try {
-      let query = supabase
-        .from('trips')
-        .select(`
-          *,
-          bookings (
-            id,
-            booking_status,
-            payment_status,
-            requirements (
-              id,
-              pickup_address,
-              destination_address,
-              material_type,
-              required_capacity_mt,
-              loading_datetime,
-              client_companies (
-                company_name
-              )
-            )
-          ),
-          vehicles (
-            id,
-            registration_number,
-            vehicle_type
-          ),
-          vendor_companies:vendor_id (
-            id,
-            vendor_name
-          )
-        `)
-        .eq('trip_status', 'COMPLETED')
-        .order('completed_at', { ascending: false });
-
-      if (driverId && driverId.includes('-')) {
-        query = query.eq('driver_id', driverId);
-      }
-
-      const { data, error } = await query;
-
-      if (!error && data && data.length > 0) {
-        return data.map((t: any) => this.mapTripItem(t));
-      }
-
-      return [];
-    } catch {
-      return [];
-    }
+  // ─── 12. Booking & Trip History (All States from DB) ─────────────────────
+  async getDriverTripHistory(driverId: string, mobile?: string): Promise<DriverTripItem[]> {
+    return this.getDriverTrips(driverId, mobile);
   },
 
   // ─── 13. Map Navigation Native Integration (Zero Paid API Cost) ─────────────
@@ -1497,34 +1646,41 @@ export const driverService = {
       latitude?: number;
       longitude?: number;
       googleMapsUrl?: string;
+      label?: string;
     }
   ) {
-    if (!address && !options?.latitude && !options?.googleMapsUrl) {
-      Alert.alert('Address Missing', 'No destination address specified for navigation.');
+    const cleanAddress = (address || '').trim();
+    const cleanCity = (city || '').trim();
+    const fullAddress = [cleanAddress, cleanCity].filter(Boolean).join(', ');
+    const hasCoords =
+      options?.latitude !== undefined &&
+      options?.longitude !== undefined &&
+      !isNaN(options.latitude) &&
+      !isNaN(options.longitude);
+    const hasValidMapsUrl = Boolean(options?.googleMapsUrl && isValidGoogleMapsUrl(options.googleMapsUrl));
+
+    if (!fullAddress && !hasCoords && !hasValidMapsUrl) {
+      Alert.alert(
+        'Address Missing',
+        `No ${options?.label || 'destination'} address is saved for navigation.`
+      );
       return;
     }
 
-    let url: string;
-    if (options?.googleMapsUrl && isValidGoogleMapsUrl(options.googleMapsUrl)) {
-      url = options.googleMapsUrl;
-    } else {
-      url = buildGoogleMapsDirectionsUrl({
-        latitude: options?.latitude,
-        longitude: options?.longitude,
-        address: `${address || ''}${city ? ', ' + city : ''}`.trim(),
-      });
-    }
+    const url = hasValidMapsUrl
+      ? options!.googleMapsUrl!
+      : buildGoogleMapsDirectionsUrl({
+          latitude: options?.latitude,
+          longitude: options?.longitude,
+          address: fullAddress,
+        });
 
     Linking.canOpenURL(url)
-      .then((supported) => {
-        if (supported) {
-          Linking.openURL(url);
-        } else {
-          Linking.openURL(url);
-        }
-      })
+      .then(() => Linking.openURL(url))
       .catch(() => {
-        Linking.openURL(url);
+        Linking.openURL(url).catch(() => {
+          Alert.alert('Navigation Unavailable', 'Could not open Google Maps or a browser on this device.');
+        });
       });
   },
 

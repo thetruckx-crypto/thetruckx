@@ -656,43 +656,97 @@ export const DriverLicenceAudit: React.FC<DriverLicenceAuditProps> = ({
 
           {/* TAB 2: PROFILE & VENDOR ASSOCIATION */}
           {activeTab === 'details' && (
-            <div className="audit-details-view">
-              <div className="audit-details-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
-                <div className="audit-detail-card">
-                  <span className="detail-card-label">Full Legal Name</span>
-                  <strong className="detail-card-val">{driver.full_name}</strong>
-                </div>
+            <div className="audit-details-view" style={{ width: '100%', minWidth: 0 }}>
+              <div
+                className="audit-details-grid"
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: '12px',
+                }}
+              >
+                {[
+                  { label: 'Full Legal Name', value: driver.full_name || 'N/A' },
+                  { label: 'Mobile Phone Number', value: driver.mobile || driver.phone || 'N/A' },
+                  { label: 'Date of Birth (DOB)', value: dobFormatted },
+                  { label: 'Driving Licence Number', value: driver.licence_number || 'N/A', mono: true },
+                  { label: 'Licence Expiry Date', value: expiryDateFormatted },
+                  { label: 'Registration Submission Date', value: submissionDateFormatted },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="audit-detail-card"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                      padding: '12px 14px',
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '10px',
+                      minWidth: 0,
+                    }}
+                  >
+                    <span
+                      className="detail-card-label"
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        color: '#64748B',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.4px',
+                      }}
+                    >
+                      {item.label}
+                    </span>
+                    <strong
+                      className={`detail-card-val${item.mono ? ' mono' : ''}`}
+                      style={{
+                        fontSize: '13.5px',
+                        fontWeight: 700,
+                        color: '#0F172A',
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      {item.value}
+                    </strong>
+                  </div>
+                ))}
 
-                <div className="audit-detail-card">
-                  <span className="detail-card-label">Mobile Phone Number</span>
-                  <strong className="detail-card-val">{driver.mobile || driver.phone}</strong>
-                </div>
-
-                <div className="audit-detail-card">
-                  <span className="detail-card-label">Date of Birth (DOB)</span>
-                  <strong className="detail-card-val">{dobFormatted}</strong>
-                </div>
-
-                <div className="audit-detail-card">
-                  <span className="detail-card-label">Driving Licence Number</span>
-                  <strong className="detail-card-val mono">{driver.licence_number || 'N/A'}</strong>
-                </div>
-
-                <div className="audit-detail-card">
-                  <span className="detail-card-label">Licence Expiry Date</span>
-                  <strong className="detail-card-val">{expiryDateFormatted}</strong>
-                </div>
-
-                <div className="audit-detail-card">
-                  <span className="detail-card-label">Registration Submission Date</span>
-                  <strong className="detail-card-val">{submissionDateFormatted}</strong>
-                </div>
-
-                <div className="audit-detail-card" style={{ gridColumn: 'span 2' }}>
-                  <span className="detail-card-label">Current Registration Status</span>
-                  <strong className="detail-card-val" style={{
-                    color: driver.status === 'APPROVED' ? '#166534' : driver.status === 'REJECTED' ? '#DC2626' : '#C2410C'
-                  }}>
+                <div
+                  className="audit-detail-card"
+                  style={{
+                    gridColumn: 'span 2',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                    padding: '12px 14px',
+                    background: '#F8FAFC',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '10px',
+                    minWidth: 0,
+                  }}
+                >
+                  <span
+                    className="detail-card-label"
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      color: '#64748B',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.4px',
+                    }}
+                  >
+                    Current Registration Status
+                  </span>
+                  <strong
+                    className="detail-card-val"
+                    style={{
+                      fontSize: '13.5px',
+                      fontWeight: 700,
+                      color: driver.status === 'APPROVED' ? '#166534' : driver.status === 'REJECTED' ? '#DC2626' : '#C2410C',
+                    }}
+                  >
                     {normalizedStatus}
                   </strong>
                 </div>
@@ -704,7 +758,10 @@ export const DriverLicenceAudit: React.FC<DriverLicenceAuditProps> = ({
                 background: '#FFF7ED',
                 border: '1.5px solid #FDBA74',
                 borderRadius: '12px',
-                padding: '16px'
+                padding: '16px',
+                width: '100%',
+                boxSizing: 'border-box',
+                overflow: 'hidden'
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                   <Building2 size={18} color="#F05A22" />
@@ -716,19 +773,24 @@ export const DriverLicenceAudit: React.FC<DriverLicenceAuditProps> = ({
                   Review and update the driver's connected fleet vendor where authorized. Selecting a vendor associates the driver with their commercial dispatch operations.
                 </p>
 
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', width: '100%', minWidth: 0 }}>
                   <select
                     value={selectedVendorId}
                     onChange={(e) => setSelectedVendorId(e.target.value)}
                     style={{
                       flex: 1,
+                      minWidth: 0,
+                      width: '100%',
+                      maxWidth: '100%',
                       height: '40px',
                       borderRadius: '8px',
                       border: '1px solid #CBD5E1',
                       padding: '0 12px',
                       fontSize: '13px',
                       background: '#FFFFFF',
-                      color: '#1E293B'
+                      color: '#1E293B',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis'
                     }}
                   >
                     <option value="">-- Choose Connected Vendor --</option>
@@ -744,6 +806,8 @@ export const DriverLicenceAudit: React.FC<DriverLicenceAuditProps> = ({
                     onClick={handleUpdateVendorAssociation}
                     disabled={isUpdatingVendor || selectedVendorId === driver.primary_vendor_id}
                     style={{
+                      flexShrink: 0,
+                      whiteSpace: 'nowrap',
                       height: '40px',
                       padding: '0 16px',
                       borderRadius: '8px',

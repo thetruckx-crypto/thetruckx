@@ -21,6 +21,7 @@ import {
   Package,
 } from 'lucide-react-native';
 import { vendorService } from '../../../services/vendorService';
+import { supabase } from '../../../supabase';
 import { VendorBottomNavBar, VendorNavTab } from '../../../components/VendorBottomNavBar';
 
 interface VendorTripManagementScreenProps {
@@ -55,6 +56,20 @@ export const VendorTripManagementScreen: React.FC<VendorTripManagementScreenProp
 
   useEffect(() => {
     loadTrips();
+
+    const channel = supabase
+      .channel(`vendor_trips_live_sync_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => loadTrips())
+      .subscribe();
+
+    const pollTimer = setInterval(() => {
+      loadTrips();
+    }, 12000);
+
+    return () => {
+      supabase.removeChannel(channel);
+      clearInterval(pollTimer);
+    };
   }, [loadTrips]);
 
   const onRefresh = () => {
@@ -62,12 +77,24 @@ export const VendorTripManagementScreen: React.FC<VendorTripManagementScreenProp
     loadTrips();
   };
 
+  const isCompletedStatus = (status?: string) =>
+    status === 'COMPLETED' || status === 'DELIVERED';
+  const isTerminalInactive = (status?: string) =>
+    status === 'COMPLETED' ||
+    status === 'DELIVERED' ||
+    status === 'CANCELLED' ||
+    status === 'DRIVER_REJECTED' ||
+    status === 'REJECTED';
+
+  const activeCount = trips.filter((t) => !isTerminalInactive(t.tripStatus)).length;
+  const completedCount = trips.filter((t) => isCompletedStatus(t.tripStatus)).length;
+
   const filteredTrips = trips.filter((t) => {
     if (activeFilter === 'ACTIVE') {
-      return t.tripStatus !== 'COMPLETED' && t.tripStatus !== 'CANCELLED';
+      return !isTerminalInactive(t.tripStatus);
     }
     if (activeFilter === 'COMPLETED') {
-      return t.tripStatus === 'COMPLETED' || t.tripStatus === 'DELIVERED';
+      return isCompletedStatus(t.tripStatus);
     }
     return true;
   });
@@ -120,7 +147,7 @@ export const VendorTripManagementScreen: React.FC<VendorTripManagementScreenProp
               onPress={() => setActiveFilter('ACTIVE')}
             >
               <Text style={[styles.filterText, activeFilter === 'ACTIVE' && styles.filterTextActive]}>
-                Active In-Transit
+                Active In-Transit ({activeCount})
               </Text>
             </TouchableOpacity>
 
@@ -129,7 +156,7 @@ export const VendorTripManagementScreen: React.FC<VendorTripManagementScreenProp
               onPress={() => setActiveFilter('COMPLETED')}
             >
               <Text style={[styles.filterText, activeFilter === 'COMPLETED' && styles.filterTextActive]}>
-                Completed
+                Completed ({completedCount})
               </Text>
             </TouchableOpacity>
           </View>

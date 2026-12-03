@@ -37,6 +37,8 @@ import {
   MoreVertical,
   Activity,
   Layers,
+  Upload,
+  FileText,
 } from 'lucide-react';
 import { supabase, ensureAdminSession } from '../../utils/supabase';
 import { DriverLicenceAudit } from './DriverLicenceAudit';
@@ -90,9 +92,22 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
   // Core Data State
   const [drivers, setDrivers] = useState<any[]>([]);
   const [vendors, setVendors] = useState<any[]>([]);
+  const [vendorUsersMap, setVendorUsersMap] = useState<Map<string, any>>(new Map());
+  const [driverDocsMap, setDriverDocsMap] = useState<Map<string, any[]>>(new Map());
   const [vehicles, setVehicles] = useState<any[]>([]);
   const [trips, setTrips] = useState<any[]>([]);
   const [vendorVehicleLinks, setVendorVehicleLinks] = useState<any[]>([]);
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [updatingDocsDriver, setUpdatingDocsDriver] = useState<any | null>(null);
+  const [docUploadFiles, setDocUploadFiles] = useState<{
+    dlFront: File | null;
+    aadhaarFront: File | null;
+    addressProof: File | null;
+    medicalCert: File | null;
+  }>({ dlFront: null, aadhaarFront: null, addressProof: null, medicalCert: null });
+  const [docUploadLoading, setDocUploadLoading] = useState(false);
+  const [cardRejectingDriver, setCardRejectingDriver] = useState<any | null>(null);
+  const [rejectReasonInput, setRejectReasonInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -106,7 +121,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
   const [vendorFilter, setVendorFilter] = useState('all');
   const [vehicleAssignmentFilter, setVehicleAssignmentFilter] = useState<'all' | 'assigned' | 'unassigned'>('all');
   const [transportStatusFilter, setTransportStatusFilter] = useState('all');
-  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'expired'>('pending');
+  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'expired'>('all');
 
   // Sorting
   const [sortField, setSortField] = useState<string>('createdAt');
@@ -304,21 +319,26 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
   };
 
   // ─── Data Loading ──────────────────────────────────────────────────────────
-  const loadData = useCallback(async (isRefresh = false) => {
+  const hasLoadedOnceRef = React.useRef(false);
+  const isFetchingRef = React.useRef(false);
+
+  const loadData = useCallback(async (isRefresh = false, silent = false) => {
+    if (isFetchingRef.current && silent) return;
+    isFetchingRef.current = true;
     if (isRefresh) setRefreshing(true);
-    else setLoading(true);
+    else if (!silent && !hasLoadedOnceRef.current) setLoading(true);
 
     try {
       await ensureAdminSession();
 
-      const [driversRes, vendorsRes, tripsRes, vehiclesRes, linksRes] = await Promise.all([
+      const [driversRes, vendorsRes, tripsRes, vehiclesRes, linksRes, vendorUsersRes, docsRes] = await Promise.all([
         supabase
           .from('drivers')
-          .select('*, vendor_companies:primary_vendor_id(id, vendor_name, vendor_code)')
+          .select('*')
           .order('created_at', { ascending: false }),
         supabase
           .from('vendor_companies')
-          .select('id, vendor_name, vendor_code, status, address')
+          .select('*')
           .order('vendor_name', { ascending: true }),
         supabase
           .from('trips')
@@ -330,6 +350,13 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
         supabase
           .from('vendor_vehicle_links')
           .select('vendor_id, vehicle_id'),
+        supabase
+          .from('vendor_users')
+          .select('vendor_id, full_name, mobile'),
+        supabase
+          .from('documents')
+          .select('id, reference_id, document_type, verification_status, file_url, updated_at, created_at')
+          .order('updated_at', { ascending: false }),
       ]);
 
       const rawDrivers = driversRes.data || [];
@@ -378,6 +405,23 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
       setVehicles(vehiclesRes.data || []);
       setVendorVehicleLinks(linksRes.data || []);
 
+      const vuMap = new Map<string, any>();
+      (vendorUsersRes.data || []).forEach((u: any) => {
+        if (u.vendor_id && !vuMap.has(u.vendor_id)) {
+          vuMap.set(u.vendor_id, u);
+        }
+      });
+      setVendorUsersMap(vuMap);
+
+      const dMap = new Map<string, any[]>();
+      (docsRes.data || []).forEach((doc: any) => {
+        if (!doc.reference_id) return;
+        const arr = dMap.get(doc.reference_id) || [];
+        arr.push(doc);
+        dMap.set(doc.reference_id, arr);
+      });
+      setDriverDocsMap(dMap);
+
       if (isRefresh) {
         showToast('✅ Driver verification queue updated');
       }
@@ -395,13 +439,15 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
         setDrivers([]);
       }
     } finally {
+      hasLoadedOnceRef.current = true;
+      isFetchingRef.current = false;
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    loadData();
+    loadData(false, false);
 
     // Realtime PostgreSQL change subscriptions
     const channel = supabase
@@ -411,7 +457,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
         { event: '*', schema: 'public', table: 'drivers' },
         (payload) => {
           console.log('[DriverQueue Realtime] drivers change detected:', payload.eventType);
-          loadData();
+          loadData(false, true);
         }
       )
       .on(
@@ -419,7 +465,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
         { event: '*', schema: 'public', table: 'trips' },
         (payload) => {
           console.log('[DriverQueue Realtime] trips change detected:', payload.eventType);
-          loadData();
+          loadData(false, true);
         }
       )
       .on(
@@ -427,7 +473,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
         { event: '*', schema: 'public', table: 'documents' },
         (payload) => {
           console.log('[DriverQueue Realtime] documents change detected:', payload.eventType);
-          loadData();
+          loadData(false, true);
         }
       )
       .subscribe((status) => {
@@ -435,7 +481,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
       });
 
     const pollInterval = setInterval(() => {
-      loadData();
+      loadData(false, true);
     }, 12000);
 
     return () => {
@@ -463,27 +509,27 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
 
   const getVendorInfo = useCallback(
     (driver: any) => {
-      if (driver?.vendor_companies?.vendor_name) {
+      const vId = driver?.primary_vendor_id || driver?.vendor_companies?.id;
+      const vUser = vId ? vendorUsersMap.get(vId) : null;
+      const foundVendor = vId ? vendors.find((v) => v.id === vId) : null;
+      const comp = driver?.vendor_companies || foundVendor || null;
+
+      if (comp?.vendor_name) {
         return {
-          name: driver.vendor_companies.vendor_name,
-          code: driver.vendor_companies.vendor_code || (driver.primary_vendor_id ? `VD-${driver.primary_vendor_id.slice(0, 6).toUpperCase()}` : '—'),
-          details: driver.vendor_companies,
+          name: comp.vendor_name,
+          code: comp.vendor_code || (vId ? `VD-${vId.slice(0, 6).toUpperCase()}` : '—'),
+          contactPerson: vUser?.full_name || comp.contact_person || '',
+          contactPhone: vUser?.mobile || comp.phone || comp.contact_phone || '',
+          details: comp,
           isAssigned: true,
         };
       }
       if (driver?.primary_vendor_id) {
-        const found = vendors.find((v) => v.id === driver.primary_vendor_id);
-        if (found) {
-          return {
-            name: found.vendor_name,
-            code: found.vendor_code || `VD-${found.id.slice(0, 6).toUpperCase()}`,
-            details: found,
-            isAssigned: true,
-          };
-        }
         return {
           name: 'Verified Transporter',
           code: `VD-${driver.primary_vendor_id.slice(0, 6).toUpperCase()}`,
+          contactPerson: vUser?.full_name || '',
+          contactPhone: vUser?.mobile || '',
           details: null,
           isAssigned: true,
         };
@@ -491,11 +537,72 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
       return {
         name: 'Not Assigned',
         code: '—',
+        contactPerson: '',
+        contactPhone: '',
         details: null,
         isAssigned: false,
       };
     },
-    [vendors]
+    [vendors, vendorUsersMap]
+  );
+
+  const getDriverDocChecklist = useCallback(
+    (driver: any) => {
+      const docs = driverDocsMap.get(driver.id) || [];
+      const findDoc = (types: string[]) =>
+        docs.find((d) => types.includes(String(d.document_type || '').toUpperCase()));
+
+      const resolveStatus = (doc: any, fallbackVerified: boolean) => {
+        if (!doc) {
+          return fallbackVerified ? 'Verified' : 'Missing';
+        }
+        const s = String(doc.verification_status || '').toUpperCase();
+        if (s === 'APPROVED' || s === 'VERIFIED') return 'Verified';
+        if (s === 'REJECTED' || s === 'REPLACEMENT_REQUESTED') return 'Rejected';
+        return 'Pending';
+      };
+
+      const isDriverApproved = String(driver.verification_status || driver.status || '').toUpperCase() === 'APPROVED';
+
+      // 1. Driving Licence
+      const dlDoc = findDoc(['DL', 'DL_FRONT', 'DL_BACK', 'DRIVING_LICENCE', 'LICENCE']);
+      const dlExpiry = driver.licence_expiry_date ? new Date(driver.licence_expiry_date) : null;
+      const isDlExpired = dlExpiry ? dlExpiry < new Date() : false;
+      const dlStatusLabel = isDlExpired
+        ? 'Expired'
+        : dlExpiry
+          ? `Valid till: ${dlExpiry.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`
+          : resolveStatus(dlDoc, Boolean(driver.licence_number && isDriverApproved));
+      const dlState = isDlExpired
+        ? 'expired'
+        : dlDoc
+          ? (resolveStatus(dlDoc, isDriverApproved) === 'Verified' ? 'verified' : resolveStatus(dlDoc, isDriverApproved) === 'Rejected' ? 'rejected' : 'pending')
+          : driver.licence_number && isDriverApproved
+            ? 'verified'
+            : driver.licence_number
+              ? 'pending'
+              : 'missing';
+
+      // 2. ID Proof (Aadhaar)
+      const idDoc = findDoc(['AADHAAR', 'AADHAAR_FRONT', 'AADHAAR_BACK', 'ID_PROOF', 'PAN']);
+      const idLabel = resolveStatus(idDoc, Boolean(driver.aadhaar_number && isDriverApproved));
+
+      // 3. Address Proof
+      const addrDoc = findDoc(['ADDRESS_PROOF', 'AADHAAR_BACK', 'PASSPORT', 'VOTER_ID']);
+      const addrLabel = resolveStatus(addrDoc, Boolean(driver.address && isDriverApproved));
+
+      // 4. Medical Certificate
+      const medDoc = findDoc(['MEDICAL_CERTIFICATE', 'MEDICAL_CERT', 'MEDICAL']);
+      const medLabel = resolveStatus(medDoc, isDriverApproved);
+
+      return [
+        { key: 'dl', label: 'Driving Licence', value: dlStatusLabel, state: dlState },
+        { key: 'id', label: 'ID Proof (Aadhaar)', value: idLabel, state: idLabel.toLowerCase() },
+        { key: 'addr', label: 'Address Proof', value: addrLabel, state: addrLabel.toLowerCase() },
+        { key: 'med', label: 'Medical Certificate', value: medLabel, state: medLabel.toLowerCase() },
+      ];
+    },
+    [driverDocsMap]
   );
 
   const getDriverVehicleAssignment = useCallback(
@@ -515,9 +622,15 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
         const veh = latest.vehicle || vehicles.find((v) => v.id === latest.vehicle_id);
         return { vehicle: veh, trip: latest, isActive: false };
       }
+      // Fallback to driver's assigned_vehicle_id from vendor registration
+      const drv = drivers.find((d) => d.id === driverId);
+      if (drv?.assigned_vehicle_id) {
+        const veh = vehicles.find((v) => v.id === drv.assigned_vehicle_id) || null;
+        if (veh) return { vehicle: veh, trip: null, isActive: false };
+      }
       return { vehicle: null, trip: null, isActive: false };
     },
-    [trips, vehicles]
+    [trips, vehicles, drivers]
   );
 
   const getDriverTransportStatus = useCallback((driver: any, activeTrip: any) => {
@@ -580,20 +693,21 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
     return { label: 'Valid', color: 'green', status: 'VALID' };
   };
 
+  // Canonical effective verification status so a driver never appears in both Pending and Verified
+  const getEffectiveDriverStatus = useCallback((d: any): 'APPROVED' | 'REJECTED' | 'PENDING' => {
+    const rawS = String(d?.status || '').toUpperCase();
+    const rawV = String(d?.verification_status || '').toUpperCase();
+    if (rawS === 'REJECTED' || rawV === 'REJECTED') return 'REJECTED';
+    if (rawS === 'APPROVED' || rawV === 'APPROVED') return 'APPROVED';
+    return 'PENDING';
+  }, []);
+
   // ─── KPI Calculations ──────────────────────────────────────────────────────
   const kpis = useMemo(() => {
     const total = drivers.length;
-    const pending = drivers.filter(
-      (d) =>
-        d.status === 'PENDING' ||
-        d.status === 'PENDING_APPROVAL' ||
-        d.status === 'SUBMITTED' ||
-        d.status === 'UNDER_REVIEW' ||
-        d.verification_status === 'PENDING' ||
-        (d.status === 'INACTIVE' && d.verification_status !== 'APPROVED' && d.verification_status !== 'REJECTED')
-    ).length;
-    const approved = drivers.filter((d) => d.status === 'APPROVED' || d.verification_status === 'APPROVED').length;
-    const rejected = drivers.filter((d) => d.status === 'REJECTED' || d.verification_status === 'REJECTED').length;
+    const pending = drivers.filter((d) => getEffectiveDriverStatus(d) === 'PENDING').length;
+    const approved = drivers.filter((d) => getEffectiveDriverStatus(d) === 'APPROVED').length;
+    const rejected = drivers.filter((d) => getEffectiveDriverStatus(d) === 'REJECTED').length;
 
     const today = new Date();
     const expired = drivers.filter((d) => {
@@ -603,7 +717,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
     }).length;
 
     return { total, pending, approved, rejected, expired };
-  }, [drivers]);
+  }, [drivers, getEffectiveDriverStatus]);
 
   // ─── Workflow Progress Counts ──────────────────────────────────────────────
   const workflowStats = useMemo(() => {
@@ -615,7 +729,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
       const assignment = getDriverVehicleAssignment(d.id);
       if (assignment.vehicle) assignedVehCount++;
       const tStatus = getDriverTransportStatus(d, assignment.trip);
-      if ((d.status === 'APPROVED' || d.verification_status === 'APPROVED') && tStatus.key === 'AVAILABLE') readyTransportCount++;
+      if (getEffectiveDriverStatus(d) === 'APPROVED' && tStatus.key === 'AVAILABLE') readyTransportCount++;
     });
 
     return {
@@ -623,24 +737,16 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
       assignedVehCount,
       readyTransportCount,
     };
-  }, [drivers, getDriverVehicleAssignment, getDriverTransportStatus]);
+  }, [drivers, getDriverVehicleAssignment, getDriverTransportStatus, getEffectiveDriverStatus]);
 
   // ─── Filtering & Search ────────────────────────────────────────────────────
   const filteredDrivers = useMemo(() => {
     return drivers.filter((d) => {
+      const effStatus = getEffectiveDriverStatus(d);
       // 1. Status Tab Filter
-      if (activeTab === 'pending') {
-        const isPending =
-          d.status === 'PENDING' ||
-          d.status === 'PENDING_APPROVAL' ||
-          d.status === 'SUBMITTED' ||
-          d.status === 'UNDER_REVIEW' ||
-          d.verification_status === 'PENDING' ||
-          (d.status === 'INACTIVE' && d.verification_status !== 'APPROVED' && d.verification_status !== 'REJECTED');
-        if (!isPending) return false;
-      }
-      if (activeTab === 'approved' && d.status !== 'APPROVED' && d.verification_status !== 'APPROVED') return false;
-      if (activeTab === 'rejected' && d.status !== 'REJECTED' && d.verification_status !== 'REJECTED') return false;
+      if (activeTab === 'pending' && effStatus !== 'PENDING') return false;
+      if (activeTab === 'approved' && effStatus !== 'APPROVED') return false;
+      if (activeTab === 'rejected' && effStatus !== 'REJECTED') return false;
       if (activeTab === 'expired') {
         const today = new Date();
         const expiry = d.licence_expiry_date ? new Date(d.licence_expiry_date) : null;
@@ -649,20 +755,16 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
 
       // 2. Status Dropdown Filter
       if (statusFilter !== 'all') {
-        if (statusFilter === 'pending') {
-          const isPending =
-            d.status === 'PENDING' ||
-            d.status === 'PENDING_APPROVAL' ||
-            d.status === 'SUBMITTED' ||
-            d.status === 'UNDER_REVIEW' ||
-            d.verification_status === 'PENDING' ||
-            (d.status === 'INACTIVE' && d.verification_status !== 'APPROVED' && d.verification_status !== 'REJECTED');
-          if (!isPending) return false;
-        } else if (statusFilter === 'approved') {
-          if (d.status !== 'APPROVED' && d.verification_status !== 'APPROVED') return false;
-        } else if (statusFilter === 'rejected') {
-          if (d.status !== 'REJECTED' && d.verification_status !== 'REJECTED') return false;
-        } else if (d.status !== statusFilter.toUpperCase() && d.verification_status !== statusFilter.toUpperCase()) {
+        if (statusFilter === 'pending' && effStatus !== 'PENDING') return false;
+        else if (statusFilter === 'approved' && effStatus !== 'APPROVED') return false;
+        else if (statusFilter === 'rejected' && effStatus !== 'REJECTED') return false;
+        else if (
+          statusFilter !== 'pending' &&
+          statusFilter !== 'approved' &&
+          statusFilter !== 'rejected' &&
+          d.status !== statusFilter.toUpperCase() &&
+          d.verification_status !== statusFilter.toUpperCase()
+        ) {
           return false;
         }
       }
@@ -991,7 +1093,6 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
           .from('trips')
           .update({
             vehicle_id: selectedVehicleToAssign,
-            updated_at: new Date().toISOString(),
           })
           .eq('id', currentAssign.trip.id);
         if (updErr) throw updErr;
@@ -1006,6 +1107,33 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
           },
         ]);
         if (insErr) throw insErr;
+      }
+
+      // Notify assigned driver via FCM push & in-app notification (non-blocking)
+      try {
+        const assignedVeh = vehicles.find((v) => v.id === selectedVehicleToAssign);
+        const vehReg = assignedVeh?.registration_number || '';
+        await apiFetch('/notifications/send-push', {
+          method: 'POST',
+          body: JSON.stringify({
+            userId: assigningVehicleDriver.id,
+            role: 'DRIVER',
+            title: 'Vehicle Assigned!',
+            body: `You have been assigned${vehReg ? ` vehicle ${vehReg}` : ' a fleet vehicle'}. Open your Driver App to view details.`,
+            notificationType: 'TRIP_ASSIGNED',
+            category: 'trips',
+            entityType: 'TRIP',
+            entityId: currentAssign.trip?.id || assigningVehicleDriver.id,
+            deepLink: 'DRIVER_TRIP_DETAILS',
+            data: {
+              driverId: assigningVehicleDriver.id,
+              vehicleId: selectedVehicleToAssign,
+              tripId: currentAssign.trip?.id || null,
+            },
+          }),
+        });
+      } catch {
+        // Non-blocking notification dispatch
       }
 
       showToast(`✅ Vehicle assigned to ${assigningVehicleDriver.full_name}!`);
@@ -1331,18 +1459,55 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
         </div>
       )}
 
-      {/* 1. Header Banner matching Client Management */}
-      <div className="client-header-hero">
-        <div className="client-header-text">
-          <div className="page-breadcrumb">
-            <span className="breadcrumb-link">Drivers</span>
-            <span className="breadcrumb-sep">›</span>
-            <span className="breadcrumb-current">Driver Verification Queue</span>
+      {/* Breadcrumb */}
+      <div className="page-breadcrumb" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#64748B', marginBottom: 10, fontWeight: 500 }}>
+        <span className="breadcrumb-link">Drivers</span>
+        <span className="breadcrumb-sep">›</span>
+        <span className="breadcrumb-current" style={{ color: '#0F172A', fontWeight: 600 }}>Driver Verification Queue</span>
+      </div>
+
+      {/* 1. Header Banner matching Reference Design */}
+      <div
+        className="client-header-hero directory-hero-banner"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 16,
+          background: 'linear-gradient(135deg, #FFFDFB 0%, #FFF7F0 55%, #FFECE0 100%)',
+          border: '1px solid #F3E5D8',
+          borderRadius: 16,
+          padding: '20px 24px',
+          marginBottom: 16,
+          boxShadow: '0 2px 10px rgba(15, 23, 42, 0.04)',
+        }}
+      >
+        <div className="client-header-text" style={{ display: 'flex', alignItems: 'center', gap: 14, flex: '1 1 360px' }}>
+          <div
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 12,
+              background: '#FFF1E8',
+              border: '1px solid #FED7AA',
+              color: '#F05A22',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <Users size={22} />
           </div>
-          <h1 className="page-title">Driver Verification Queue</h1>
-          <p className="page-subtitle">
-            Review commercial driver identity documents, driving licences, transporter fleet assignments, and compliance statuses.
-          </p>
+          <div>
+            <h1 className="page-title" style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0F172A', letterSpacing: '-0.02em' }}>
+              Driver Verification Queue
+            </h1>
+            <p className="page-subtitle" style={{ margin: '4px 0 0', fontSize: 13, color: '#64748B' }}>
+              Review and verify driver identity, documents, licence and vehicle assignment.
+            </p>
+          </div>
         </div>
 
         <div className="client-mgmt-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -1351,10 +1516,24 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             className="btn-header-primary-orange"
             onClick={() => setIsCreateModalOpen(true)}
             title="Create driver account"
-            style={{ height: 40, padding: '0 20px', fontWeight: 700, boxShadow: '0 2px 8px rgba(240, 90, 34, 0.25)' }}
+            style={{
+              height: 40,
+              padding: '0 18px',
+              borderRadius: 10,
+              background: '#F05A22',
+              color: '#FFFFFF',
+              border: 'none',
+              fontWeight: 700,
+              fontSize: 13,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(240, 90, 34, 0.25)',
+            }}
           >
             <Plus size={16} strokeWidth={2.5} />
-            <span>+ Create Driver Account</span>
+            <span>Create Driver Account</span>
           </button>
 
           <button
@@ -1362,7 +1541,20 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             onClick={handleExportCSV}
             title="Export drivers to CSV"
             id="btn-export-drivers"
-            style={{ height: 40 }}
+            style={{
+              height: 40,
+              padding: '0 14px',
+              borderRadius: 10,
+              background: '#FFFFFF',
+              color: '#0F172A',
+              border: '1px solid #E2E8F0',
+              fontWeight: 600,
+              fontSize: 13,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              cursor: 'pointer',
+            }}
           >
             <Download size={15} />
             <span>Export</span>
@@ -1374,16 +1566,39 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             disabled={loading || refreshing}
             title="Refresh driver verification queue"
             id="btn-refresh-drivers"
-            style={{ height: 40 }}
+            style={{
+              height: 40,
+              padding: '0 14px',
+              borderRadius: 10,
+              background: '#FFFFFF',
+              color: '#0F172A',
+              border: '1px solid #E2E8F0',
+              fontWeight: 600,
+              fontSize: 13,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              cursor: 'pointer',
+            }}
           >
             <RefreshCw size={15} className={loading || refreshing ? 'animate-spin' : ''} />
-            <span>Refresh Queue</span>
+            <span>Refresh</span>
           </button>
         </div>
       </div>
 
       {/* 2. 5 Summary KPI Cards (Connected to Real DB Counts) */}
-      <div className="client-kpi-bar" role="region" aria-label="Driver statistics summary">
+      <div
+        className="client-kpi-bar driver-kpi-bar"
+        role="region"
+        aria-label="Driver statistics summary"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+          gap: 14,
+          width: '100%',
+        }}
+      >
         {/* Total Drivers */}
         <div
           className={`kpi-stat-card ${activeTab === 'all' ? 'card-highlighted' : ''}`}
@@ -1688,13 +1903,27 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
       )}
 
       {/* 5. Filters Bar Card matching Reference Design */}
-      <div className="filters-bar-card">
+      <div
+        className="filters-bar-card"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          flexWrap: 'wrap',
+          background: '#FFFFFF',
+          border: '1px solid #E2E8F0',
+          borderRadius: 12,
+          padding: '12px 14px',
+          marginBottom: 16,
+          boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)',
+        }}
+      >
         {/* Search */}
-        <div className="search-input-wrap">
+        <div className="search-input-wrap" style={{ flex: '1 1 280px', minWidth: 220 }}>
           <Search size={15} className="search-icon-abs" />
           <input
             type="text"
-            placeholder="Search by driver name, mobile, licence, vendor, vehicle..."
+            placeholder="Search by Driver Name, Mobile, Licence No., Vendor, Vehicle..."
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
@@ -1743,7 +1972,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
           className="filter-select"
           aria-label="Filter by Vendor"
         >
-          <option value="all">All Transporters / Vendors</option>
+          <option value="all">All Vendors</option>
           {vendors.map((v) => (
             <option key={v.id} value={v.id}>
               {v.vendor_name} {v.vendor_code ? `(${v.vendor_code})` : ''}
@@ -1766,7 +1995,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
           <option value="unassigned">Unassigned / No Vehicle</option>
         </select>
 
-        {/* Transport Status Dropdown */}
+        {/* Transport Status Dropdown (compact) */}
         <select
           value={transportStatusFilter}
           onChange={(e) => {
@@ -1775,6 +2004,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
           }}
           className="filter-select"
           aria-label="Filter by Transport Status"
+          style={{ display: 'none' }}
         >
           <option value="all">All Transport Statuses</option>
           <option value="AVAILABLE">Available for Transport</option>
@@ -1786,13 +2016,18 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
         </select>
 
         {/* Reset */}
-        <button className="btn-filter-reset" onClick={handleResetFilters} title="Reset filters">
+        <button className="btn-filter-reset" onClick={handleResetFilters} title="Reset filters" style={{ height: 38, borderRadius: 8 }}>
           <RotateCcw size={14} />
-          <span>Reset Filters</span>
+          <span>Reset</span>
         </button>
 
         {/* Search button */}
-        <button className="btn-filter-search" onClick={() => setCurrentPage(1)} title="Execute search">
+        <button
+          className="btn-filter-search"
+          onClick={() => setCurrentPage(1)}
+          title="Execute search"
+          style={{ height: 38, borderRadius: 8, background: '#F05A22', color: '#FFFFFF', border: 'none', padding: '0 16px', fontWeight: 700 }}
+        >
           <Search size={14} />
           <span>Search</span>
         </button>
@@ -1855,13 +2090,67 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
       )}
 
       {/* 6. Sub-bar: Status Tabs & Column Preferences */}
-      <div className="table-sub-bar" style={{ alignItems: 'center', gap: 12 }}>
-        <div className="status-tabs-list" role="tablist">
+      <div
+        className="table-sub-bar"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 12,
+          background: '#FFFFFF',
+          border: '1px solid #E2E8F0',
+          borderRadius: 12,
+          padding: '12px 16px',
+          marginBottom: 14,
+        }}
+      >
+        <div
+          className="status-tabs-list"
+          role="tablist"
+          style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}
+        >
+          <button
+            role="tab"
+            aria-selected={activeTab === 'all'}
+            className={`status-tab-btn ${activeTab === 'all' ? 'active-tab' : ''}`}
+            style={{
+              height: 36,
+              padding: '0 14px',
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              whiteSpace: 'nowrap',
+              display: 'inline-flex',
+              alignItems: 'center',
+              ...(activeTab === 'all'
+                ? { background: '#F05A22', color: '#FFFFFF', borderColor: '#F05A22' }
+                : {}),
+            }}
+            onClick={() => {
+              setActiveTab('all');
+              setCurrentPage(1);
+            }}
+          >
+            All Drivers ({kpis.total})
+          </button>
           <button
             role="tab"
             aria-selected={activeTab === 'pending'}
             className={`status-tab-btn ${activeTab === 'pending' ? 'active-tab' : ''}`}
-            style={activeTab === 'pending' ? { background: '#D97706', color: '#FFFFFF', borderColor: '#D97706' } : undefined}
+            style={{
+              height: 36,
+              padding: '0 14px',
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              whiteSpace: 'nowrap',
+              display: 'inline-flex',
+              alignItems: 'center',
+              ...(activeTab === 'pending'
+                ? { background: '#D97706', color: '#FFFFFF', borderColor: '#D97706' }
+                : {}),
+            }}
             onClick={() => {
               setActiveTab('pending');
               setCurrentPage(1);
@@ -1873,7 +2162,19 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             role="tab"
             aria-selected={activeTab === 'approved'}
             className={`status-tab-btn ${activeTab === 'approved' ? 'active-tab' : ''}`}
-            style={activeTab === 'approved' ? { background: '#059669', color: '#FFFFFF', borderColor: '#059669' } : undefined}
+            style={{
+              height: 36,
+              padding: '0 14px',
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              whiteSpace: 'nowrap',
+              display: 'inline-flex',
+              alignItems: 'center',
+              ...(activeTab === 'approved'
+                ? { background: '#059669', color: '#FFFFFF', borderColor: '#059669' }
+                : {}),
+            }}
             onClick={() => {
               setActiveTab('approved');
               setCurrentPage(1);
@@ -1885,7 +2186,19 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             role="tab"
             aria-selected={activeTab === 'rejected'}
             className={`status-tab-btn ${activeTab === 'rejected' ? 'active-tab' : ''}`}
-            style={activeTab === 'rejected' ? { background: '#DC2626', color: '#FFFFFF', borderColor: '#DC2626' } : undefined}
+            style={{
+              height: 36,
+              padding: '0 14px',
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              whiteSpace: 'nowrap',
+              display: 'inline-flex',
+              alignItems: 'center',
+              ...(activeTab === 'rejected'
+                ? { background: '#DC2626', color: '#FFFFFF', borderColor: '#DC2626' }
+                : {}),
+            }}
             onClick={() => {
               setActiveTab('rejected');
               setCurrentPage(1);
@@ -1897,7 +2210,19 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             role="tab"
             aria-selected={activeTab === 'expired'}
             className={`status-tab-btn ${activeTab === 'expired' ? 'active-tab' : ''}`}
-            style={activeTab === 'expired' ? { background: '#EA580C', color: '#FFFFFF', borderColor: '#EA580C' } : undefined}
+            style={{
+              height: 36,
+              padding: '0 14px',
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              whiteSpace: 'nowrap',
+              display: 'inline-flex',
+              alignItems: 'center',
+              ...(activeTab === 'expired'
+                ? { background: '#EA580C', color: '#FFFFFF', borderColor: '#EA580C' }
+                : {}),
+            }}
             onClick={() => {
               setActiveTab('expired');
               setCurrentPage(1);
@@ -1905,24 +2230,57 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
           >
             Expired Licence ({kpis.expired})
           </button>
-          <button
-            role="tab"
-            aria-selected={activeTab === 'all'}
-            className={`status-tab-btn ${activeTab === 'all' ? 'active-tab' : ''}`}
-            style={activeTab === 'all' ? { background: '#F05A22', color: '#FFFFFF', borderColor: '#F05A22' } : undefined}
-            onClick={() => {
-              setActiveTab('all');
-              setCurrentPage(1);
-            }}
-          >
-            All Drivers ({kpis.total})
-          </button>
         </div>
 
         <div className="table-actions-group" style={{ display: 'flex', alignItems: 'center', gap: 10, position: 'relative' }}>
-          <span style={{ fontSize: 12, fontWeight: 700, color: '#64748B' }}>
+          <span style={{ fontSize: 12.5, fontWeight: 700, color: '#64748B', whiteSpace: 'nowrap' }}>
             Total: <strong style={{ color: '#0F172A' }}>{sortedDrivers.length}</strong>
           </span>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              background: '#F1F5F9',
+              padding: 3,
+              borderRadius: 8,
+              border: '1px solid #E2E8F0',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('cards')}
+              style={{
+                padding: '4px 10px',
+                borderRadius: 6,
+                border: 'none',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: viewMode === 'cards' ? '#FFFFFF' : 'transparent',
+                color: viewMode === 'cards' ? '#F05A22' : '#64748B',
+                boxShadow: viewMode === 'cards' ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+              }}
+            >
+              Cards
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              style={{
+                padding: '4px 10px',
+                borderRadius: 6,
+                border: 'none',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: viewMode === 'table' ? '#FFFFFF' : 'transparent',
+                color: viewMode === 'table' ? '#F05A22' : '#64748B',
+                boxShadow: viewMode === 'table' ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+              }}
+            >
+              Table
+            </button>
+          </div>
 
           {/* Column Visibility Menu */}
           <div style={{ position: 'relative' }}>
@@ -1988,9 +2346,522 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
         </div>
       </div>
 
+      {/* 7. Driver Verification Cards (Default) & Table View */}
+      {viewMode === 'cards' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 16 }}>
+          {loading ? (
+            <div
+              style={{
+                background: '#FFFFFF',
+                border: '1px solid #E2E8F0',
+                borderRadius: 16,
+                padding: 40,
+                textAlign: 'center',
+                color: '#64748B',
+                fontSize: 14,
+              }}
+            >
+              <RefreshCw size={24} className="animate-spin" style={{ color: '#F05A22', marginBottom: 10 }} />
+              <div>Loading Driver Verification Queue...</div>
+            </div>
+          ) : paginatedDrivers.length === 0 ? (
+            <div
+              style={{
+                background: '#FFFFFF',
+                border: '1px solid #E2E8F0',
+                borderRadius: 16,
+                padding: 40,
+                textAlign: 'center',
+                color: '#64748B',
+              }}
+            >
+              <Users size={30} style={{ color: '#CBD5E1', marginBottom: 10 }} />
+              <div style={{ fontSize: 15, fontWeight: 700, color: '#0F172A' }}>No drivers match your filters</div>
+              <div style={{ fontSize: 13, marginTop: 4 }}>Try resetting search filters or create a new driver account.</div>
+            </div>
+          ) : (
+            paginatedDrivers.map((driver) => {
+              const effStatus = getEffectiveDriverStatus(driver);
+              const vendorInfo = getVendorInfo(driver);
+              const vehAssign = getDriverVehicleAssignment(driver.id);
+              const docList = getDriverDocChecklist(driver);
+              const dName = driver.full_name || driver.name || 'Unnamed Driver';
+              const dCode = driver.driver_code || formatDisplayId('DR', driver.id, driver.created_at);
+              const dPhone = driver.mobile || driver.phone || '—';
+              const formattedPhone = dPhone !== '—' && !String(dPhone).startsWith('+') ? `+91 ${dPhone}` : dPhone;
+              const dobVal = driver.date_of_birth || driver.dob;
+              const dobText = dobVal
+                ? new Date(dobVal).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+                : 'Not Provided';
+              const subDate = driver.created_at
+                ? new Date(driver.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+                : '—';
+              const updDate = driver.updated_at || driver.created_at
+                ? new Date(driver.updated_at || driver.created_at).toLocaleString('en-GB', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: true,
+                  })
+                : '—';
+
+              const statusBadgeStyle =
+                effStatus === 'APPROVED'
+                  ? { bg: '#DCFCE7', color: '#15803D', border: '#BBF7D0', label: 'Approved', pillLabel: 'Verified' }
+                  : effStatus === 'REJECTED'
+                    ? { bg: '#FEE2E2', color: '#B91C1C', border: '#FECACA', label: 'Rejected', pillLabel: 'Rejected' }
+                    : { bg: '#FEF3C7', color: '#B45309', border: '#FDE68A', label: 'Pending Review', pillLabel: 'Pending' };
+
+              return (
+                <div
+                  key={driver.id}
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: 16,
+                    padding: '18px 20px',
+                    boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 16,
+                  }}
+                >
+                  {/* Top 5-Column Grid */}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'minmax(220px, 1.25fr) minmax(185px, 1.05fr) minmax(150px, 0.85fr) minmax(240px, 1.45fr) minmax(170px, 0.95fr)',
+                      gap: 16,
+                      alignItems: 'start',
+                    }}
+                  >
+                    {/* Col 1: Driver Identity */}
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, paddingRight: 12, borderRight: '1px solid #F1F5F9' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        {driver.profile_photo_url ? (
+                          <img
+                            src={driver.profile_photo_url}
+                            alt={dName}
+                            style={{ width: 58, height: 58, borderRadius: '50%', objectFit: 'cover', border: '2px solid #E2E8F0' }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              width: 58,
+                              height: 58,
+                              borderRadius: '50%',
+                              background: getAvatarColor(dName),
+                              color: '#FFFFFF',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: 18,
+                              fontWeight: 800,
+                            }}
+                          >
+                            {getInitials(dName)}
+                          </div>
+                        )}
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            background: statusBadgeStyle.bg,
+                            color: statusBadgeStyle.color,
+                            border: `1px solid ${statusBadgeStyle.border}`,
+                          }}
+                        >
+                          {effStatus === 'APPROVED' ? <CheckCircle2 size={11} /> : effStatus === 'REJECTED' ? <XCircle size={11} /> : <Clock size={11} />}
+                          {statusBadgeStyle.pillLabel}
+                        </span>
+                      </div>
+
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: 16, fontWeight: 800, color: '#0F172A', lineHeight: 1.25 }} title={dName}>
+                          {dName}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: '#64748B', fontWeight: 600, marginTop: 3, wordBreak: 'break-all' }}>
+                          {dCode}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#334155', marginTop: 8, fontWeight: 500 }}>
+                          <Phone size={13} color="#F05A22" />
+                          <span>{formattedPhone}</span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#334155', marginTop: 5, fontWeight: 500 }}>
+                          <Calendar size={13} color="#F05A22" />
+                          <span>DOB: {dobText}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Col 2: Vendor / Transporter */}
+                    <div style={{ paddingRight: 12, borderRight: '1px solid #F1F5F9', minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 700, color: '#64748B', marginBottom: 8 }}>
+                        <Building2 size={13} color="#F05A22" />
+                        <span>Vendor / Transporter</span>
+                      </div>
+                      <div
+                        onClick={() => {
+                          if (vendorInfo.isAssigned && driver.primary_vendor_id && onNavigateToVendorProfile) {
+                            onNavigateToVendorProfile(driver.primary_vendor_id);
+                          }
+                        }}
+                        style={{
+                          fontSize: 13.5,
+                          fontWeight: 700,
+                          color: '#0F172A',
+                          lineHeight: 1.35,
+                          cursor: vendorInfo.isAssigned && onNavigateToVendorProfile ? 'pointer' : 'default',
+                        }}
+                      >
+                        {vendorInfo.name}
+                      </div>
+                      {vendorInfo.contactPerson && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: '#475569', marginTop: 8 }}>
+                          <User size={12} color="#F05A22" />
+                          <span>Contact: <strong>{vendorInfo.contactPerson}</strong></span>
+                        </div>
+                      )}
+                      {vendorInfo.contactPhone && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: '#475569', marginTop: 4 }}>
+                          <Phone size={12} color="#64748B" />
+                          <span>{vendorInfo.contactPhone}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Col 3: Assigned Vehicle */}
+                    <div style={{ paddingRight: 12, borderRight: '1px solid #F1F5F9', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, color: '#64748B', marginBottom: 8 }}>
+                        <Truck size={13} color="#F05A22" />
+                        <span>Assigned Vehicle</span>
+                      </div>
+                      {vehAssign.vehicle ? (
+                        <>
+                          <div
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '5px 12px',
+                              borderRadius: 8,
+                              border: '1px solid #CBD5E1',
+                              background: '#F8FAFC',
+                              fontSize: 13,
+                              fontWeight: 800,
+                              color: '#0F172A',
+                              letterSpacing: '0.02em',
+                            }}
+                          >
+                            <Truck size={13} color="#334155" />
+                            <span>{vehAssign.vehicle.registration_number}</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: '#475569', fontWeight: 600, marginTop: 8 }}>
+                            {vehAssign.vehicle.vehicle_type || 'Lorry'}
+                            {vehAssign.vehicle.rated_capacity_mt ? ` (${vehAssign.vehicle.rated_capacity_mt} MT)` : ''}
+                          </div>
+                          <span
+                            style={{
+                              marginTop: 6,
+                              padding: '2px 10px',
+                              borderRadius: 999,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              background: '#DCFCE7',
+                              color: '#15803D',
+                            }}
+                          >
+                            {vehAssign.vehicle.status === 'ACTIVE' || !vehAssign.vehicle.status ? 'Active' : vehAssign.vehicle.status}
+                          </span>
+                        </>
+                      ) : (
+                        <div style={{ fontSize: 12.5, color: '#94A3B8', fontWeight: 600, marginTop: 8 }}>
+                          Unassigned
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Col 4: Documents & Verification */}
+                    <div style={{ paddingRight: 12, borderRight: '1px solid #F1F5F9' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 700, color: '#64748B', marginBottom: 8 }}>
+                        <FileText size={13} color="#F05A22" />
+                        <span>Documents &amp; Verification</span>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {docList.map((doc) => {
+                          const isOk = doc.state === 'verified';
+                          const isErr = doc.state === 'rejected' || doc.state === 'expired';
+                          const isPending = doc.state === 'pending';
+                          return (
+                            <div
+                              key={doc.key}
+                              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12 }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#0F172A', fontWeight: 600 }}>
+                                {isOk ? (
+                                  <CheckCircle2 size={14} color="#16A34A" />
+                                ) : isErr ? (
+                                  <XCircle size={14} color="#DC2626" />
+                                ) : isPending ? (
+                                  <Clock size={14} color="#D97706" />
+                                ) : (
+                                  <AlertCircle size={14} color="#94A3B8" />
+                                )}
+                                <span>{doc.label}</span>
+                              </div>
+                              <span
+                                style={{
+                                  fontWeight: 700,
+                                  color: isOk ? '#16A34A' : isErr ? '#DC2626' : isPending ? '#D97706' : '#64748B',
+                                }}
+                              >
+                                {doc.value}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Col 5: Verification Status + Dates + Overflow */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, position: 'relative' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ fontSize: 11.5, fontWeight: 700, color: '#64748B' }}>Verification Status</span>
+                        <button
+                          type="button"
+                          onClick={(e) => handleToggleActionMenu(driver, e)}
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 8,
+                            border: '1px solid #E2E8F0',
+                            background: '#FFFFFF',
+                            color: '#475569',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                          }}
+                          aria-label="More driver actions"
+                        >
+                          <MoreVertical size={14} />
+                        </button>
+                      </div>
+
+                      <div>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '5px 12px',
+                            borderRadius: 999,
+                            fontSize: 12,
+                            fontWeight: 700,
+                            background: statusBadgeStyle.bg,
+                            color: statusBadgeStyle.color,
+                            border: `1px solid ${statusBadgeStyle.border}`,
+                          }}
+                        >
+                          {effStatus === 'APPROVED' ? <CheckCircle2 size={13} /> : effStatus === 'REJECTED' ? <XCircle size={13} /> : <Clock size={13} />}
+                          {statusBadgeStyle.label}
+                        </span>
+                      </div>
+
+                      <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>
+                        <div style={{ fontWeight: 700, color: '#475569' }}>Submission Date</div>
+                        <div style={{ color: '#0F172A', fontWeight: 600 }}>{subDate}</div>
+                      </div>
+
+                      <div style={{ fontSize: 11.5, color: '#64748B' }}>
+                        <div style={{ fontWeight: 700, color: '#475569' }}>Last Updated</div>
+                        <div style={{ color: '#0F172A', fontWeight: 600 }}>{updDate}</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bottom Action Bar */}
+                  <div
+                    style={{
+                      borderTop: '1px solid #F1F5F9',
+                      paddingTop: 12,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDrawerDriver(driver)}
+                        style={{
+                          height: 36,
+                          padding: '0 14px',
+                          borderRadius: 9,
+                          border: '1px solid #CBD5E1',
+                          background: '#FFFFFF',
+                          color: '#0F172A',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Eye size={14} />
+                        <span>View Details</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAuditDriver(driver);
+                          setIsAuditModalOpen(true);
+                        }}
+                        style={{
+                          height: 36,
+                          padding: '0 14px',
+                          borderRadius: 9,
+                          border: '1px solid #CBD5E1',
+                          background: '#FFFFFF',
+                          color: '#0F172A',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <FileCheck size={14} />
+                        <span>View Documents</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUpdatingDocsDriver(driver);
+                          setDocUploadFiles({ dlFront: null, aadhaarFront: null, addressProof: null, medicalCert: null });
+                        }}
+                        style={{
+                          height: 36,
+                          padding: '0 14px',
+                          borderRadius: 9,
+                          border: '1px solid #CBD5E1',
+                          background: '#FFFFFF',
+                          color: '#0F172A',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Upload size={14} />
+                        <span>Update Documents</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssigningVehicleDriver(driver);
+                          setSelectedVehicleToAssign(vehAssign.vehicle?.id || '');
+                        }}
+                        style={{
+                          height: 36,
+                          padding: '0 14px',
+                          borderRadius: 9,
+                          border: '1px solid #CBD5E1',
+                          background: '#FFFFFF',
+                          color: '#0F172A',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Truck size={14} />
+                        <span>Assign / Change Vehicle</span>
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {effStatus !== 'APPROVED' && canApprove && (
+                        <button
+                          type="button"
+                          onClick={() => handleApproveDriver(driver.id)}
+                          style={{
+                            height: 36,
+                            padding: '0 16px',
+                            borderRadius: 9,
+                            border: 'none',
+                            background: '#16A34A',
+                            color: '#FFFFFF',
+                            fontSize: 12.5,
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <CheckCircle2 size={14} />
+                          <span>Approve Driver</span>
+                        </button>
+                      )}
+
+                      {canApprove && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCardRejectingDriver(driver);
+                            setRejectReasonInput('');
+                          }}
+                          style={{
+                            height: 36,
+                            padding: '0 16px',
+                            borderRadius: 9,
+                            border: '1px solid #FECACA',
+                            background: '#FFF5F5',
+                            color: '#DC2626',
+                            fontSize: 12.5,
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <XCircle size={14} />
+                          <span>{effStatus === 'APPROVED' ? 'Revoke / Reject' : 'Reject'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
       {/* 7. Task 7: Professional Redesigned Driver Table */}
       <div className="client-table-card">
-        <div className="vendor-table-scroll" style={{ overflowX: 'auto', overflowY: 'hidden', width: '100%' }}>
+        {viewMode === 'table' && (
+          <div className="vendor-table-scroll" style={{ overflowX: 'auto', overflowY: 'hidden', width: '100%' }}>
           <table className="client-table" style={{ minWidth: 1350 }}>
             <thead>
               <tr>
@@ -2090,14 +2961,28 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
                       <h4 className="empty-state-heading" style={{ fontSize: 18, fontWeight: 800, color: '#0F172A', marginBottom: 6 }}>
                         {searchQuery || statusFilter !== 'all' || vendorFilter !== 'all' || vehicleAssignmentFilter !== 'all' || transportStatusFilter !== 'all'
                           ? 'No Drivers Match Your Filters'
-                          : 'No Drivers Registered Yet'}
+                          : kpis.total > 0 && activeTab !== 'all'
+                            ? 'No Drivers in This Queue'
+                            : 'No Drivers Registered Yet'}
                       </h4>
                       <p className="empty-state-text" style={{ maxWidth: 440, marginBottom: 18 }}>
                         {searchQuery || statusFilter !== 'all' || vendorFilter !== 'all' || vehicleAssignmentFilter !== 'all' || transportStatusFilter !== 'all'
                           ? 'No driver records match the selected filter criteria. Clear filters to view all drivers.'
-                          : 'Commercial drivers registered by vendors or added by operations appear here for licence verification and dispatch readiness.'}
+                          : kpis.total > 0 && activeTab !== 'all'
+                            ? `There are ${kpis.total} registered driver(s) in All Drivers, but none in this status tab.`
+                            : 'Commercial drivers registered by vendors or added by operations appear here for licence verification and dispatch readiness.'}
                       </p>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        {kpis.total > 0 && activeTab !== 'all' && (
+                          <button
+                            type="button"
+                            className="btn-header-secondary"
+                            onClick={() => { setActiveTab('all'); setCurrentPage(1); }}
+                            style={{ height: 40, padding: '0 18px', fontWeight: 700 }}
+                          >
+                            View All Drivers ({kpis.total})
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-header-primary-orange"
@@ -2105,7 +2990,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
                           style={{ height: 40, padding: '0 20px', fontWeight: 700 }}
                         >
                           <Plus size={16} strokeWidth={2.5} />
-                          <span>+ Create Driver Account</span>
+                          <span>Create Driver Account</span>
                         </button>
                         {(searchQuery || statusFilter !== 'all' || vendorFilter !== 'all' || vehicleAssignmentFilter !== 'all' || transportStatusFilter !== 'all') && (
                           <button
@@ -2157,16 +3042,16 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
 
                       {visibleColumns.driverName && (
                         <td>
-                          <div className="client-info-cell">
+                          <div className="client-info-cell" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '10px', whiteSpace: 'nowrap' }}>
                             <div
                               className="client-avatar-squircle"
-                              style={{ background: getAvatarColor(driver.full_name || driver.name || 'DR'), color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}
+                              style={{ background: getAvatarColor(driver.full_name || driver.name || 'DR'), color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, flexShrink: 0 }}
                             >
                               {getInitials(driver.full_name || driver.name)}
                             </div>
-                            <div>
-                              <div className="client-name-bold">{driver.full_name || driver.name}</div>
-                              <div className="client-id-sub">{displayId}</div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                              <div className="client-id-sub" style={{ fontSize: '11px', fontFamily: 'monospace', color: '#64748B', whiteSpace: 'nowrap' }}>{displayId}</div>
+                              <div className="client-name-bold" style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap' }}>{driver.full_name || driver.name}</div>
                             </div>
                           </div>
                         </td>
@@ -2213,13 +3098,13 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
                       {visibleColumns.vehicle && (
                         <td>
                           {vehAssign.vehicle ? (
-                            <div>
-                              <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0F172A', background: '#F8FAFC', padding: '2px 6px', borderRadius: 4, border: '1px solid #CBD5E1' }}>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', whiteSpace: 'nowrap' }}>
+                              <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0F172A', background: '#F8FAFC', padding: '2px 7px', borderRadius: 4, border: '1px solid #CBD5E1', whiteSpace: 'nowrap' }}>
                                 {vehAssign.vehicle.registration_number}
                               </span>
-                              <div style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+                              <span style={{ fontSize: 12, color: '#64748B', fontWeight: 500, whiteSpace: 'nowrap' }}>
                                 {vehAssign.vehicle.vehicle_type || 'Lorry'}
-                              </div>
+                              </span>
                             </div>
                           ) : (
                             <span style={{ fontSize: 11, color: '#64748B', fontStyle: 'italic' }}>
@@ -2307,7 +3192,8 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
               )}
             </tbody>
           </table>
-        </div>
+          </div>
+        )}
 
         {/* 8. Pagination Row */}
         <div className="pagination-row">
@@ -2406,6 +3292,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
             const curr = getDriverVehicleAssignment(d.id);
             setSelectedVehicleToAssign(curr.vehicle?.id || '');
           }}
+          onUnassignVehicle={handleRemoveVehicleAssignment}
           onUpdateTransportStatus={(d) => {
             setStatusUpdatingDriver(d);
             const vehAssign = getDriverVehicleAssignment(d.id);
@@ -3016,7 +3903,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
       {/* 13. Task 14: Edit Driver Particulars Modal */}
       {editingDriver && (
         <div className="client-modal-overlay" style={{ zIndex: 1200 }}>
-          <div className="client-modal-container" style={{ maxWidth: '580px', maxHeight: '90vh', overflowY: 'auto' }}>
+          <div className="client-modal-container" style={{ maxWidth: '640px', maxHeight: '90vh' }}>
             <div className="client-modal-header">
               <div>
                 <h3 className="client-modal-title">Edit Driver Profile</h3>
@@ -3025,155 +3912,188 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
                 </p>
               </div>
               <button
+                type="button"
                 className="client-modal-close"
                 onClick={() => setEditingDriver(null)}
+                aria-label="Close modal"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <form onSubmit={handleConfirmEditDriver}>
-              <div className="client-modal-body" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <form
+              onSubmit={handleConfirmEditDriver}
+              style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
+            >
+              <div className="client-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
                 {editErrors.global && (
                   <div style={{ background: '#FEE2E2', border: '1px solid #FECACA', borderRadius: '8px', padding: '10px 14px', color: '#B91C1C', fontSize: '13px' }}>
                     {editErrors.global}
                   </div>
                 )}
 
-                <div className="form-field-group">
-                  <label className="field-label-req">Full Legal Name *</label>
-                  <input
-                    type="text"
-                    required
-                    className="client-field-input"
-                    value={editFormData.fullName}
-                    onChange={(e) => setEditFormData({ ...editFormData, fullName: e.target.value })}
-                  />
-                  {editErrors.fullName && <div className="field-error-text">{editErrors.fullName}</div>}
-                </div>
-
-                <div className="form-field-group">
-                  <label className="field-label-req">Mobile Number *</label>
-                  <div className="phone-input-group">
-                    <span className="country-code-pill">+91</span>
-                    <input
-                      type="tel"
-                      required
-                      maxLength={10}
-                      className="client-field-input"
-                      value={editFormData.mobile}
-                      onChange={(e) => setEditFormData({ ...editFormData, mobile: e.target.value.replace(/\D/g, '') })}
-                    />
-                  </div>
-                  {editErrors.mobile && <div className="field-error-text">{editErrors.mobile}</div>}
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div className="form-field-group">
-                    <label className="field-label-req">Date of Birth</label>
-                    <input
-                      type="date"
-                      className="client-field-input"
-                      value={editFormData.dateOfBirth}
-                      onChange={(e) => setEditFormData({ ...editFormData, dateOfBirth: e.target.value })}
-                    />
+                {/* Section 1: Personal & Identity */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#F05A22', borderBottom: '1px solid #F1F5F9', paddingBottom: '6px' }}>
+                    Personal &amp; Identity
                   </div>
 
-                  <div className="form-field-group">
-                    <label className="field-label-req">DL Number *</label>
-                    <input
-                      type="text"
-                      required
-                      className="client-field-input"
-                      value={editFormData.licenceNumber}
-                      onChange={(e) => setEditFormData({ ...editFormData, licenceNumber: e.target.value.toUpperCase() })}
-                    />
-                    {editErrors.licenceNumber && <div className="field-error-text">{editErrors.licenceNumber}</div>}
-                  </div>
-                </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14 }}>
+                    <div className="form-field-group">
+                      <label className="field-label-req">Full Legal Name *</label>
+                      <input
+                        type="text"
+                        required
+                        className="client-field-input"
+                        placeholder="e.g. Ravi Kumar"
+                        value={editFormData.fullName}
+                        onChange={(e) => setEditFormData({ ...editFormData, fullName: e.target.value })}
+                      />
+                      {editErrors.fullName && <div className="field-error-text">{editErrors.fullName}</div>}
+                    </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div className="form-field-group">
-                    <label className="field-label-req">Licence Expiry Date</label>
-                    <input
-                      type="date"
-                      className="client-field-input"
-                      value={editFormData.licenceExpiryDate}
-                      onChange={(e) => setEditFormData({ ...editFormData, licenceExpiryDate: e.target.value })}
-                    />
+                    <div className="form-field-group">
+                      <label className="field-label-req">Mobile Number *</label>
+                      <div className="phone-input-group">
+                        <span className="country-code-pill">+91</span>
+                        <input
+                          type="tel"
+                          required
+                          maxLength={10}
+                          className="client-field-input"
+                          placeholder="10-digit mobile"
+                          value={editFormData.mobile}
+                          onChange={(e) => setEditFormData({ ...editFormData, mobile: e.target.value.replace(/\D/g, '') })}
+                        />
+                      </div>
+                      {editErrors.mobile && <div className="field-error-text">{editErrors.mobile}</div>}
+                    </div>
                   </div>
 
-                  <div className="form-field-group">
-                    <label className="field-label-req">Connected Transporter</label>
-                    <select
-                      className="client-field-input"
-                      value={editFormData.primaryVendorId}
-                      onChange={(e) => setEditFormData({ ...editFormData, primaryVendorId: e.target.value })}
-                    >
-                      <option value="">-- Choose Vendor --</option>
-                      {vendors.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.vendor_name} {v.vendor_code ? `(${v.vendor_code})` : ''}
-                        </option>
-                      ))}
-                    </select>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14 }}>
+                    <div className="form-field-group">
+                      <label className="field-label-opt">Date of Birth</label>
+                      <input
+                        type="date"
+                        className="client-field-input"
+                        value={editFormData.dateOfBirth}
+                        onChange={(e) => setEditFormData({ ...editFormData, dateOfBirth: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="form-field-group">
+                      <label className="field-label-req">DL Number *</label>
+                      <input
+                        type="text"
+                        required
+                        className="client-field-input"
+                        style={{ fontFamily: 'monospace' }}
+                        placeholder="e.g. TS0120110012345"
+                        value={editFormData.licenceNumber}
+                        onChange={(e) => setEditFormData({ ...editFormData, licenceNumber: e.target.value.toUpperCase() })}
+                      />
+                      {editErrors.licenceNumber && <div className="field-error-text">{editErrors.licenceNumber}</div>}
+                    </div>
                   </div>
                 </div>
 
-                <div className="form-field-group">
-                  <label className="field-label-opt" style={{ fontSize: 13, fontWeight: 600, color: '#334155' }}>
-                    Residential Address
-                  </label>
-                  <input
-                    type="text"
-                    className="client-field-input"
-                    placeholder="House/Plot, Street, Area"
-                    value={editFormData.address}
-                    onChange={(e) => setEditFormData({ ...editFormData, address: e.target.value })}
-                  />
+                {/* Section 2: Transporter & Compliance */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#F05A22', borderBottom: '1px solid #F1F5F9', paddingBottom: '6px' }}>
+                    Transporter &amp; Compliance
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14 }}>
+                    <div className="form-field-group">
+                      <label className="field-label-opt">Licence Expiry Date</label>
+                      <input
+                        type="date"
+                        className="client-field-input"
+                        value={editFormData.licenceExpiryDate}
+                        onChange={(e) => setEditFormData({ ...editFormData, licenceExpiryDate: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="form-field-group">
+                      <label className="field-label-opt">Connected Transporter</label>
+                      <select
+                        className="client-field-input"
+                        value={editFormData.primaryVendorId}
+                        onChange={(e) => setEditFormData({ ...editFormData, primaryVendorId: e.target.value })}
+                      >
+                        <option value="">-- Choose Vendor --</option>
+                        {vendors.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.vendor_name} {v.vendor_code ? `(${v.vendor_code})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div className="form-field-group">
-                    <label className="field-label-opt" style={{ fontSize: 13, fontWeight: 600, color: '#334155' }}>City</label>
-                    <input
-                      type="text"
-                      className="client-field-input"
-                      value={editFormData.city}
-                      onChange={(e) => setEditFormData({ ...editFormData, city: e.target.value })}
-                    />
+                {/* Section 3: Residential & Emergency Contact */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#F05A22', borderBottom: '1px solid #F1F5F9', paddingBottom: '6px' }}>
+                    Residential &amp; Emergency Contact
                   </div>
-                  <div className="form-field-group">
-                    <label className="field-label-opt" style={{ fontSize: 13, fontWeight: 600, color: '#334155' }}>State</label>
-                    <input
-                      type="text"
-                      className="client-field-input"
-                      value={editFormData.state}
-                      onChange={(e) => setEditFormData({ ...editFormData, state: e.target.value })}
-                    />
-                  </div>
-                </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <div className="form-field-group">
-                    <label className="field-label-opt" style={{ fontSize: 13, fontWeight: 600, color: '#334155' }}>Emergency Contact Name</label>
+                    <label className="field-label-opt">Residential Address</label>
                     <input
                       type="text"
                       className="client-field-input"
-                      placeholder="e.g. S. Barman (Brother)"
-                      value={editFormData.emergencyContactName}
-                      onChange={(e) => setEditFormData({ ...editFormData, emergencyContactName: e.target.value })}
+                      placeholder="House/Plot, Street, Area"
+                      value={editFormData.address}
+                      onChange={(e) => setEditFormData({ ...editFormData, address: e.target.value })}
                     />
                   </div>
-                  <div className="form-field-group">
-                    <label className="field-label-opt" style={{ fontSize: 13, fontWeight: 600, color: '#334155' }}>Emergency Phone</label>
-                    <input
-                      type="tel"
-                      className="client-field-input"
-                      placeholder="9876543210"
-                      value={editFormData.emergencyContactPhone}
-                      onChange={(e) => setEditFormData({ ...editFormData, emergencyContactPhone: e.target.value })}
-                    />
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14 }}>
+                    <div className="form-field-group">
+                      <label className="field-label-opt">City</label>
+                      <input
+                        type="text"
+                        className="client-field-input"
+                        placeholder="e.g. Hyderabad"
+                        value={editFormData.city}
+                        onChange={(e) => setEditFormData({ ...editFormData, city: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-field-group">
+                      <label className="field-label-opt">State</label>
+                      <input
+                        type="text"
+                        className="client-field-input"
+                        placeholder="e.g. Telangana"
+                        value={editFormData.state}
+                        onChange={(e) => setEditFormData({ ...editFormData, state: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14 }}>
+                    <div className="form-field-group">
+                      <label className="field-label-opt">Emergency Contact Name</label>
+                      <input
+                        type="text"
+                        className="client-field-input"
+                        placeholder="e.g. S. Barman (Brother)"
+                        value={editFormData.emergencyContactName}
+                        onChange={(e) => setEditFormData({ ...editFormData, emergencyContactName: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-field-group">
+                      <label className="field-label-opt">Emergency Phone</label>
+                      <input
+                        type="tel"
+                        maxLength={10}
+                        className="client-field-input"
+                        placeholder="9876543210"
+                        value={editFormData.emergencyContactPhone}
+                        onChange={(e) => setEditFormData({ ...editFormData, emergencyContactPhone: e.target.value.replace(/\D/g, '') })}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3202,8 +4122,8 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
 
       {/* 14. Task 15: Create Driver Account Modal (No Email Address Field) */}
       {isCreateModalOpen && (
-        <div className="client-modal-overlay">
-          <div className="client-modal-container" style={{ maxWidth: '580px', maxHeight: '90vh', overflowY: 'auto' }}>
+        <div className="client-modal-overlay" style={{ zIndex: 1200 }}>
+          <div className="client-modal-container" style={{ maxWidth: '640px', maxHeight: '90vh' }}>
             <div className="client-modal-header">
               <div>
                 <h3 className="client-modal-title">Create Driver Account</h3>
@@ -3212,6 +4132,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
                 </p>
               </div>
               <button
+                type="button"
                 className="client-modal-close"
                 onClick={() => {
                   setIsCreateModalOpen(false);
@@ -3222,8 +4143,11 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
               </button>
             </div>
 
-            <form onSubmit={handleCreateDriverSubmit}>
-              <div className="client-modal-body" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <form
+              onSubmit={handleCreateDriverSubmit}
+              style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
+            >
+              <div className="client-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                 {createErrors.global && (
                   <div style={{ background: '#FEE2E2', border: '1px solid #FECACA', borderRadius: '8px', padding: '10px 14px', color: '#B91C1C', fontSize: '13px' }}>
                     {createErrors.global}
@@ -3357,7 +4281,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
                   <label style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A', display: 'block', marginBottom: '8px' }}>
                     Document Uploads (DL & Aadhaar Card)
                   </label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
                     {/* DL Front */}
                     <div style={{ border: '1px dashed #CBD5E1', borderRadius: '8px', padding: '10px', background: '#F8FAFC' }}>
                       <div style={{ fontSize: '12px', fontWeight: 600, color: '#1E293B', marginBottom: '6px' }}>
@@ -3610,6 +4534,288 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
                 }}
               >
                 {deleteLoading ? 'Deleting...' : 'Permanently Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Update Driver Documents Modal */}
+      {updatingDocsDriver && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.55)',
+            backdropFilter: 'blur(3px)',
+            zIndex: 1000,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+          onClick={() => !docUploadLoading && setUpdatingDocsDriver(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#FFFFFF',
+              borderRadius: 16,
+              width: '100%',
+              maxWidth: 520,
+              boxShadow: '0 20px 45px rgba(15, 23, 42, 0.22)',
+              overflow: 'hidden',
+            }}
+          >
+            <div style={{ padding: '18px 22px', borderBottom: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0F172A' }}>
+                  Update Driver Documents
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: 12.5, color: '#64748B' }}>
+                  {updatingDocsDriver.full_name || updatingDocsDriver.name} • Upload or replace verification files
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUpdatingDocsDriver(null)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748B' }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {[
+                { key: 'dlFront' as const, label: 'Driving Licence (Front / PDF)', docType: 'DL_FRONT' },
+                { key: 'aadhaarFront' as const, label: 'ID Proof (Aadhaar / PAN)', docType: 'AADHAAR_FRONT' },
+                { key: 'addressProof' as const, label: 'Address Proof', docType: 'ADDRESS_PROOF' },
+                { key: 'medicalCert' as const, label: 'Medical Certificate', docType: 'MEDICAL_CERTIFICATE' },
+              ].map((item) => (
+                <div
+                  key={item.key}
+                  style={{
+                    border: '1px solid #E2E8F0',
+                    borderRadius: 10,
+                    padding: '10px 14px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    background: '#F8FAFC',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#0F172A' }}>{item.label}</div>
+                    <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>
+                      {docUploadFiles[item.key]?.name || 'No new file selected'}
+                    </div>
+                  </div>
+                  <label
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 8,
+                      border: '1px solid #CBD5E1',
+                      background: '#FFFFFF',
+                      color: '#0F172A',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    Choose File
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] || null;
+                        setDocUploadFiles((prev) => ({ ...prev, [item.key]: f }));
+                      }}
+                    />
+                  </label>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ padding: '14px 20px', borderTop: '1px solid #E2E8F0', background: '#F8FAFC', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                type="button"
+                disabled={docUploadLoading}
+                onClick={() => setUpdatingDocsDriver(null)}
+                style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={docUploadLoading || (!docUploadFiles.dlFront && !docUploadFiles.aadhaarFront && !docUploadFiles.addressProof && !docUploadFiles.medicalCert)}
+                onClick={async () => {
+                  if (!updatingDocsDriver) return;
+                  setDocUploadLoading(true);
+                  try {
+                    const uploads: Array<{ file: File; docType: string }> = [];
+                    if (docUploadFiles.dlFront) uploads.push({ file: docUploadFiles.dlFront, docType: 'DL_FRONT' });
+                    if (docUploadFiles.aadhaarFront) uploads.push({ file: docUploadFiles.aadhaarFront, docType: 'AADHAAR_FRONT' });
+                    if (docUploadFiles.addressProof) uploads.push({ file: docUploadFiles.addressProof, docType: 'ADDRESS_PROOF' });
+                    if (docUploadFiles.medicalCert) uploads.push({ file: docUploadFiles.medicalCert, docType: 'MEDICAL_CERTIFICATE' });
+
+                    for (const u of uploads) {
+                      const optimized = await optimizeFileForUpload(u.file);
+                      const ext = optimized.name.split('.').pop() || 'jpg';
+                      const storagePath = `drivers/${updatingDocsDriver.id}/${u.docType.toLowerCase()}-${Date.now()}.${ext}`;
+                      const { error: upErr } = await supabase.storage
+                        .from('driver-documents')
+                        .upload(storagePath, optimized, { upsert: true });
+                      if (upErr) throw upErr;
+
+                      const { data: pub } = supabase.storage.from('driver-documents').getPublicUrl(storagePath);
+                      await supabase.from('documents').insert([
+                        {
+                          reference_id: updatingDocsDriver.id,
+                          document_type: u.docType,
+                          file_url: pub?.publicUrl || storagePath,
+                          verification_status: 'PENDING',
+                          uploaded_by: adminProfile?.email || 'ADMIN',
+                        },
+                      ]);
+                    }
+                    showToast(`Uploaded ${uploads.length} document(s) for ${updatingDocsDriver.full_name || updatingDocsDriver.name}`);
+                    setUpdatingDocsDriver(null);
+                    await loadData(false, true);
+                  } catch (err: any) {
+                    alert(`Failed to upload documents: ${err?.message || 'Unknown error'}`);
+                  } finally {
+                    setDocUploadLoading(false);
+                  }
+                }}
+                style={{
+                  padding: '8px 18px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: '#F05A22',
+                  color: '#FFFFFF',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: docUploadLoading ? 'not-allowed' : 'pointer',
+                  opacity: docUploadLoading ? 0.7 : 1,
+                }}
+              >
+                {docUploadLoading ? 'Uploading...' : 'Save Documents'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Revoke / Reject Driver Modal */}
+      {cardRejectingDriver && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.55)',
+            backdropFilter: 'blur(3px)',
+            zIndex: 1000,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+          onClick={() => setCardRejectingDriver(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#FFFFFF',
+              borderRadius: 16,
+              width: '100%',
+              maxWidth: 460,
+              boxShadow: '0 20px 45px rgba(15, 23, 42, 0.22)',
+              overflow: 'hidden',
+            }}
+          >
+            <div style={{ padding: '18px 22px', borderBottom: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <XCircle size={20} color="#DC2626" />
+                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0F172A' }}>
+                  {getEffectiveDriverStatus(cardRejectingDriver) === 'APPROVED' ? 'Revoke / Reject Driver' : 'Reject Driver Verification'}
+                </h3>
+              </div>
+              <button type="button" onClick={() => setCardRejectingDriver(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748B' }}>
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ padding: 20 }}>
+              <p style={{ margin: '0 0 12px', fontSize: 13, color: '#475569' }}>
+                Driver: <strong style={{ color: '#0F172A' }}>{cardRejectingDriver.full_name || cardRejectingDriver.name}</strong>
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                {['Expired Driving Licence', 'Blurry Document Photo', 'Identity Mismatch', 'Missing Medical Certificate'].map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setRejectReasonInput(chip)}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      border: rejectReasonInput === chip ? '1px solid #DC2626' : '1px solid #E2E8F0',
+                      background: rejectReasonInput === chip ? '#FEF2F2' : '#F8FAFC',
+                      color: rejectReasonInput === chip ? '#DC2626' : '#475569',
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                rows={3}
+                value={rejectReasonInput}
+                onChange={(e) => setRejectReasonInput(e.target.value)}
+                placeholder="Enter rejection / revocation reason..."
+                style={{
+                  width: '100%',
+                  borderRadius: 8,
+                  border: '1px solid #CBD5E1',
+                  padding: '8px 10px',
+                  fontSize: 13,
+                  boxSizing: 'border-box',
+                }}
+              />
+            </div>
+            <div style={{ padding: '14px 20px', borderTop: '1px solid #E2E8F0', background: '#F8FAFC', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => setCardRejectingDriver(null)}
+                style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!rejectReasonInput.trim()}
+                onClick={async () => {
+                  const targetId = cardRejectingDriver.id;
+                  const reason = rejectReasonInput.trim();
+                  setCardRejectingDriver(null);
+                  await handleRejectDriver(targetId, reason);
+                }}
+                style={{
+                  padding: '8px 18px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: '#DC2626',
+                  color: '#FFFFFF',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: rejectReasonInput.trim() ? 'pointer' : 'not-allowed',
+                  opacity: rejectReasonInput.trim() ? 1 : 0.6,
+                }}
+              >
+                Confirm Reject
               </button>
             </div>
           </div>

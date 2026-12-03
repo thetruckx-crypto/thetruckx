@@ -1,37 +1,35 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
-import { Home, Truck, ShieldCheck, Bell, User } from 'lucide-react-native';
+import { Home, Truck, ShieldCheck, History, User } from 'lucide-react-native';
 
 export type DriverNavTab =
   | 'HOME'
   | 'TRIPS'
+  | 'HISTORY'
   | 'VERIFICATION'
-  | 'NOTIFICATIONS'
   | 'PROFILE';
 
 interface DriverBottomNavBarProps {
   activeTab: DriverNavTab | string;
   onSelectTab: (tab: DriverNavTab) => void;
-  unreadNotificationsCount?: number;
 }
 
 /**
- * DriverBottomNavBar — Standard THE TRUCKX 5-Tab Navigation for Heavy Transport Drivers:
- * Tab 1: Home — Driver Dashboard & Quick Operations
- * Tab 2: My Trips — Assigned Trips & Transit Dispatches
- * Tab 3: Verification — Driver Credentials, DL & Verification Status
- * Tab 4: Notifications — In-app alerts, trip dispatches & updates
- * Tab 5: Profile — Commercial Driver Profile & Account Settings
+ * DriverBottomNavBar — Focused 5-Tab Navigation for Drivers:
+ * Tab 1: Home — Dashboard & Active Trip
+ * Tab 2: Trips — Assigned & Pending Bookings
+ * Tab 3: History — Booking & Trip History
+ * Tab 4: Docs — Driving Licence & KYC Documents
+ * Tab 5: Profile — Driver Profile & Settings
  */
 export const DriverBottomNavBar: React.FC<DriverBottomNavBarProps> = ({
   activeTab,
   onSelectTab,
-  unreadNotificationsCount = 0,
 }) => {
   const isHomeActive = activeTab === 'HOME';
   const isTripsActive = activeTab === 'TRIPS';
+  const isHistoryActive = activeTab === 'HISTORY';
   const isVerificationActive = activeTab === 'VERIFICATION';
-  const isNotificationsActive = activeTab === 'NOTIFICATIONS';
   const isProfileActive = activeTab === 'PROFILE';
 
   return (
@@ -80,14 +78,36 @@ export const DriverBottomNavBar: React.FC<DriverBottomNavBarProps> = ({
         {isTripsActive && <View style={styles.activeTabIndicator} />}
       </TouchableOpacity>
 
-      {/* Tab 3: Verification */}
+      {/* Tab 3: History */}
+      <TouchableOpacity
+        style={styles.tabItem}
+        onPress={() => onSelectTab('HISTORY')}
+        activeOpacity={0.8}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: isHistoryActive }}
+        accessibilityLabel="History Tab"
+      >
+        <View style={[styles.tabIconWrap, isHistoryActive && styles.tabIconWrapActive]}>
+          <History
+            size={20}
+            color={isHistoryActive ? '#F05A22' : '#64748B'}
+            strokeWidth={isHistoryActive ? 2.4 : 1.8}
+          />
+        </View>
+        <Text style={[styles.tabLabel, isHistoryActive && styles.tabLabelActive]}>
+          History
+        </Text>
+        {isHistoryActive && <View style={styles.activeTabIndicator} />}
+      </TouchableOpacity>
+
+      {/* Tab 4: Documents */}
       <TouchableOpacity
         style={styles.tabItem}
         onPress={() => onSelectTab('VERIFICATION')}
         activeOpacity={0.8}
         accessibilityRole="tab"
         accessibilityState={{ selected: isVerificationActive }}
-        accessibilityLabel="Verification Tab"
+        accessibilityLabel="Documents Tab"
       >
         <View style={[styles.tabIconWrap, isVerificationActive && styles.tabIconWrapActive]}>
           <ShieldCheck
@@ -97,38 +117,9 @@ export const DriverBottomNavBar: React.FC<DriverBottomNavBarProps> = ({
           />
         </View>
         <Text style={[styles.tabLabel, isVerificationActive && styles.tabLabelActive]}>
-          Verification
+          Documents
         </Text>
         {isVerificationActive && <View style={styles.activeTabIndicator} />}
-      </TouchableOpacity>
-
-      {/* Tab 4: Notifications */}
-      <TouchableOpacity
-        style={styles.tabItem}
-        onPress={() => onSelectTab('NOTIFICATIONS')}
-        activeOpacity={0.8}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: isNotificationsActive }}
-        accessibilityLabel="Notifications Tab"
-      >
-        <View style={[styles.tabIconWrap, isNotificationsActive && styles.tabIconWrapActive]}>
-          <Bell
-            size={20}
-            color={isNotificationsActive ? '#F05A22' : '#64748B'}
-            strokeWidth={isNotificationsActive ? 2.4 : 1.8}
-          />
-          {unreadNotificationsCount > 0 && (
-            <View style={styles.badgeWrap}>
-              <Text style={styles.badgeText}>
-                {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
-              </Text>
-            </View>
-          )}
-        </View>
-        <Text style={[styles.tabLabel, isNotificationsActive && styles.tabLabelActive]}>
-          Alerts
-        </Text>
-        {isNotificationsActive && <View style={styles.activeTabIndicator} />}
       </TouchableOpacity>
 
       {/* Tab 5: Profile */}

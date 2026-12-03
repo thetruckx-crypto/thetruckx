@@ -4445,6 +4445,271 @@ app.get('/api/client/quotes/:requirementId', authenticateToken, async (req: Requ
   }
 });
 
+// 2b. Vendor View: Fetch Active Transport Requirements (Blind Bidding: No Client Names)
+app.get('/api/vendor/requirements', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await ensureAdminAuth();
+    const vendorId = String(req.query.vendorId || (req.user as any)?.vendorId || req.user?.userId || '').trim();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorId);
+
+    const [vrRes, reqRes] = await Promise.all([
+      isUuid
+        ? supabase
+            .from('vendor_requests')
+            .select('id, requirement_id, status, deadline_at, created_at, requirements(*)')
+            .eq('vendor_id', vendorId)
+            .order('created_at', { ascending: false })
+            .limit(50)
+        : Promise.resolve({ data: [], error: null }),
+      supabase
+        .from('requirements')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(80),
+    ]);
+
+    const excluded = new Set(['CANCELLED', 'BOOKED', 'COMPLETED', 'DRAFT']);
+    const targetedReqs: any[] = [];
+    const targetedIds = new Set<string>();
+
+    (vrRes.data || []).forEach((vr: any) => {
+      const r = vr.requirements;
+      if (!r || vr.status === 'DECLINED') return;
+      if (excluded.has(String(r.status || '').toUpperCase())) return;
+      targetedIds.add(r.id);
+      const isDeadlinePassed = Boolean(vr.deadline_at && new Date(vr.deadline_at).getTime() < Date.now());
+      const parsedGroups = Array.isArray(r.vehicle_groups) ? r.vehicle_groups : [];
+      const vehiclesCount =
+        Number(r.vehicles_count) ||
+        (parsedGroups.length > 0
+          ? parsedGroups.reduce((sum: number, g: any) => sum + (Number(g.quantity || g.count) || 1), 0)
+          : 1);
+      targetedReqs.push({
+        id: r.id,
+        requirementCode: r.requirement_code,
+        requirement_code: r.requirement_code,
+        vendorRequestId: vr.id,
+        pickupAddress: r.pickup_address,
+        pickupCity: r.pickup_city,
+        pickupState: r.pickup_state,
+        pickupPincode: r.pickup_pincode,
+        destinationAddress: r.destination_address,
+        destinationCity: r.destination_city,
+        destinationState: r.destination_state,
+        destinationPincode: r.destination_pincode,
+        vehicleType: r.vehicle_type,
+        vehiclesCount,
+        vehicleGroups: parsedGroups,
+        materialType: r.material_type,
+        requiredCapacityMt: r.required_capacity_mt,
+        loadingDatetime: r.loading_datetime,
+        specialInstructions: r.special_instructions,
+        handlingRequirements: r.handling_requirements,
+        packagingType: r.packaging_type,
+        numberOfUnits: r.number_of_units,
+        cargoDimensions: r.cargo_dimensions,
+        isHazardous: Boolean(r.is_hazardous),
+        transitInsuranceNeeded: Boolean(r.transit_insurance_needed),
+        status: r.status,
+        rfqStatus: isDeadlinePassed && vr.status === 'PENDING' ? 'EXPIRED' : vr.status,
+        deadlineAt: vr.deadline_at,
+        isExpired: isDeadlinePassed,
+        hasQuoted: vr.status === 'QUOTED',
+        createdAt: r.created_at,
+      });
+    });
+
+    const marketplaceReqs: any[] = [];
+    (reqRes.data || []).forEach((r: any) => {
+      if (!r || targetedIds.has(r.id)) return;
+      if (excluded.has(String(r.status || '').toUpperCase())) return;
+      const parsedGroups = Array.isArray(r.vehicle_groups) ? r.vehicle_groups : [];
+      const vehiclesCount =
+        Number(r.vehicles_count) ||
+        (parsedGroups.length > 0
+          ? parsedGroups.reduce((sum: number, g: any) => sum + (Number(g.quantity || g.count) || 1), 0)
+          : 1);
+      marketplaceReqs.push({
+        id: r.id,
+        requirementCode: r.requirement_code,
+        requirement_code: r.requirement_code,
+        pickupAddress: r.pickup_address,
+        pickupCity: r.pickup_city,
+        pickupState: r.pickup_state,
+        pickupPincode: r.pickup_pincode,
+        destinationAddress: r.destination_address,
+        destinationCity: r.destination_city,
+        destinationState: r.destination_state,
+        destinationPincode: r.destination_pincode,
+        vehicleType: r.vehicle_type,
+        vehiclesCount,
+        vehicleGroups: parsedGroups,
+        materialType: r.material_type,
+        requiredCapacityMt: r.required_capacity_mt,
+        loadingDatetime: r.loading_datetime,
+        specialInstructions: r.special_instructions,
+        handlingRequirements: r.handling_requirements,
+        packagingType: r.packaging_type,
+        numberOfUnits: r.number_of_units,
+        cargoDimensions: r.cargo_dimensions,
+        isHazardous: Boolean(r.is_hazardous),
+        transitInsuranceNeeded: Boolean(r.transit_insurance_needed),
+        status: r.status,
+        hasQuoted: false,
+        createdAt: r.created_at,
+      });
+    });
+
+    return res.json({ success: true, requirements: [...targetedReqs, ...marketplaceReqs] });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to fetch requirements' });
+  }
+});
+
+// 2c. Vendor View: Fetch Awarded Bookings Ready for Fleet & Driver Assignment
+app.get('/api/vendor/awarded-bookings', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await ensureAdminAuth();
+    const vendorId = String(req.query.vendorId || (req.user as any)?.vendorId || req.user?.userId || '').trim();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorId);
+    if (!isUuid) {
+      return res.json({ success: true, bookings: [] });
+    }
+
+    const [tripsRes, vrRes] = await Promise.all([
+      supabase
+        .from('trips')
+        .select('*, bookings(*, requirements(*)), vehicles(*), drivers(*)')
+        .eq('vendor_id', vendorId)
+        .order('started_at', { ascending: false }),
+      supabase
+        .from('vendor_requests')
+        .select('id, status, requirement_id, requirements(*, bookings(*, trips(*))), vendor_quotations(*)')
+        .eq('vendor_id', vendorId)
+        .order('created_at', { ascending: false }),
+    ]);
+
+    const byBookingKey = new Map<string, any>();
+
+    (tripsRes.data || []).forEach((t: any) => {
+      const b = t.bookings;
+      const r = b?.requirements;
+      const rawBookingId = b?.id || t.booking_id || t.id;
+      const displayBookingId =
+        b?.booking_code && b.booking_code.startsWith('TRUCKX-BK-')
+          ? b.booking_code
+          : formatDisplayId('BK', b?.booking_code || b?.id || t.booking_id || t.id, b?.confirmed_at || b?.created_at);
+      byBookingKey.set(rawBookingId, {
+        id: displayBookingId,
+        rawBookingId,
+        bookingId: displayBookingId,
+        requirementId: r?.requirement_code || r?.id || b?.requirement_id,
+        rawRequirementId: b?.requirement_id || r?.id,
+        origin: r?.pickup_address?.split(',')[0] || 'Origin',
+        destination: r?.destination_address?.split(',')[0] || 'Destination',
+        pickupAddress: r?.pickup_address,
+        destinationAddress: r?.destination_address,
+        materialType: r?.material_type || 'General Cargo',
+        capacityMt: Number(r?.required_capacity_mt) || 0,
+        vehicleType: r?.vehicle_type || t.vehicles?.vehicle_type || 'Commercial Vehicle',
+        bookingStatus: b?.booking_status || 'CONFIRMED',
+        paymentStatus: b?.payment_status || 'NOT_DUE',
+        rate: Number(t.vendor_rate) || 0,
+        hasAssignedFleet: !!(t.vehicle_id && t.driver_id),
+        tripId: t.trip_code || t.id,
+        rawTripId: t.id,
+        tripStatus: t.trip_status || 'LORRY_ASSIGNED',
+        confirmedAt: b?.confirmed_at || t.started_at,
+      });
+    });
+
+    const awardedReqIds: string[] = [];
+    const vrByReqId = new Map<string, any>();
+
+    (vrRes.data || []).forEach((vr: any) => {
+      const r = vr.requirements;
+      const vqItems = Array.isArray(vr.vendor_quotations) ? vr.vendor_quotations : [];
+      const isAwarded =
+        vr.status === 'AWARDED' ||
+        r?.status === 'BOOKED' ||
+        vqItems.some((vq: any) => vq.status === 'ACCEPTED' || vq.status === 'AWARDED');
+      if (!isAwarded || !vr.requirement_id) return;
+      awardedReqIds.push(vr.requirement_id);
+      vrByReqId.set(vr.requirement_id, vr);
+
+      const bookingsArr = Array.isArray(r?.bookings) ? r.bookings : (r?.bookings ? [r.bookings] : []);
+      bookingsArr.forEach((b: any) => {
+        if (!b || byBookingKey.has(b.id)) return;
+        const trip = Array.isArray(b.trips) ? b.trips[0] : b.trips;
+        const displayBookingId = b.booking_code || formatDisplayId('BK', b.id, b.confirmed_at || b.created_at);
+        byBookingKey.set(b.id, {
+          id: displayBookingId,
+          rawBookingId: b.id,
+          bookingId: displayBookingId,
+          requirementId: r?.requirement_code || r?.id,
+          rawRequirementId: r?.id,
+          origin: r?.pickup_address?.split(',')[0] || 'Origin',
+          destination: r?.destination_address?.split(',')[0] || 'Destination',
+          pickupAddress: r?.pickup_address,
+          destinationAddress: r?.destination_address,
+          materialType: r?.material_type || 'General Cargo',
+          capacityMt: Number(r?.required_capacity_mt) || 0,
+          vehicleType: r?.vehicle_type || 'Commercial Vehicle',
+          bookingStatus: b.booking_status || 'CONFIRMED',
+          paymentStatus: b.payment_status || 'NOT_DUE',
+          rate: Number(trip?.vendor_rate) || Number(vqItems[0]?.quoted_rate) || 0,
+          hasAssignedFleet: !!(trip && trip.vehicle_id && trip.driver_id),
+          tripId: trip?.trip_code || trip?.id,
+          rawTripId: trip?.id,
+          tripStatus: trip?.trip_status || 'PENDING_ASSIGNMENT',
+          confirmedAt: b.confirmed_at || b.created_at,
+        });
+      });
+    });
+
+    if (awardedReqIds.length > 0) {
+      const { data: extraBookings } = await supabase
+        .from('bookings')
+        .select('*, requirements(*), trips(*)')
+        .in('requirement_id', awardedReqIds);
+      (extraBookings || []).forEach((b: any) => {
+        if (!b || byBookingKey.has(b.id)) return;
+        const vr = vrByReqId.get(b.requirement_id);
+        const r = b.requirements || vr?.requirements;
+        const vqItems = Array.isArray(vr?.vendor_quotations) ? vr.vendor_quotations : [];
+        const trip = Array.isArray(b.trips) ? b.trips[0] : b.trips;
+        const displayBookingId = b.booking_code || formatDisplayId('BK', b.id, b.confirmed_at || b.created_at);
+        byBookingKey.set(b.id, {
+          id: displayBookingId,
+          rawBookingId: b.id,
+          bookingId: displayBookingId,
+          requirementId: r?.requirement_code || r?.id,
+          rawRequirementId: r?.id,
+          origin: r?.pickup_address?.split(',')[0] || 'Origin',
+          destination: r?.destination_address?.split(',')[0] || 'Destination',
+          pickupAddress: r?.pickup_address,
+          destinationAddress: r?.destination_address,
+          materialType: r?.material_type || 'General Cargo',
+          capacityMt: Number(r?.required_capacity_mt) || 0,
+          vehicleType: r?.vehicle_type || 'Commercial Vehicle',
+          bookingStatus: b.booking_status || 'CONFIRMED',
+          paymentStatus: b.payment_status || 'NOT_DUE',
+          rate: Number(trip?.vendor_rate) || Number(vqItems[0]?.quoted_rate) || 0,
+          hasAssignedFleet: !!(trip && trip.vehicle_id && trip.driver_id),
+          tripId: trip?.trip_code || trip?.id,
+          rawTripId: trip?.id,
+          tripStatus: trip?.trip_status || 'PENDING_ASSIGNMENT',
+          confirmedAt: b.confirmed_at || b.created_at,
+        });
+      });
+    }
+
+    return res.json({ success: true, bookings: Array.from(byBookingKey.values()) });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to fetch awarded bookings' });
+  }
+});
+
 // 3. Vendor View: Fetch Calling Vendor's Quotations (Zero Access to Competitor or Client Prices)
 app.get('/api/vendor/quotes/:requirementId', authenticateToken, async (req: Request, res: Response) => {
   try {
@@ -6120,15 +6385,15 @@ app.post('/api/trips/:tripId/assign', authenticateToken, async (req: Authenticat
  * Returns awarded trips for the calling vendor with commercial confidentiality enforcement
  */
 app.get('/api/vendor/trips', authenticateToken, async (req: Request, res: Response) => {
-  const vendorId = req.query.vendorId as string;
-  const db = getSupabaseClient(req.headers['authorization']);
+  const vendorId = String(req.query.vendorId || '').trim();
 
   if (!vendorId) {
     return res.status(400).json({ error: 'vendorId query parameter is required.' });
   }
 
   try {
-    const { data: trips, error } = await db
+    await ensureAdminAuth();
+    const { data: trips, error } = await supabase
       .from('trips')
       .select('*, bookings(*, requirements(*)), vehicles(*), drivers(*)')
       .eq('vendor_id', vendorId)
@@ -6845,20 +7110,56 @@ app.get('/api/trips/:tripId/lr', authenticateToken, async (req: Request, res: Re
  * - Enriched with cargo, route, LR, and e-waybill status
  * - Commercial financial metrics strictly omitted (confidentiality protection)
  */
-app.get('/api/driver/trips', authenticateToken, async (req: Request, res: Response) => {
-  const driverId = req.query.driverId as string;
-  const db = getSupabaseClient(req.headers['authorization']);
+app.get('/api/driver/trips', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  const rawDriverId = String(req.query.driverId || '').trim();
 
-  if (!driverId) {
+  if (!rawDriverId) {
     return res.status(400).json({ error: 'driverId query parameter is required.' });
   }
 
   try {
-    const { data: trips, error } = await db
+    await ensureAdminAuth();
+    let targetDriverId = rawDriverId;
+
+    let { data: trips, error } = await supabase
       .from('trips')
-      .select('*, bookings(*, requirements(*, client_companies(*))), vehicles(*), vendor_companies:vendor_id(*)')
-      .eq('driver_id', driverId)
+      .select('*, bookings(*, requirements(*, client_companies(*))), vehicles(*), drivers(*), vendor_companies:vendor_id(*)')
+      .eq('driver_id', targetDriverId)
       .order('created_at', { ascending: false });
+
+    // If rawDriverId is a user_accounts.id instead of drivers.id, resolve drivers.id via mobile
+    if (!error && (!trips || trips.length === 0)) {
+      let lookupMobile = req.user?.mobile ? String(req.user.mobile).replace(/[^0-9]/g, '').slice(-10) : '';
+      if (!lookupMobile && /^[0-9a-f-]{36}$/i.test(rawDriverId)) {
+        const { data: ua } = await supabase
+          .from('user_accounts')
+          .select('mobile')
+          .eq('id', rawDriverId)
+          .maybeSingle();
+        if (ua?.mobile) {
+          lookupMobile = String(ua.mobile).replace(/[^0-9]/g, '').slice(-10);
+        }
+      }
+      if (lookupMobile.length >= 10) {
+        const { data: drvRow } = await supabase
+          .from('drivers')
+          .select('id')
+          .or(`mobile.ilike.%${lookupMobile}%,phone.ilike.%${lookupMobile}%`)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (drvRow?.id && drvRow.id !== targetDriverId) {
+          targetDriverId = drvRow.id;
+          const retry = await supabase
+            .from('trips')
+            .select('*, bookings(*, requirements(*, client_companies(*))), vehicles(*), drivers(*), vendor_companies:vendor_id(*)')
+            .eq('driver_id', targetDriverId)
+            .order('created_at', { ascending: false });
+          trips = retry.data;
+          error = retry.error;
+        }
+      }
+    }
 
     if (error) {
       return res.status(500).json({ error: error.message });
@@ -6869,7 +7170,7 @@ app.get('/api/driver/trips', authenticateToken, async (req: Request, res: Respon
     let docMap: Record<string, { lrNumber?: string; ewaybillNumber?: string }> = {};
 
     if (tripIds.length > 0) {
-      const { data: docs } = await db
+      const { data: docs } = await supabase
         .from('documents')
         .select('*')
         .in('reference_id', tripIds)
@@ -6921,11 +7222,22 @@ app.get('/api/driver/trips', authenticateToken, async (req: Request, res: Respon
         materialType: reqData?.material_type || 'Cargo',
         capacityMt: Number(reqData?.required_capacity_mt || 0),
         loadingDatetime: reqData?.loading_datetime,
+        expectedDeliveryDatetime: reqData?.expected_delivery_datetime || reqData?.unloading_datetime || null,
+        bookingCode: t.bookings?.booking_code || `TRUCKX-BK-${String(t.booking_id || '').slice(0, 8).toUpperCase()}`,
+        vendorPhone: vendorData?.contact_phone || vendorData?.phone || '',
+        driver: t.drivers
+          ? {
+            id: t.drivers.id,
+            fullName: t.drivers.full_name || t.drivers.name || 'Assigned Driver',
+            mobile: t.drivers.mobile || t.drivers.phone || '',
+          }
+          : null,
         vehicle: vehicleData
           ? {
             id: vehicleData.id,
             registrationNumber: vehicleData.registration_number,
             vehicleType: vehicleData.vehicle_type,
+            model: vehicleData.model || vehicleData.vehicle_model || '',
           }
           : null,
         lrNumber: effectiveLr || null,
@@ -6960,21 +7272,61 @@ function calculateHaversineDistanceKm(lat1: number, lon1: number, lat2: number, 
   return Math.round(R * c * 1000) / 1000;
 }
 
-const VALID_MILESTONE_PROGRESSION: Record<string, string[]> = {
-  CREATED: ['LORRY_ASSIGNED', 'DISPATCHED', 'AT_LOADING'],
-  LORRY_ASSIGNED: ['DISPATCHED', 'AT_LOADING'],
-  DISPATCHED: ['AT_LOADING', 'IN_TRANSIT'],
-  AT_LOADING: ['IN_TRANSIT'],
-  IN_TRANSIT: ['AT_UNLOADING', 'DELIVERED'],
-  AT_UNLOADING: ['DELIVERED', 'COMPLETED'],
-  DELIVERED: ['COMPLETED'],
-  COMPLETED: [],
+const TRIP_STAGE_RANK: Record<string, number> = {
+  CREATED: 0,
+  LORRY_ASSIGNED: 1,
+  DRIVER_ACCEPTED: 2,
+  VEHICLE_READY: 3,
+  DISPATCHED: 3,
+  STARTED_TOWARDS_PICKUP: 4,
+  REACHED_PICKUP: 5,
+  AT_LOADING: 5,
+  LOADING_STARTED: 6,
+  LOADING_COMPLETED: 7,
+  TRIP_STARTED: 8,
+  IN_TRANSIT: 9,
+  REACHED_DESTINATION: 10,
+  AT_UNLOADING: 10,
+  UNLOADING_STARTED: 11,
+  UNLOADING_COMPLETED: 12,
+  POD_UPLOADED: 13,
+  DELIVERED: 13,
+  COMPLETED: 14,
+};
+
+const MILESTONE_LABELS: Record<string, string> = {
+  CREATED: 'Booking Created',
+  LORRY_ASSIGNED: 'Booking Request Received',
+  DRIVER_ACCEPTED: 'Request Accepted',
+  DRIVER_REJECTED: 'Request Rejected',
+  VEHICLE_READY: 'Vehicle Ready',
+  DISPATCHED: 'Dispatched',
+  STARTED_TOWARDS_PICKUP: 'Started Towards Pickup',
+  REACHED_PICKUP: 'Reached Pickup Location',
+  AT_LOADING: 'Reached Pickup Location',
+  LOADING_STARTED: 'Loading Started',
+  LOADING_COMPLETED: 'Loading Completed',
+  TRIP_STARTED: 'Trip Started',
+  IN_TRANSIT: 'In Transit',
+  REACHED_DESTINATION: 'Reached Destination',
+  AT_UNLOADING: 'Reached Destination',
+  UNLOADING_STARTED: 'Unloading Started',
+  UNLOADING_COMPLETED: 'Unloading Completed',
+  POD_UPLOADED: 'Upload POD',
+  DELIVERED: 'Upload POD',
+  COMPLETED: 'Delivery Completed',
 };
 
 function isValidMilestoneTransition(currentStatus: string, nextStatus: string): boolean {
   if (currentStatus === nextStatus) return true;
-  const allowed = VALID_MILESTONE_PROGRESSION[currentStatus] || [];
-  return allowed.includes(nextStatus);
+  if (nextStatus === 'DRIVER_REJECTED' && ['CREATED', 'LORRY_ASSIGNED'].includes(currentStatus)) {
+    return true;
+  }
+  if (currentStatus === 'DELIVERED' && nextStatus === 'COMPLETED') return true;
+  const curRank = TRIP_STAGE_RANK[currentStatus];
+  const nextRank = TRIP_STAGE_RANK[nextStatus];
+  if (curRank === undefined || nextRank === undefined) return false;
+  return nextRank > curRank;
 }
 
 // In-memory telemetry cache as robust fallback
@@ -7326,17 +7678,17 @@ app.post('/api/trips/:tripId/location-ping', authenticateToken, async (req: Auth
  */
 app.post('/api/trips/:tripId/milestone', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   const tripId = req.params.tripId as string;
-  const { newStatus, notes, updatedBy } = req.body;
-  const db = getSupabaseClient(req.headers['authorization'] as string | undefined);
+  const { newStatus, notes, updatedBy, updatedByRole, updatedByName } = req.body;
 
   if (!tripId || !newStatus) {
     return res.status(400).json({ error: 'tripId and newStatus are required.' });
   }
 
   try {
-    const { data: trip, error: tErr } = await db
+    await ensureAdminAuth();
+    const { data: trip, error: tErr } = await supabase
       .from('trips')
-      .select('*')
+      .select('*, bookings(id, client_id, booking_code, booking_status)')
       .eq('id', tripId)
       .maybeSingle();
 
@@ -7356,7 +7708,11 @@ app.post('/api/trips/:tripId/milestone', authenticateToken, async (req: Authenti
       }
     }
 
-    const currentStatus = trip.trip_status || 'CREATED';
+    const cachedStatus = memoryTripTelemetry.get(tripId)?.tripStatus;
+    const currentStatus =
+      cachedStatus && (TRIP_STAGE_RANK[cachedStatus] ?? 0) > (TRIP_STAGE_RANK[trip.trip_status || 'CREATED'] ?? 0)
+        ? cachedStatus
+        : trip.trip_status || 'CREATED';
 
     // State Sequence Validation
     if (!isValidMilestoneTransition(currentStatus, newStatus)) {
@@ -7369,30 +7725,72 @@ app.post('/api/trips/:tripId/milestone', authenticateToken, async (req: Authenti
     }
 
     const now = new Date().toISOString();
+    const actorRole = String(updatedByRole || req.user?.role || 'DRIVER').toUpperCase();
+    const actorId = updatedBy || req.user?.userId || trip.driver_id || trip.vendor_id || '00000000-0000-0000-0000-000000000001';
+    const stageLabel = MILESTONE_LABELS[newStatus] || newStatus.replace(/_/g, ' ');
     const updatePayload: any = { trip_status: newStatus };
 
-    if (newStatus === 'IN_TRANSIT' && !trip.started_at) {
+    if ((newStatus === 'TRIP_STARTED' || newStatus === 'IN_TRANSIT') && !trip.started_at) {
       updatePayload.started_at = now;
     }
-    if (newStatus === 'COMPLETED') {
+    if (newStatus === 'COMPLETED' || newStatus === 'DELIVERED') {
       updatePayload.completed_at = now;
     }
 
-    // 1. Update trip status
-    const { error: updErr } = await db.from('trips').update(updatePayload).eq('id', tripId);
+    // 1. Update trip status (with legacy DB check-constraint fallback if needed)
+    let { error: updErr } = await supabase.from('trips').update(updatePayload).eq('id', tripId);
+    if (updErr) {
+      const legacyStatus =
+        ['DRIVER_ACCEPTED', 'VEHICLE_READY', 'STARTED_TOWARDS_PICKUP', 'DISPATCHED'].includes(newStatus)
+          ? 'DISPATCHED'
+          : ['REACHED_PICKUP', 'AT_LOADING', 'LOADING_STARTED', 'LOADING_COMPLETED'].includes(newStatus)
+            ? 'AT_LOADING'
+            : ['TRIP_STARTED', 'IN_TRANSIT'].includes(newStatus)
+              ? 'IN_TRANSIT'
+              : ['REACHED_DESTINATION', 'AT_UNLOADING', 'UNLOADING_STARTED', 'UNLOADING_COMPLETED'].includes(newStatus)
+                ? 'AT_UNLOADING'
+                : ['POD_UPLOADED', 'DELIVERED'].includes(newStatus)
+                  ? 'DELIVERED'
+                  : newStatus === 'COMPLETED'
+                    ? 'COMPLETED'
+                    : 'LORRY_ASSIGNED';
+      const retry = await supabase.from('trips').update({ ...updatePayload, trip_status: legacyStatus }).eq('id', tripId);
+      updErr = retry.error;
+    }
     if (updErr) {
       return res.status(500).json({ error: updErr.message || 'Failed to update milestone status.' });
     }
 
+    const cachedTelem = memoryTripTelemetry.get(tripId) || {};
+    memoryTripTelemetry.set(tripId, { ...cachedTelem, tripStatus: newStatus });
+
     // 2. Synchronize booking status
     if (trip.booking_id) {
-      let bookingStatus = null;
-      if (newStatus === 'IN_TRANSIT') bookingStatus = 'IN_PROGRESS';
-      else if (newStatus === 'DELIVERED') bookingStatus = 'DELIVERED';
-      else if (newStatus === 'COMPLETED') bookingStatus = 'COMPLETED';
+      let bookingStatus: string | null = null;
+      if (
+        [
+          'STARTED_TOWARDS_PICKUP',
+          'REACHED_PICKUP',
+          'AT_LOADING',
+          'LOADING_STARTED',
+          'LOADING_COMPLETED',
+          'TRIP_STARTED',
+          'IN_TRANSIT',
+          'REACHED_DESTINATION',
+          'AT_UNLOADING',
+          'UNLOADING_STARTED',
+          'UNLOADING_COMPLETED',
+        ].includes(newStatus)
+      ) {
+        bookingStatus = 'IN_PROGRESS';
+      } else if (newStatus === 'DELIVERED') {
+        bookingStatus = 'DELIVERED';
+      } else if (newStatus === 'COMPLETED') {
+        bookingStatus = 'COMPLETED';
+      }
 
       if (bookingStatus) {
-        await db
+        await supabase
           .from('bookings')
           .update({ booking_status: bookingStatus })
           .eq('id', trip.booking_id);
@@ -7400,63 +7798,145 @@ app.post('/api/trips/:tripId/milestone', authenticateToken, async (req: Authenti
     }
 
     // 3. Log Waypoint Event
+    const actorTag = `[${actorRole}${updatedByName ? `: ${updatedByName}` : ''}]`;
+    const wpNotes = notes ? `${notes} ${actorTag}` : `Stage updated to ${stageLabel} ${actorTag}`;
     const wpEvent = {
       id: crypto.randomUUID(),
       trip_id: tripId,
       event_type: newStatus,
       location_latitude: trip.last_latitude,
       location_longitude: trip.last_longitude,
-      notes: notes || `Milestone updated to ${newStatus}.`,
+      notes: wpNotes,
       triggered_at: now,
       created_at: now,
     };
 
     // Always record waypoint event in memory immediately
     const wpList = memoryWaypointEvents.get(tripId) || [];
-    wpList.unshift(wpEvent);
+    wpList.unshift({ ...wpEvent, updated_by: actorId, updated_by_role: actorRole, updated_by_name: updatedByName || null });
     memoryWaypointEvents.set(tripId, wpList);
 
     try {
-      await db.from('trip_waypoint_events').insert([wpEvent]);
+      await supabase.from('trip_waypoint_events').insert([wpEvent]);
     } catch { }
 
     // 4. Audit Log in auth_audit_log
     recordAuditLog({
-      userId: updatedBy || trip.driver_id || trip.vendor_id || '00000000-0000-0000-0000-000000000001',
-      userType: 'SYSTEM',
+      userId: actorId,
+      userType: actorRole,
       eventType: 'TRIP_MILESTONE_UPDATED',
       details: {
         trip_id: tripId,
         previous_status: currentStatus,
         new_status: newStatus,
-        notes: notes || null,
+        updated_by: actorId,
+        updated_by_role: actorRole,
+        updated_by_name: updatedByName || null,
+        notes: wpNotes,
         updated_at: now,
       },
     });
     try {
       await supabase.from('auth_audit_log').insert([
         {
-          user_id: updatedBy || trip.driver_id || trip.vendor_id || '00000000-0000-0000-0000-000000000001',
-          user_type: 'SYSTEM',
+          user_id: actorId,
+          user_type: actorRole,
           event_type: 'TRIP_MILESTONE_UPDATED',
           details: {
             trip_id: tripId,
             previous_status: currentStatus,
             new_status: newStatus,
-            notes: notes || null,
+            updated_by_role: actorRole,
+            updated_by_name: updatedByName || null,
+            notes: wpNotes,
             updated_at: now,
           },
         },
       ]);
     } catch { }
 
+    // 5. Dispatch Push Notifications for Key Milestones & Vendor Backup Updates
+    const tripCode = formatTripCode(tripId, trip.created_at);
+    const clientId = (trip as any).bookings?.client_id;
+    const isVendorUpdate = actorRole === 'VENDOR';
+    const keyPushStages = new Set([
+      'LORRY_ASSIGNED',
+      'DRIVER_ACCEPTED',
+      'REACHED_PICKUP',
+      'AT_LOADING',
+      'LOADING_COMPLETED',
+      'TRIP_STARTED',
+      'IN_TRANSIT',
+      'REACHED_DESTINATION',
+      'AT_UNLOADING',
+      'DELIVERED',
+      'COMPLETED',
+    ]);
+
+    if (keyPushStages.has(newStatus) || isVendorUpdate) {
+      const actorDesc = isVendorUpdate ? 'Vendor updated' : 'Driver updated';
+      const title = isVendorUpdate ? `Vendor Update: ${stageLabel}` : `Trip Update: ${stageLabel}`;
+      const message = `${actorDesc} ${tripCode} to "${stageLabel}".`;
+      const eventKey = `TRIP_MILESTONE_${tripId}_${newStatus}_${actorRole}`;
+
+      if (isVendorUpdate && trip.driver_id) {
+        NotificationService.dispatchRoleNotification({
+          userId: trip.driver_id,
+          role: 'DRIVER',
+          title,
+          message,
+          notificationType: 'TRIP_MILESTONE_UPDATED',
+          category: 'shipment',
+          entityType: 'TRIP',
+          entityId: tripId,
+          deepLink: 'DRIVER_TRIP_DETAILS',
+          eventKey: `${eventKey}_DRIVER`,
+          data: { tripId, bookingId: trip.booking_id, status: newStatus, updatedByRole: actorRole },
+        }).catch(() => {});
+      }
+
+      if (!isVendorUpdate && trip.vendor_id) {
+        NotificationService.dispatchRoleNotification({
+          userId: trip.vendor_id,
+          role: 'VENDOR',
+          title,
+          message,
+          notificationType: 'TRIP_MILESTONE_UPDATED',
+          category: 'shipment',
+          entityType: 'TRIP',
+          entityId: tripId,
+          deepLink: 'VENDOR_TRIP_DETAILS',
+          eventKey: `${eventKey}_VENDOR`,
+          data: { tripId, bookingId: trip.booking_id, status: newStatus, updatedByRole: actorRole },
+        }).catch(() => {});
+      }
+
+      if (clientId) {
+        NotificationService.dispatchRoleNotification({
+          userId: clientId,
+          role: 'CLIENT',
+          title,
+          message,
+          notificationType: 'TRIP_MILESTONE_UPDATED',
+          category: 'shipment',
+          entityType: 'TRIP',
+          entityId: tripId,
+          deepLink: 'CLIENT_BOOKING_TRACKING',
+          eventKey: `${eventKey}_CLIENT`,
+          data: { tripId, bookingId: trip.booking_id, status: newStatus, updatedByRole: actorRole },
+        }).catch(() => {});
+      }
+    }
+
     return res.json({
       success: true,
       tripId,
       previousStatus: currentStatus,
       newStatus,
+      updatedBy: actorId,
+      updatedByRole: actorRole,
       updatedAt: now,
-      message: `Trip milestone transitioned from ${currentStatus} to ${newStatus} successfully.`,
+      message: `Trip stage updated to ${stageLabel}.`,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || 'Milestone update failed.' });

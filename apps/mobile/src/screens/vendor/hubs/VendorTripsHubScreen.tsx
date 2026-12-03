@@ -92,14 +92,41 @@ export const VendorTripsHubScreen: React.FC<VendorTripsHubScreenProps> = ({
     }
   }, [initialTripId, trips]);
 
+  const isInTransitStatus = (s?: string) =>
+    [
+      'LORRY_ASSIGNED',
+      'DRIVER_ACCEPTED',
+      'VEHICLE_READY',
+      'DISPATCHED',
+      'STARTED_TOWARDS_PICKUP',
+      'REACHED_PICKUP',
+      'AT_LOADING',
+      'LOADING_STARTED',
+      'LOADING_COMPLETED',
+      'TRIP_STARTED',
+      'IN_TRANSIT',
+      'REACHED_DESTINATION',
+      'AT_UNLOADING',
+      'UNLOADING_STARTED',
+      'UNLOADING_COMPLETED',
+      'ACTIVE',
+    ].includes((s || '').toUpperCase());
+
+  const inTransitCount = trips.filter((t) => isInTransitStatus(t.tripStatus || t.status)).length;
+  const deliveredCount = trips.filter((t) =>
+    ['DELIVERED', 'COMPLETED', 'POD_UPLOADED'].includes((t.tripStatus || t.status || '').toUpperCase())
+  ).length;
+
   useEffect(() => {
     let list = [...trips];
     if (activeFilter === 'IN_TRANSIT') {
-      list = list.filter((t) => ['IN_TRANSIT', 'DISPATCHED', 'ACTIVE'].includes((t.status || '').toUpperCase()));
+      list = list.filter((t) => isInTransitStatus(t.tripStatus || t.status));
     } else if (activeFilter === 'DELIVERED') {
-      list = list.filter((t) => (t.status || '').toUpperCase() === 'DELIVERED');
+      list = list.filter((t) =>
+        ['DELIVERED', 'COMPLETED', 'POD_UPLOADED'].includes((t.tripStatus || t.status || '').toUpperCase())
+      );
     } else if (activeFilter === 'POD_PENDING') {
-      list = list.filter((t) => !t.podUrl && (t.status || '').toUpperCase() !== 'CANCELLED');
+      list = list.filter((t) => !t.podUrl && (t.tripStatus || t.status || '').toUpperCase() !== 'CANCELLED');
     }
     setFilteredTrips(list);
   }, [trips, activeFilter]);
@@ -169,7 +196,7 @@ export const VendorTripsHubScreen: React.FC<VendorTripsHubScreenProps> = ({
           onPress={() => setActiveFilter('IN_TRANSIT')}
         >
           <Text style={[styles.filterTabText, activeFilter === 'IN_TRANSIT' && styles.filterTabTextActive]}>
-            In Transit
+            In Transit ({inTransitCount})
           </Text>
         </TouchableOpacity>
 
@@ -178,7 +205,7 @@ export const VendorTripsHubScreen: React.FC<VendorTripsHubScreenProps> = ({
           onPress={() => setActiveFilter('DELIVERED')}
         >
           <Text style={[styles.filterTabText, activeFilter === 'DELIVERED' && styles.filterTabTextActive]}>
-            Delivered
+            Delivered ({deliveredCount})
           </Text>
         </TouchableOpacity>
 

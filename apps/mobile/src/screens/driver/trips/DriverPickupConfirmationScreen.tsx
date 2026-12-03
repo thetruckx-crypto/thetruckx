@@ -290,7 +290,7 @@ export const DriverPickupConfirmationScreen: React.FC<DriverPickupConfirmationSc
                 </View>
                 <View style={[styles.stagePill, { backgroundColor: '#F1F5F9' }]}>
                   <Text style={[styles.stagePillText, { color: '#0F172A' }]}>
-                    {trip.tripCode || formatDisplayId('TR', trip.startedAt, trip.id)}
+                    {trip.tripCode || formatDisplayId('TR', trip.id, trip.startedAt)}
                   </Text>
                 </View>
               </View>

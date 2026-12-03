@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,8 @@ import {
   ActivityIndicator,
   Modal,
   Alert,
+  AppState,
+  AppStateStatus,
 } from 'react-native';
 import {
   Truck,
@@ -21,7 +23,6 @@ import {
   FileText,
   History,
   Phone,
-  Bell,
   User,
   Settings,
   HelpCircle,
@@ -31,9 +32,12 @@ import {
   AlertCircle,
   Layers,
   Sun,
+  X,
 } from 'lucide-react-native';
 import { BrandLogoHeader } from '../../../components/BrandLogoHeader';
 import { driverService } from '../../../services/driverService';
+import { authService } from '../../../services/authService';
+import { showSystemPushNotification } from '../../../services/notificationService';
 import { DriverTripItem } from '../../../types';
 import { supabase } from '../../../supabase';
 import { formatDisplayId } from '../../../utils/idGenerator';
@@ -83,10 +87,9 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
 
   const loadData = useCallback(async () => {
     try {
-      const [profile, tripList] = await Promise.all([
-        driverService.getDriverProfile(driverId, initialMobile),
-        driverService.getDriverTrips(driverId || 'drv-temp'),
-      ]);
+      const profile = await driverService.getDriverProfile(driverId, initialMobile);
+      const effectiveId = profile?.id || driverId || '';
+      const tripList = effectiveId ? await driverService.getDriverTrips(effectiveId, initialMobile) : [];
       setDriverProfile(profile);
       setTrips(tripList);
     } catch {
@@ -97,19 +100,57 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
     }
   }, [driverId, initialMobile]);
 
+  const notifiedTripIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     loadData();
 
-    // Live Supabase Realtime sync for driver trips
-    const channel = supabase
-      .channel('driver_dashboard_live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => loadData())
-      .subscribe();
+    // Live Supabase Realtime sync for driver trips + foreground push notification on new trip assignment
+    const liveDriverId = driverProfile?.id || driverId;
+    const channelName = `driver_dashboard_live_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    let channel: any = null;
+    try {
+      channel = supabase
+        .channel(channelName)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, (payload: any) => {
+          const newTrip = payload?.new;
+          if (
+            newTrip &&
+            newTrip.id &&
+            newTrip.trip_status === 'LORRY_ASSIGNED' &&
+            (!liveDriverId || newTrip.driver_id === liveDriverId) &&
+            !notifiedTripIdsRef.current.has(newTrip.id)
+          ) {
+            notifiedTripIdsRef.current.add(newTrip.id);
+            showSystemPushNotification(
+              'New Trip Assigned!',
+              'You have been assigned to a new transport trip. Open Trips to view route & vehicle details.',
+              { tripId: newTrip.id, deepLink: 'DRIVER_TRIP_DETAILS', notificationType: 'TRIP_ASSIGNED' }
+            ).catch(() => {});
+          }
+          loadData();
+        })
+        .subscribe();
+    } catch {
+      // Non-blocking realtime subscription fallback
+    }
+
+    const pollTimer = setInterval(() => {
+      loadData();
+    }, 12000);
+
+    const appStateSub = AppState?.addEventListener?.('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        loadData();
+      }
+    });
 
     return () => {
-      supabase.removeChannel(channel);
+      if (channel) supabase.removeChannel(channel);
+      clearInterval(pollTimer);
+      appStateSub?.remove?.();
     };
-  }, [loadData]);
+  }, [loadData, driverId]);
 
   const handleRefresh = () => {
     setRefreshing(true);
@@ -158,28 +199,20 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
         <View style={styles.headerLeftCol}>
           <Text style={styles.headerGreeting}>Welcome,</Text>
           <Text style={styles.headerDriverName} numberOfLines={1}>
-            {driverProfile?.fullName || 'Commercial Pilot'}
+            {driverProfile?.fullName && driverProfile.fullName !== 'Registration in progress'
+              ? driverProfile.fullName
+              : 'Driver'}
           </Text>
           <View style={styles.headerStatusRow}>
             <View style={[styles.headerStatusDot, { backgroundColor: isApproved ? '#10B981' : '#F59E0B' }]} />
-            <Text style={[styles.headerStatusText, { color: isApproved ? '#059669' : '#D97706' }]}>
-              {isApproved ? 'Verified Pilot' : 'Verification Under Review'}
+            <Text style={[styles.headerStatusText, { color: isApproved ? '#059669' : '#D97706' }]} numberOfLines={1}>
+              {isApproved ? 'Verified Driver' : 'Verification Pending'}
+              {driverProfile?.vendorName ? ` • ${driverProfile.vendorName}` : ''}
             </Text>
           </View>
         </View>
 
         <View style={styles.topActions}>
-          <TouchableOpacity
-            style={styles.cleanBellBtn}
-            onPress={onNavigateNotifications}
-            accessibilityLabel="Notifications"
-          >
-            <Bell size={24} color="#0F172A" />
-            <View style={styles.cleanNotificationBadge}>
-              <Text style={styles.cleanNotificationBadgeText}>1</Text>
-            </View>
-          </TouchableOpacity>
-
           <TouchableOpacity
             style={styles.avatarBtn}
             onPress={() => setMenuModalVisible(true)}
@@ -226,7 +259,7 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
           <View style={styles.statusCol}>
             <Text style={styles.statusColLabel}>ASSIGNED VEHICLE</Text>
             <Text style={[styles.statusColVal, { color: '#0F172A' }]} numberOfLines={1}>
-              {activeTrip?.vehicleNumber || driverProfile?.vehicleRegistrationNumber || 'Fleet Dispatched'}
+              {activeTrip?.vehicleNumber || driverProfile?.vehicleRegistrationNumber || 'Not Assigned'}
             </Text>
           </View>
         </View>
@@ -236,15 +269,22 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
           <View style={styles.pilotInfoCol}>
             <View style={styles.badgeRow}>
               <View style={styles.verifiedPill}>
-                <ShieldCheck size={13} color="#10B981" />
-                <Text style={styles.verifiedText}>TRUCKS VERIFIED PILOT</Text>
+                <ShieldCheck size={13} color={isApproved ? '#10B981' : '#F59E0B'} />
+                <Text style={[styles.verifiedText, !isApproved && { color: '#D97706' }]}>
+                  {isApproved ? 'TRUCKX VERIFIED DRIVER' : 'VERIFICATION PENDING'}
+                </Text>
               </View>
             </View>
             <Text style={[styles.driverName, sunlightMode && { color: '#0F172A' }]}>
-              {driverProfile?.fullName || 'Commercial Driver'}
+              {driverProfile?.fullName && driverProfile.fullName !== 'Registration in progress'
+                ? driverProfile.fullName
+                : 'Driver'}
             </Text>
             <Text style={[styles.licenceNo, sunlightMode && { color: '#475569' }]}>
-              {driverProfile?.licenceNumber ? `DL: ${driverProfile.licenceNumber}` : 'DL Pending Verification'}{driverProfile?.vendorName ? ` • ${driverProfile.vendorName}` : ''}
+              {driverProfile?.licenceNumber ? `DL: ${driverProfile.licenceNumber}` : 'DL Pending Verification'}
+            </Text>
+            <Text style={[styles.licenceNo, { color: '#F05A22', fontWeight: '700', marginTop: 2 }]} numberOfLines={1}>
+              Vendor: {driverProfile?.vendorName || 'Direct / Independent Fleet'}
             </Text>
             {/* Canonical Driver ID and Account ID Badges */}
             <View style={styles.idChipRow}>
@@ -278,7 +318,7 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
                 </Text>
               </View>
               <Text style={[styles.tripIdText, sunlightMode && { color: '#475569' }]}>
-                {activeTrip.tripCode || formatDisplayId('TR', activeTrip.startedAt, activeTrip.id)}
+                {activeTrip.tripCode || formatDisplayId('TR', activeTrip.id, activeTrip.startedAt)}
               </Text>
             </View>
 
@@ -422,23 +462,10 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
               <Layers size={20} color="#0EA5E9" />
             </View>
             <Text style={styles.gridActionTitle}>Vehicle Details</Text>
-            <Text style={styles.gridActionSub}>Assigned lorry & RC</Text>
+            <Text style={styles.gridActionSub}>Assigned vehicle & info</Text>
           </TouchableOpacity>
 
-          {/* Card 4: Notifications */}
-          <TouchableOpacity
-            style={styles.gridActionCard}
-            onPress={onNavigateNotifications}
-            activeOpacity={0.8}
-          >
-            <View style={[styles.gridIconWrap, { backgroundColor: 'rgba(245, 158, 11, 0.12)' }]}>
-              <Bell size={20} color="#F59E0B" />
-            </View>
-            <Text style={styles.gridActionTitle}>Notifications</Text>
-            <Text style={styles.gridActionSub}>Dispatches & alerts</Text>
-          </TouchableOpacity>
-
-          {/* Card 5: Trip History */}
+          {/* Card 4: Booking History */}
           <TouchableOpacity
             style={styles.gridActionCard}
             onPress={onNavigateTripHistory}
@@ -447,8 +474,8 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
             <View style={[styles.gridIconWrap, { backgroundColor: 'rgba(59, 130, 246, 0.12)' }]}>
               <History size={20} color="#3B82F6" />
             </View>
-            <Text style={styles.gridActionTitle}>Trip History</Text>
-            <Text style={styles.gridActionSub}>Past completed loads</Text>
+            <Text style={styles.gridActionTitle}>Booking History</Text>
+            <Text style={styles.gridActionSub}>Active, pending & past trips</Text>
           </TouchableOpacity>
 
           {/* Card 6: Help & Support */}
@@ -466,59 +493,110 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
         </View>
       </ScrollView>
 
-      {/* Vehicle Details Modal */}
+      {/* Vehicle Details Modal — Centered & Responsive */}
       <Modal
         visible={vehicleModalVisible}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => setVehicleModalVisible(false)}
       >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setVehicleModalVisible(false)}
-        >
-          <View style={styles.vehicleModalCard} onStartShouldSetResponder={() => true}>
+        <View style={styles.vehicleModalOverlay}>
+          <View style={styles.vehicleModalCard}>
             <View style={styles.vehicleModalHeader}>
               <View style={styles.vehicleModalIcon}>
                 <Truck size={22} color="#F05A22" />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.vehicleModalTitle}>Assigned Vehicle Details</Text>
-                <Text style={styles.vehicleModalSub}>THE TRUCKX Commercial Fleet Link</Text>
+                <Text style={styles.vehicleModalSub}>THE TRUCKX Fleet Assignment</Text>
               </View>
+              <TouchableOpacity
+                style={styles.vehicleModalTopCloseBtn}
+                onPress={() => setVehicleModalVisible(false)}
+                accessibilityLabel="Close Assigned Vehicle Details"
+                hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+              >
+                <X size={18} color="#0F172A" />
+              </TouchableOpacity>
             </View>
 
-            <View style={styles.vehicleDetailRow}>
-              <Text style={styles.vehicleDetailLabel}>Vehicle Registration</Text>
-              <Text style={styles.vehicleDetailVal}>
-                {activeTrip?.vehicleNumber || driverProfile?.vehicleRegistrationNumber || 'Assigned per Dispatch'}
-              </Text>
-            </View>
-            <View style={styles.vehicleDetailRow}>
-              <Text style={styles.vehicleDetailLabel}>Associated Transporter</Text>
-              <Text style={styles.vehicleDetailVal}>{driverProfile?.vendorName || 'Independent Fleet Pilot'}</Text>
-            </View>
-            <View style={styles.vehicleDetailRow}>
-              <Text style={styles.vehicleDetailLabel}>Vehicle Category</Text>
-              <Text style={styles.vehicleDetailVal}>{driverProfile?.vehicleCategory || 'Heavy Commercial Vehicle (HCV)'}</Text>
-            </View>
-            <View style={styles.vehicleDetailRow}>
-              <Text style={styles.vehicleDetailLabel}>GPS Telemetry Status</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#10B981' }} />
-                <Text style={[styles.vehicleDetailVal, { color: '#10B981' }]}>Active GPS Tracking</Text>
+            {driverProfile?.assignedVehicle || activeTrip?.vehicleNumber ? (
+              <>
+                <View style={styles.vehicleDetailRow}>
+                  <Text style={styles.vehicleDetailLabel}>Registration Number</Text>
+                  <Text style={styles.vehicleDetailVal}>
+                    {driverProfile?.assignedVehicle?.registrationNumber || activeTrip?.vehicleNumber}
+                  </Text>
+                </View>
+                <View style={styles.vehicleDetailRow}>
+                  <Text style={styles.vehicleDetailLabel}>Vehicle Type</Text>
+                  <Text style={styles.vehicleDetailVal}>
+                    {driverProfile?.assignedVehicle?.vehicleType || activeTrip?.vehicleType || '—'}
+                  </Text>
+                </View>
+                {(driverProfile?.assignedVehicle?.model || activeTrip?.vehicleModel) ? (
+                  <View style={styles.vehicleDetailRow}>
+                    <Text style={styles.vehicleDetailLabel}>Model / Body</Text>
+                    <Text style={styles.vehicleDetailVal}>
+                      {[
+                        driverProfile?.assignedVehicle?.model || activeTrip?.vehicleModel,
+                        driverProfile?.assignedVehicle?.bodyType,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </Text>
+                  </View>
+                ) : null}
+                {driverProfile?.assignedVehicle?.capacityMt ? (
+                  <View style={styles.vehicleDetailRow}>
+                    <Text style={styles.vehicleDetailLabel}>Rated Capacity</Text>
+                    <Text style={styles.vehicleDetailVal}>
+                      {driverProfile.assignedVehicle.capacityMt} MT
+                    </Text>
+                  </View>
+                ) : null}
+                <View style={styles.vehicleDetailRow}>
+                  <Text style={styles.vehicleDetailLabel}>Transporter</Text>
+                  <Text style={styles.vehicleDetailVal} numberOfLines={2}>
+                    {driverProfile?.vendorName || activeTrip?.vendorName || 'Independent Driver'}
+                  </Text>
+                </View>
+                <View style={[styles.vehicleDetailRow, { borderBottomWidth: 0 }]}>
+                  <Text style={styles.vehicleDetailLabel}>Verification Status</Text>
+                  <Text
+                    style={[
+                      styles.vehicleDetailVal,
+                      {
+                        color:
+                          driverProfile?.assignedVehicle?.verificationStatus === 'APPROVED'
+                            ? '#059669'
+                            : '#EA580C',
+                      },
+                    ]}
+                  >
+                    {driverProfile?.assignedVehicle?.verificationStatus || 'Assigned'}
+                  </Text>
+                </View>
+              </>
+            ) : (
+              <View style={styles.vehicleEmptyBox}>
+                <Truck size={28} color="#94A3B8" />
+                <Text style={styles.vehicleEmptyTitle}>No Vehicle Assigned Yet</Text>
+                <Text style={styles.vehicleEmptySub}>
+                  Your transporter or operations team has not linked a vehicle to your driver account yet.
+                </Text>
               </View>
-            </View>
+            )}
 
             <TouchableOpacity
               style={styles.vehicleModalCloseBtn}
               onPress={() => setVehicleModalVisible(false)}
+              activeOpacity={0.85}
             >
               <Text style={styles.vehicleModalCloseText}>Close</Text>
             </TouchableOpacity>
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
 
       {/* Profile & Logout Modal */}
@@ -539,9 +617,15 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
                 <User size={22} color="#F05A22" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.menuUserName}>{driverProfile?.fullName || 'Commercial Driver'}</Text>
+                <Text style={styles.menuUserName}>
+                  {driverProfile?.fullName && driverProfile.fullName !== 'Registration in progress'
+                    ? driverProfile.fullName
+                    : 'Driver'}
+                </Text>
                 <Text style={styles.menuUserMobile}>{initialMobile ? `+91 ${initialMobile}` : 'Mobile Verified'}</Text>
-                <Text style={styles.menuUserRole}>Commercial Heavy Pilot</Text>
+                <Text style={styles.menuUserRole}>
+                  {driverProfile?.vendorName || 'TRUCKX Driver'}
+                </Text>
               </View>
             </View>
 
@@ -737,26 +821,48 @@ const styles = StyleSheet.create({
     height: 28,
     backgroundColor: '#E2E8F0',
   },
+  vehicleModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.58)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
   vehicleModalCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
-    padding: 22,
-    width: '90%',
+    padding: 20,
+    width: '100%',
     maxWidth: 400,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.15,
+    shadowRadius: 20,
+    elevation: 6,
   },
   vehicleModalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 16,
+    marginBottom: 14,
     paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
   },
+  vehicleModalTopCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   vehicleModalIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: '#FFF7ED',
     alignItems: 'center',
     justifyContent: 'center',
@@ -767,27 +873,49 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   vehicleModalSub: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: '#64748B',
     marginTop: 2,
   },
   vehicleDetailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 12,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#F8FAFC',
+    borderBottomColor: '#F1F5F9',
   },
   vehicleDetailLabel: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: '#64748B',
     fontWeight: '600',
+    flexShrink: 0,
   },
   vehicleDetailVal: {
-    fontSize: 12.5,
+    fontSize: 13,
     color: '#0F172A',
     fontWeight: '700',
+    flex: 1,
+    textAlign: 'right',
+  },
+  vehicleEmptyBox: {
+    alignItems: 'center',
+    paddingVertical: 20,
+    paddingHorizontal: 12,
+    gap: 6,
+  },
+  vehicleEmptyTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginTop: 4,
+  },
+  vehicleEmptySub: {
+    fontSize: 12,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 17,
   },
   vehicleModalCloseBtn: {
     marginTop: 18,

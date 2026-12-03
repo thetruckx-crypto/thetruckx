@@ -9,6 +9,7 @@ import {
   ScrollView,
   RefreshControl,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import {
   ChevronLeft,
@@ -22,29 +23,39 @@ import {
   Calendar,
 } from 'lucide-react-native';
 import { driverService } from '../../../services/driverService';
+import { authService } from '../../../services/authService';
+import { supabase } from '../../../supabase';
 import { DriverTripItem } from '../../../types';
 import { formatDisplayId } from '../../../utils/idGenerator';
+import { getTripStageLabel } from '../../../constants/tripStages';
 
 interface DriverAssignedTripsScreenProps {
   driverId?: string;
+  initialMobile?: string;
   onBack: () => void;
   onSelectTrip: (tripId: string) => void;
 }
 
 export const DriverAssignedTripsScreen: React.FC<DriverAssignedTripsScreenProps> = ({
   driverId,
+  initialMobile,
   onBack,
   onSelectTrip,
 }) => {
   const [trips, setTrips] = useState<DriverTripItem[]>([]);
+  const [resolvedDriverId, setResolvedDriverId] = useState<string | undefined>(driverId);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'ALL' | 'ACTIVE' | 'ASSIGNED' | 'COMPLETED'>('ALL');
+  const [respondingId, setRespondingId] = useState<string | null>(null);
 
   const loadTrips = useCallback(async () => {
     try {
-      const data = await driverService.getDriverTrips(driverId || 'drv-temp');
+      const profile = await driverService.getDriverProfile(driverId, initialMobile);
+      const effectiveId = profile?.id || driverId || '';
+      if (profile?.id) setResolvedDriverId(profile.id);
+      const data = await driverService.getDriverTrips(effectiveId, initialMobile);
       setTrips(data);
     } catch {
       // Fallback
@@ -52,20 +63,86 @@ export const DriverAssignedTripsScreen: React.FC<DriverAssignedTripsScreenProps>
       setLoading(false);
       setRefreshing(false);
     }
-  }, [driverId]);
+  }, [driverId, initialMobile]);
 
   useEffect(() => {
     loadTrips();
-  }, [loadTrips]);
+    const subId = resolvedDriverId || driverId;
+    if (!subId) return;
+    const channel = supabase
+      .channel(`driver_assigned_trips_${subId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trips', filter: `driver_id=eq.${subId}` },
+        () => loadTrips()
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadTrips, resolvedDriverId, driverId]);
 
   const handleRefresh = () => {
     setRefreshing(true);
     loadTrips();
   };
 
+  const handleRespondRequest = (trip: DriverTripItem, decision: 'DRIVER_ACCEPTED' | 'DRIVER_REJECTED') => {
+    const isAccept = decision === 'DRIVER_ACCEPTED';
+    Alert.alert(
+      isAccept ? 'Accept Booking Request' : 'Reject Booking Request',
+      isAccept
+        ? `Accept transport booking from ${trip.origin} to ${trip.destination}?`
+        : `Reject transport booking from ${trip.origin} to ${trip.destination}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: isAccept ? 'Accept' : 'Reject',
+          style: isAccept ? 'default' : 'destructive',
+          onPress: async () => {
+            setRespondingId(trip.id);
+            try {
+              const session = await authService.getCurrentSession();
+              const res = await driverService.updateTripMilestone(
+                trip.id,
+                trip.bookingId,
+                decision,
+                isAccept ? 'Accepted by driver' : 'Rejected by driver',
+                { userId: session?.userId, userName: session?.fullName }
+              );
+              if (!res.success) {
+                Alert.alert('Action Failed', res.message);
+                return;
+              }
+              await loadTrips();
+            } finally {
+              setRespondingId(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const filteredTrips = trips.filter((t) => {
+    const activeStatuses = [
+      'DRIVER_ACCEPTED',
+      'VEHICLE_READY',
+      'DISPATCHED',
+      'STARTED_TOWARDS_PICKUP',
+      'REACHED_PICKUP',
+      'AT_LOADING',
+      'LOADING_STARTED',
+      'LOADING_COMPLETED',
+      'TRIP_STARTED',
+      'IN_TRANSIT',
+      'REACHED_DESTINATION',
+      'AT_UNLOADING',
+      'UNLOADING_STARTED',
+      'UNLOADING_COMPLETED',
+    ];
     // Tab filter
-    if (activeTab === 'ACTIVE' && t.tripStatus !== 'IN_TRANSIT' && t.tripStatus !== 'AT_LOADING' && t.tripStatus !== 'AT_UNLOADING') {
+    if (activeTab === 'ACTIVE' && !activeStatuses.includes(t.tripStatus)) {
       return false;
     }
     if (activeTab === 'ASSIGNED' && t.tripStatus !== 'LORRY_ASSIGNED') {
@@ -91,20 +168,17 @@ export const DriverAssignedTripsScreen: React.FC<DriverAssignedTripsScreenProps>
   });
 
   const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'IN_TRANSIT':
-        return { label: 'In Transit', color: '#10B981', bg: 'rgba(16, 185, 129, 0.12)' };
-      case 'AT_LOADING':
-        return { label: 'At Loading Gate', color: '#F05A22', bg: '#FFF7ED' };
-      case 'AT_UNLOADING':
-        return { label: 'At Unloading Gate', color: '#F05A22', bg: 'rgba(240, 90, 34, 0.12)' };
-      case 'DELIVERED':
-        return { label: 'Delivered (Pending POD)', color: '#3B82F6', bg: 'rgba(59, 130, 246, 0.12)' };
-      case 'COMPLETED':
-        return { label: 'Completed', color: '#64748B', bg: 'rgba(144, 146, 153, 0.12)' };
-      default:
-        return { label: 'Lorry Assigned', color: '#F05A22', bg: '#FFF7ED' };
+    const label = getTripStageLabel(status);
+    if (status === 'COMPLETED' || status === 'DELIVERED') {
+      return { label, color: '#059669', bg: '#ECFDF5' };
     }
+    if (status === 'DRIVER_REJECTED' || status === 'REJECTED' || status === 'CANCELLED') {
+      return { label, color: '#DC2626', bg: '#FEF2F2' };
+    }
+    if (status === 'IN_TRANSIT' || status === 'TRIP_STARTED') {
+      return { label, color: '#10B981', bg: 'rgba(16, 185, 129, 0.12)' };
+    }
+    return { label, color: '#F05A22', bg: '#FFF7ED' };
   };
 
   return (
@@ -195,7 +269,7 @@ export const DriverAssignedTripsScreen: React.FC<DriverAssignedTripsScreenProps>
                       </Text>
                     </View>
                     <Text style={styles.tripRef}>
-                      {item.tripCode || formatDisplayId('TR', item.startedAt, item.id)}
+                      {item.tripCode || formatDisplayId('TR', item.id, item.startedAt)}
                     </Text>
                   </View>
 
@@ -219,6 +293,9 @@ export const DriverAssignedTripsScreen: React.FC<DriverAssignedTripsScreenProps>
                   <Text style={styles.addressLine} numberOfLines={1}>
                     Pickup: {item.pickupAddress}
                   </Text>
+                  <Text style={[styles.addressLine, { color: '#F05A22', fontWeight: '600', marginTop: 2 }]} numberOfLines={1}>
+                    Vendor: {item.vendorName || 'Assigned Transporter'}
+                  </Text>
 
                   {/* Meta Strip */}
                   <View style={styles.metaRow}>
@@ -231,10 +308,49 @@ export const DriverAssignedTripsScreen: React.FC<DriverAssignedTripsScreenProps>
                       <Text style={styles.metaVal}>{item.vehicleNumber}</Text>
                     </View>
                     <View style={styles.metaCol}>
-                      <Text style={styles.metaLabel}>RATE</Text>
-                      <Text style={[styles.metaVal, { color: '#F05A22' }]}>₹{item.rate || '28,500'}</Text>
+                      <Text style={styles.metaLabel}>BOOKING</Text>
+                      <Text style={[styles.metaVal, { color: '#F05A22' }]} numberOfLines={1}>
+                        {item.bookingCode || formatDisplayId('BK', item.bookingId, item.startedAt)}
+                      </Text>
                     </View>
                   </View>
+
+                  {item.tripStatus === 'LORRY_ASSIGNED' && (
+                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                      <TouchableOpacity
+                        style={{
+                          flex: 1,
+                          paddingVertical: 9,
+                          borderRadius: 8,
+                          borderWidth: 1,
+                          borderColor: '#FECACA',
+                          backgroundColor: '#FEF2F2',
+                          alignItems: 'center',
+                        }}
+                        onPress={() => handleRespondRequest(item, 'DRIVER_REJECTED')}
+                        disabled={respondingId === item.id}
+                      >
+                        <Text style={{ color: '#DC2626', fontSize: 12.5, fontWeight: '700' }}>
+                          Reject
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={{
+                          flex: 1,
+                          paddingVertical: 9,
+                          borderRadius: 8,
+                          backgroundColor: '#F05A22',
+                          alignItems: 'center',
+                        }}
+                        onPress={() => handleRespondRequest(item, 'DRIVER_ACCEPTED')}
+                        disabled={respondingId === item.id}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' }}>
+                          {respondingId === item.id ? 'Updating...' : 'Accept Request'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
 
                   {/* Card Bottom Actions */}
                   <View style={styles.cardActionsRow}>

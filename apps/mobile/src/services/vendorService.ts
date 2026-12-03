@@ -14,6 +14,7 @@ import {
 import { documentWorkflowService } from './documentWorkflowService';
 import { formatDisplayId, generateDbTruckxId } from '../utils/idGenerator';
 import { uploadDocumentToStorage, getSecureDocumentSignedUrl } from '../utils/mobileStorageHelper';
+import { getTripStageIndex, mapToLegacyDbTripStatus } from '../constants/tripStages';
 
 const VENDOR_FORM_KEY = '@necl_vendor_registration_draft';
 const VENDOR_APP_PREFIX = '@necl_vendor_app_data_';
@@ -1437,6 +1438,92 @@ export const vendorService = {
     return undefined;
   },
 
+  async getVendorProfile(vendorId?: string, mobile?: string): Promise<{
+    vendorId?: string;
+    vendorCode?: string;
+    companyName?: string;
+    fullName?: string;
+    email?: string;
+    status?: string;
+    accountId?: string;
+  } | null> {
+    try {
+      const cleanPhone = (mobile || '').replace(/[^0-9]/g, '').slice(-10);
+      let userRec: any = null;
+      let compRec: any = null;
+
+      // 1. Prefer lookup by registered mobile number in vendor_users
+      if (cleanPhone.length === 10) {
+        const { data: uRows } = await supabase
+          .from('vendor_users')
+          .select('*, vendor_companies(*)')
+          .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone},mobile.ilike.%${cleanPhone}`)
+          .order('created_at', { ascending: false })
+          .limit(5);
+        const activeRows = (Array.isArray(uRows) ? uRows : uRows ? [uRows] : []).filter(
+          (r: any) => r && r.status !== 'DEACTIVATED' && r.vendor_companies?.status !== 'DEACTIVATED'
+        );
+        userRec =
+          activeRows.find((r: any) => r.vendor_companies?.status === 'APPROVED' || r.vendor_companies?.status === 'ACTIVE') ||
+          activeRows[0] ||
+          null;
+        if (userRec?.vendor_companies) {
+          compRec = userRec.vendor_companies;
+        }
+      }
+
+      // 2. Resolve vendor company UUID if not already found
+      const resolvedId = compRec?.id || userRec?.vendor_id || (await this.resolveVendorCompanyUuid(vendorId, cleanPhone));
+      if (!compRec && resolvedId) {
+        const { data: cData } = await supabase
+          .from('vendor_companies')
+          .select('*')
+          .eq('id', resolvedId)
+          .maybeSingle();
+        if (cData) compRec = cData;
+      }
+
+      if (!userRec && resolvedId) {
+        const { data: uData } = await supabase
+          .from('vendor_users')
+          .select('*')
+          .eq('vendor_id', resolvedId)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (uData) userRec = uData;
+      }
+
+      if (!compRec && !userRec) return null;
+
+      const companyName =
+        compRec?.vendor_name ||
+        compRec?.company_name ||
+        compRec?.name ||
+        compRec?.legal_name ||
+        undefined;
+      const fullName =
+        userRec?.full_name ||
+        userRec?.name ||
+        compRec?.contact_person ||
+        companyName ||
+        undefined;
+
+      return {
+        vendorId: compRec?.id || userRec?.vendor_id || resolvedId,
+        vendorCode: compRec?.vendor_code,
+        companyName,
+        fullName,
+        email: userRec?.email || compRec?.email,
+        status: compRec?.status || userRec?.status,
+        accountId: userRec?.account_id,
+      };
+    } catch (err) {
+      console.warn('getVendorProfile notice:', err);
+      return null;
+    }
+  },
+
   async getVendorVerificationStatus(vendorId?: string, mobile?: string): Promise<{
     status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'INACTIVE';
     complianceStatus?: 'PENDING' | 'UNDER_REVIEW' | 'ACTION_REQUIRED' | 'APPROVED' | 'REJECTED';
@@ -1808,19 +1895,19 @@ export const vendorService = {
       }
 
       // Query open marketplace requirements (Blind Bidding: NO client names)
-      // Includes NEW_REQUIREMENT, UNDER_REVIEW, ASSIGNED, RFQ_SENT, SOURCING, POSTED, OPEN_FOR_BIDDING, APPROVED
+      // Fetch recent requirements and exclude terminal/draft statuses in JS so NULL statuses are not dropped
       const { data, error } = await supabase
         .from('requirements')
         .select('*')
-        .not('status', 'in', '("CANCELLED","BOOKED","COMPLETED","DRAFT")')
         .order('created_at', { ascending: false })
-        .limit(50);
+        .limit(80);
 
+      const excludedStatuses = new Set(['CANCELLED', 'BOOKED', 'COMPLETED', 'DRAFT']);
       const targetedIds = new Set(targetedReqs.map((r) => r.id));
       let marketplaceReqs: any[] = [];
       if (!error && data && data.length > 0) {
         marketplaceReqs = data
-          .filter((r) => !targetedIds.has(r.id))
+          .filter((r) => !targetedIds.has(r.id) && !excludedStatuses.has(String(r.status || '').toUpperCase()))
           .map((r) => {
             const parsedGroups = Array.isArray(r.vehicle_groups) ? r.vehicle_groups : [];
             const vehiclesCount =
@@ -1861,6 +1948,25 @@ export const vendorService = {
       }
 
       const combined = [...targetedReqs, ...marketplaceReqs];
+      if (combined.length > 0) {
+        return combined;
+      }
+
+      // Backend API fallback (bypasses mobile anon RLS restrictions)
+      try {
+        const headers = await getAuthHeaders();
+        const qParam = resolvedVendorUuid ? `?vendorId=${encodeURIComponent(resolvedVendorUuid)}` : '';
+        const apiRes = await fetch(`${getBackendApiUrl()}/vendor/requirements${qParam}`, { headers });
+        if (apiRes.ok) {
+          const json = await apiRes.json().catch(() => ({}));
+          if (Array.isArray(json?.requirements)) {
+            return json.requirements;
+          }
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+
       return combined;
     } catch {
       return [];
@@ -2658,19 +2764,39 @@ export const vendorService = {
   // ─── 7. Awarded Bookings & Booking Operations ─────────────────────────────
   async getAwardedBookings(vendorId?: string): Promise<any[]> {
     try {
-      if (!vendorId) return [];
+      const session = await authService.getCurrentSession().catch(() => null);
+      const resolvedVendorUuid = await this.resolveVendorCompanyUuid(
+        vendorId || (session as any)?.vendorId || session?.userId || '',
+        session?.mobile
+      ).catch(() => undefined);
+      const targetVendorId = resolvedVendorUuid || (
+        vendorId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorId)
+          ? vendorId
+          : ''
+      );
+      if (!targetVendorId) return [];
 
-      // 1. Query trips assigned to this authenticated vendor
-      const { data: vendorTrips, error: tripErr } = await supabase
-        .from('trips')
-        .select('*, bookings(*, requirements(*)), vehicles(*), drivers(*)')
-        .eq('vendor_id', vendorId)
-        .order('started_at', { ascending: false });
+      // Query trips and all vendor_requests (including vendor_quotations & booked requirements) in parallel
+      const [tripsRes, vrRes] = await Promise.all([
+        supabase
+          .from('trips')
+          .select('*, bookings(*, requirements(*)), vehicles(*), drivers(*)')
+          .eq('vendor_id', targetVendorId)
+          .order('started_at', { ascending: false }),
+        supabase
+          .from('vendor_requests')
+          .select('id, status, requirement_id, requirements(*, bookings(*, trips(*))), vendor_quotations(*)')
+          .eq('vendor_id', targetVendorId)
+          .order('created_at', { ascending: false }),
+      ]);
 
-      if (!tripErr && vendorTrips && vendorTrips.length > 0) {
-        return vendorTrips.map((t) => {
+      const byBookingKey = new Map<string, any>();
+
+      if (!tripsRes.error && tripsRes.data && tripsRes.data.length > 0) {
+        tripsRes.data.forEach((t: any) => {
           const b = t.bookings;
           const req = b?.requirements;
+          const rawBookingId = b?.id || t.booking_id || t.id;
           const displayBookingId =
             b?.booking_code && b.booking_code.startsWith('TRUCKX-BK-')
               ? b.booking_code
@@ -2686,9 +2812,9 @@ export const vendorService = {
               ? t.trip_code
               : (t.id ? formatDisplayId('TR', t.trip_code || t.lr_number || t.id, t.started_at || t.created_at) : null);
 
-          return {
+          byBookingKey.set(rawBookingId, {
             id: displayBookingId,
-            rawBookingId: b?.id || t.booking_id || t.id,
+            rawBookingId,
             bookingId: displayBookingId,
             requirementId: displayReqId,
             rawRequirementId: b?.requirement_id || req?.id,
@@ -2707,67 +2833,111 @@ export const vendorService = {
             rawTripId: t.id,
             tripStatus: t.trip_status || 'LORRY_ASSIGNED',
             confirmedAt: b?.confirmed_at || t.started_at,
-          };
+          });
         });
       }
 
-      // 2. Also check if any vendor_requests are awarded to this vendor
-      const { data: awardedVRs } = await supabase
-        .from('vendor_requests')
-        .select('requirement_id, requirements(*, bookings(*, trips(*)))')
-        .eq('vendor_id', vendorId)
-        .eq('status', 'AWARDED');
+      const addBookingFromReq = (req: any, defaultRate = 0) => {
+        if (!req) return;
+        const bookingsArr = Array.isArray(req.bookings) ? req.bookings : (req.bookings ? [req.bookings] : []);
+        bookingsArr.forEach((b: any) => {
+          if (!b || byBookingKey.has(b.id)) return;
+          const trip = Array.isArray(b.trips) ? b.trips[0] : b.trips;
+          const displayBookingId =
+            b.booking_code && b.booking_code.startsWith('TRUCKX-BK-')
+              ? b.booking_code
+              : formatDisplayId('BK', b.booking_code || b.id, b.confirmed_at || b.created_at);
 
-      if (awardedVRs && awardedVRs.length > 0) {
-        const bookingsList: any[] = [];
-        awardedVRs.forEach((vr: any) => {
-          const req = vr.requirements;
-          const b = Array.isArray(req?.bookings) ? req.bookings[0] : req?.bookings;
-          if (b) {
-            const trip = Array.isArray(b.trips) ? b.trips[0] : b.trips;
-            const displayBookingId =
-              b.booking_code && b.booking_code.startsWith('TRUCKX-BK-')
-                ? b.booking_code
-                : formatDisplayId('BK', b.booking_code || b.id, b.confirmed_at || b.created_at);
+          const displayReqId =
+            req?.requirement_code && req.requirement_code.startsWith('TRUCKX-REQ-')
+              ? req.requirement_code
+              : formatDisplayId('REQ', req?.requirement_code || req?.id, req?.created_at);
 
-            const displayReqId =
-              req?.requirement_code && req.requirement_code.startsWith('TRUCKX-REQ-')
-                ? req.requirement_code
-                : formatDisplayId('REQ', req?.requirement_code || req?.id, req?.created_at);
+          const displayTripId =
+            trip?.trip_code && trip.trip_code.startsWith('TRUCKX-TR-')
+              ? trip.trip_code
+              : (trip?.id ? formatDisplayId('TR', trip.trip_code || trip.lr_number || trip.id, trip.started_at || trip.created_at) : null);
 
-            const displayTripId =
-              trip?.trip_code && trip.trip_code.startsWith('TRUCKX-TR-')
-                ? trip.trip_code
-                : (trip?.id ? formatDisplayId('TR', trip.trip_code || trip.lr_number || trip.id, trip.started_at || trip.created_at) : null);
+          byBookingKey.set(b.id, {
+            id: displayBookingId,
+            rawBookingId: b.id,
+            bookingId: displayBookingId,
+            requirementId: displayReqId,
+            rawRequirementId: req?.id,
+            origin: req?.pickup_address?.split(',')[0] || 'Origin',
+            destination: req?.destination_address?.split(',')[0] || 'Destination',
+            pickupAddress: req?.pickup_address,
+            destinationAddress: req?.destination_address,
+            materialType: req?.material_type || 'General Cargo',
+            capacityMt: Number(req?.required_capacity_mt) || 0,
+            vehicleType: req?.vehicle_type || 'Commercial Vehicle',
+            bookingStatus: b.booking_status || 'CONFIRMED',
+            paymentStatus: b.payment_status || 'NOT_DUE',
+            rate: Number(trip?.vendor_rate) || Number(defaultRate) || 0,
+            hasAssignedFleet: !!(trip && trip.vehicle_id && trip.driver_id),
+            tripId: displayTripId || trip?.id,
+            rawTripId: trip?.id,
+            tripStatus: trip?.trip_status || 'PENDING_ASSIGNMENT',
+            confirmedAt: b.confirmed_at || b.created_at,
+          });
+        });
+      };
 
-            bookingsList.push({
-              id: displayBookingId,
-              rawBookingId: b.id,
-              bookingId: displayBookingId,
-              requirementId: displayReqId,
-              rawRequirementId: req?.id,
-              origin: req?.pickup_address?.split(',')[0] || 'Origin',
-              destination: req?.destination_address?.split(',')[0] || 'Destination',
-              pickupAddress: req?.pickup_address,
-              destinationAddress: req?.destination_address,
-              materialType: req?.material_type || 'General Cargo',
-              capacityMt: Number(req?.required_capacity_mt) || 0,
-              vehicleType: req?.vehicle_type || 'Commercial Vehicle',
-              bookingStatus: b.booking_status,
-              paymentStatus: b.payment_status,
-              rate: Number(trip?.vendor_rate) || 0,
-              hasAssignedFleet: !!(trip && trip.vehicle_id && trip.driver_id),
-              tripId: displayTripId || trip?.id,
-              rawTripId: trip?.id,
-              tripStatus: trip?.trip_status || 'PENDING_ASSIGNMENT',
-              confirmedAt: b.confirmed_at,
-            });
+      const awardedReqIds: string[] = [];
+      const vrByReqId = new Map<string, any>();
+
+      (vrRes.data || []).forEach((vr: any) => {
+        const req = vr.requirements;
+        const vqItems = Array.isArray(vr.vendor_quotations) ? vr.vendor_quotations : [];
+        const isAwarded =
+          vr.status === 'AWARDED' ||
+          req?.status === 'BOOKED' ||
+          vqItems.some((vq: any) => vq.status === 'ACCEPTED' || vq.status === 'AWARDED');
+        if (!isAwarded) return;
+        if (vr.requirement_id) {
+          awardedReqIds.push(vr.requirement_id);
+          vrByReqId.set(vr.requirement_id, vr);
+        }
+        addBookingFromReq(req, Number(vqItems[0]?.quoted_rate) || 0);
+      });
+
+      if (awardedReqIds.length > 0) {
+        const { data: extraBookings } = await supabase
+          .from('bookings')
+          .select('*, requirements(*), trips(*)')
+          .in('requirement_id', awardedReqIds);
+        (extraBookings || []).forEach((b: any) => {
+          if (!b || byBookingKey.has(b.id)) return;
+          const vr = vrByReqId.get(b.requirement_id);
+          const req = b.requirements || vr?.requirements;
+          const vqItems = Array.isArray(vr?.vendor_quotations) ? vr.vendor_quotations : [];
+          addBookingFromReq({ ...req, bookings: [b] }, Number(vqItems[0]?.quoted_rate) || 0);
+        });
+      }
+
+      const localResult = Array.from(byBookingKey.values());
+      if (localResult.length > 0) {
+        return localResult;
+      }
+
+      // Backend API fallback (bypasses mobile anon RLS restrictions)
+      try {
+        const headers = await getAuthHeaders();
+        const apiRes = await fetch(
+          `${getBackendApiUrl()}/vendor/awarded-bookings?vendorId=${encodeURIComponent(targetVendorId)}`,
+          { headers }
+        );
+        if (apiRes.ok) {
+          const json = await apiRes.json().catch(() => ({}));
+          if (Array.isArray(json?.bookings)) {
+            return json.bookings;
           }
-        });
-        return bookingsList;
+        }
+      } catch {
+        // Non-blocking fallback
       }
 
-      return [];
+      return localResult;
     } catch {
       return [];
     }
@@ -2775,11 +2945,12 @@ export const vendorService = {
 
   async getBookingDetails(bookingId: string): Promise<any | null> {
     try {
-      const { data, error } = await supabase
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bookingId || '');
+      let query = supabase
         .from('bookings')
-        .select('*, requirements(*, client_companies(*)), trips(*, vehicles(*), drivers(*))')
-        .or(`id.eq.${bookingId},booking_code.eq.${bookingId}`)
-        .maybeSingle();
+        .select('*, requirements(*, client_companies(*)), trips(*, vehicles(*), drivers(*))');
+      query = isUuid ? query.eq('id', bookingId) : query.eq('booking_code', bookingId);
+      const { data, error } = await query.maybeSingle();
 
       if (!error && data) {
         const trip = data.trips && data.trips.length > 0 ? data.trips[0] : null;
@@ -3143,7 +3314,8 @@ export const vendorService = {
             mobile: cleanPhone,
             licence_number: cleanLicence,
             licence_expiry_date: normalizedExpiry,
-            status: 'APPROVED',
+            status: 'PENDING',
+            verification_status: 'PENDING',
             updated_at: new Date().toISOString(),
           })
           .eq('id', existingDriver.id);
@@ -3165,7 +3337,8 @@ export const vendorService = {
             mobile: cleanPhone,
             licence_number: cleanLicence,
             licence_expiry_date: normalizedExpiry,
-            status: 'APPROVED',
+            status: 'PENDING',
+            verification_status: 'PENDING',
           },
         ])
         .select('id')
@@ -3206,9 +3379,21 @@ export const vendorService = {
           .eq('id', effectiveVendorId)
           .maybeSingle();
 
-        if (vComp && vComp.status !== 'APPROVED') {
+        if (vComp && vComp.status !== 'APPROVED' && vComp.status !== 'ACTIVE') {
           return { success: false, tripId: '', error: 'Transporter account must be verified by admin before assigning vehicles and drivers.' };
         }
+      }
+
+      // Resolve booking UUID if a display booking_code was passed
+      let resolvedBookingId = input.bookingId;
+      const isBookingUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.bookingId || '');
+      if (!isBookingUuid && input.bookingId) {
+        const { data: bRow } = await supabase
+          .from('bookings')
+          .select('id')
+          .eq('booking_code', input.bookingId)
+          .maybeSingle();
+        if (bRow?.id) resolvedBookingId = bRow.id;
       }
 
       // 1. Validate Driver and Vehicle are not already on active transit
@@ -3220,7 +3405,7 @@ export const vendorService = {
           .in('trip_status', ['LORRY_ASSIGNED', 'AT_LOADING', 'LOADING', 'IN_TRANSIT', 'REACHED_DESTINATION', 'UNLOADING'])
           .maybeSingle();
 
-        if (busyDriver && (!input.bookingId || busyDriver.booking_id !== input.bookingId)) {
+        if (busyDriver && (!resolvedBookingId || busyDriver.booking_id !== resolvedBookingId)) {
           return { success: false, tripId: '', error: 'Selected driver is currently allocated to an active trip.' };
         }
       }
@@ -3233,7 +3418,7 @@ export const vendorService = {
           .in('trip_status', ['LORRY_ASSIGNED', 'AT_LOADING', 'LOADING', 'IN_TRANSIT', 'REACHED_DESTINATION', 'UNLOADING'])
           .maybeSingle();
 
-        if (busyVehicle && (!input.bookingId || busyVehicle.booking_id !== input.bookingId)) {
+        if (busyVehicle && (!resolvedBookingId || busyVehicle.booking_id !== resolvedBookingId)) {
           return { success: false, tripId: '', error: 'Selected vehicle is currently allocated to an active trip.' };
         }
       }
@@ -3242,7 +3427,7 @@ export const vendorService = {
       const { data: existingTrip } = await supabase
         .from('trips')
         .select('id')
-        .eq('booking_id', input.bookingId)
+        .eq('booking_id', resolvedBookingId)
         .maybeSingle();
 
       let targetTripId = '';
@@ -3266,7 +3451,7 @@ export const vendorService = {
           .from('trips')
           .insert([
             {
-              booking_id: input.bookingId,
+              booking_id: resolvedBookingId,
               vehicle_id: input.vehicleId,
               driver_id: input.driverId,
               vendor_id: effectiveVendorId,
@@ -3303,6 +3488,46 @@ export const vendorService = {
         ]);
       } catch {}
 
+      // Dispatch real-time FCM push & in-app notification to the assigned Driver
+      try {
+        const [vehRes, bookRes] = await Promise.all([
+          supabase.from('vehicles').select('registration_number').eq('id', input.vehicleId).maybeSingle(),
+          supabase.from('bookings').select('booking_code, requirements(pickup_address, destination_address)').eq('id', resolvedBookingId).maybeSingle(),
+        ]);
+        const vehReg = vehRes.data?.registration_number || '';
+        const reqInfo: any = Array.isArray((bookRes.data as any)?.requirements)
+          ? (bookRes.data as any).requirements[0]
+          : (bookRes.data as any)?.requirements;
+        const originCity = reqInfo?.pickup_address ? String(reqInfo.pickup_address).split(',')[0].trim() : '';
+        const destCity = reqInfo?.destination_address ? String(reqInfo.destination_address).split(',')[0].trim() : '';
+        const routeLabel = originCity && destCity ? `${originCity} → ${destCity}` : '';
+        const headers = await getAuthHeaders();
+        await fetch(`${getBackendApiUrl()}/notifications/send-push`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            userId: input.driverId,
+            role: 'DRIVER',
+            title: 'New Trip Assigned!',
+            body: `You have been assigned a new trip${routeLabel ? ` (${routeLabel})` : ''}${vehReg ? ` • Vehicle ${vehReg}` : ''}. Open Trip Management to view details.`,
+            notificationType: 'TRIP_ASSIGNED',
+            category: 'trips',
+            entityType: 'TRIP',
+            entityId: targetTripId,
+            deepLink: 'DRIVER_TRIP_DETAILS',
+            eventKey: `trip-assigned-${targetTripId}-${input.driverId}`,
+            data: {
+              tripId: targetTripId,
+              bookingId: resolvedBookingId,
+              vehicleId: input.vehicleId,
+              driverId: input.driverId,
+            },
+          }),
+        });
+      } catch {
+        // Non-blocking notification dispatch
+      }
+
       return { success: true, tripId: targetTripId };
     } catch (err: any) {
       console.error('assignVehicleAndDriver exception:', err);
@@ -3313,13 +3538,23 @@ export const vendorService = {
   // ─── 11. Trip Management & Lifecycle ──────────────────────────────────────
   async getVendorTrips(vendorId?: string): Promise<any[]> {
     try {
-      if (!vendorId) return [];
+      const session = await authService.getCurrentSession().catch(() => null);
+      const resolvedVendorUuid = await this.resolveVendorCompanyUuid(
+        vendorId || (session as any)?.vendorId || session?.userId || '',
+        session?.mobile
+      ).catch(() => undefined);
+      const targetVendorId = resolvedVendorUuid || (
+        vendorId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorId)
+          ? vendorId
+          : ''
+      );
+      if (!targetVendorId) return [];
 
       const { data, error } = await supabase
         .from('trips')
         .select('*, bookings(*, requirements(*)), vehicles(*), drivers(*)')
-        .eq('vendor_id', vendorId)
-        .order('started_at', { ascending: false });
+        .eq('vendor_id', targetVendorId)
+        .order('created_at', { ascending: false });
 
       if (!error && data && data.length > 0) {
         return data.map((t) => ({
@@ -3333,12 +3568,45 @@ export const vendorService = {
           tripStatus: t.trip_status,
           vehicleNumber: t.vehicles?.registration_number || 'Unassigned',
           vehicleType: t.vehicles?.vehicle_type || 'Vehicle',
-          driverName: t.drivers?.full_name || 'Unassigned',
-          driverMobile: t.drivers?.mobile || '',
+          driverName: t.drivers?.full_name || t.drivers?.name || 'Unassigned',
+          driverMobile: t.drivers?.mobile || t.drivers?.phone || '',
           rate: Number(t.vendor_rate) || 0,
-          startedAt: t.started_at,
+          startedAt: t.started_at || t.created_at,
           completedAt: t.completed_at,
         }));
+      }
+
+      // Backend API fallback (bypasses mobile anon RLS restrictions)
+      try {
+        const headers = await getAuthHeaders();
+        const apiRes = await fetch(
+          `${getBackendApiUrl()}/vendor/trips?vendorId=${encodeURIComponent(targetVendorId)}`,
+          { headers }
+        );
+        if (apiRes.ok) {
+          const json = await apiRes.json().catch(() => ({}));
+          if (Array.isArray(json?.trips)) {
+            return json.trips.map((t: any) => ({
+              id: t.id,
+              bookingId: t.bookingId,
+              origin: String(t.origin || 'Origin').split(',')[0],
+              destination: String(t.destination || 'Destination').split(',')[0],
+              pickupAddress: t.origin,
+              destinationAddress: t.destination,
+              material: t.materialType || 'General Cargo',
+              tripStatus: t.tripStatus,
+              vehicleNumber: t.vehicle?.registrationNumber || 'Unassigned',
+              vehicleType: t.vehicle?.vehicleType || 'Vehicle',
+              driverName: t.driver?.fullName || 'Unassigned',
+              driverMobile: t.driver?.mobile || '',
+              rate: Number(t.vendorRate) || 0,
+              startedAt: t.startedAt || t.createdAt,
+              completedAt: t.completedAt,
+            }));
+          }
+        }
+      } catch {
+        // Non-blocking fallback
       }
 
       return [];
@@ -3349,13 +3617,50 @@ export const vendorService = {
 
   async getTripDetails(tripId: string): Promise<any | null> {
     try {
-      const { data, error } = await supabase
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tripId || '');
+      let tripQuery = supabase
         .from('trips')
-        .select('*, bookings(*, requirements(*, client_companies(*))), vehicles(*), drivers(*)')
-        .or(`id.eq.${tripId},trip_code.eq.${tripId}`)
-        .maybeSingle();
+        .select('*, bookings(*, requirements(*, client_companies(*))), vehicles(*), drivers(*), vendor_companies:vendor_id(*)');
+      tripQuery = isUuid ? tripQuery.eq('id', tripId) : tripQuery.eq('trip_code', tripId);
+      let { data, error } = await tripQuery.maybeSingle();
+
+      // Fallback if bookingId was passed instead of tripId
+      if (!data && isUuid) {
+        const byBooking = await supabase
+          .from('trips')
+          .select('*, bookings(*, requirements(*, client_companies(*))), vehicles(*), drivers(*), vendor_companies:vendor_id(*)')
+          .eq('booking_id', tripId)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (!byBooking.error && byBooking.data) {
+          data = byBooking.data;
+          error = null;
+        }
+      }
 
       if (!error && data) {
+        let vehicleRow = data.vehicles;
+        if (!vehicleRow && data.vehicle_id) {
+          const { data: vRow } = await supabase
+            .from('vehicles')
+            .select('*')
+            .eq('id', data.vehicle_id)
+            .maybeSingle();
+          if (vRow) vehicleRow = vRow;
+        }
+
+        let driverRow = data.drivers;
+        const targetDriverId = data.driver_id || vehicleRow?.assigned_driver_id;
+        if (!driverRow && targetDriverId) {
+          const { data: dRow } = await supabase
+            .from('drivers')
+            .select('*')
+            .eq('id', targetDriverId)
+            .maybeSingle();
+          if (dRow) driverRow = dRow;
+        }
+
         const { data: docs } = await supabase
           .from('documents')
           .select('*')
@@ -3376,14 +3681,41 @@ export const vendorService = {
             ? data.bookings.requirements.requirement_code
             : (data.bookings?.requirements?.id ? formatDisplayId('REQ', data.bookings.requirements.requirement_code || data.bookings.requirements.id, data.bookings.requirements.created_at) : null);
 
+        const { data: wps } = await supabase
+          .from('trip_waypoint_events')
+          .select('*')
+          .eq('trip_id', data.id)
+          .order('triggered_at', { ascending: true });
+
+        const mappedWaypoints = (wps || []).map((w: any) => ({
+          id: w.id,
+          eventType: w.event_type,
+          notes: w.notes,
+          triggeredAt: w.triggered_at || w.created_at,
+        }));
+
+        // Resolve exact 13-stage status from waypoint events if DB trips.trip_status uses a legacy alias
+        let effectiveTripStatus = data.trip_status || 'LORRY_ASSIGNED';
+        if (mappedWaypoints.length > 0) {
+          const latestWp = mappedWaypoints[mappedWaypoints.length - 1];
+          if (
+            latestWp?.eventType &&
+            getTripStageIndex(latestWp.eventType) >= getTripStageIndex(effectiveTripStatus)
+          ) {
+            effectiveTripStatus = latestWp.eventType;
+          }
+        }
+
         return {
-          id: displayTripId,
+          id: data.id,
           rawId: data.id,
-          bookingId: displayBookingId,
+          tripCode: displayTripId,
+          bookingId: data.booking_id,
           rawBookingId: data.booking_id,
+          bookingCode: displayBookingId,
           requirementId: displayReqId,
           lrNumber: data.lr_number || displayTripId,
-          tripStatus: data.trip_status,
+          tripStatus: effectiveTripStatus,
           rate: Number(data.vendor_rate) || 0,
           startedAt: data.started_at,
           completedAt: data.completed_at,
@@ -3395,25 +3727,26 @@ export const vendorService = {
           capacityMt: Number(data.bookings?.requirements?.required_capacity_mt) || 0,
           loadingDatetime: data.bookings?.requirements?.loading_datetime,
           clientName: data.bookings?.requirements?.client_companies?.company_name || 'Client Enterprise',
-          vehicle: data.vehicles
+          vendorName: data.vendor_companies?.vendor_name || undefined,
+          vehicle: vehicleRow
             ? {
-              id: data.vehicles.id,
-              vehicleCode: data.vehicles.vehicle_code && data.vehicles.vehicle_code.startsWith('TRUCKX-VH-')
-                ? data.vehicles.vehicle_code
-                : formatDisplayId('VH', data.vehicles.vehicle_code || data.vehicles.id, data.vehicles.created_at),
-              registrationNumber: data.vehicles.registration_number,
-              vehicleType: data.vehicles.vehicle_type,
+              id: vehicleRow.id,
+              vehicleCode: vehicleRow.vehicle_code && vehicleRow.vehicle_code.startsWith('TRUCKX-VH-')
+                ? vehicleRow.vehicle_code
+                : formatDisplayId('VH', vehicleRow.vehicle_code || vehicleRow.id, vehicleRow.created_at),
+              registrationNumber: vehicleRow.registration_number,
+              vehicleType: vehicleRow.vehicle_type,
             }
             : null,
-          driver: data.drivers
+          driver: driverRow
             ? {
-              id: data.drivers.id,
-              driverCode: data.drivers.driver_code && data.drivers.driver_code.startsWith('TRUCKX-DR-')
-                ? data.drivers.driver_code
-                : formatDisplayId('DR', data.drivers.driver_code || data.drivers.id, data.drivers.created_at),
-              fullName: data.drivers.full_name,
-              mobile: data.drivers.mobile,
-              licenceNumber: data.drivers.licence_number,
+              id: driverRow.id,
+              driverCode: driverRow.driver_code && driverRow.driver_code.startsWith('TRUCKX-DR-')
+                ? driverRow.driver_code
+                : formatDisplayId('DR', driverRow.driver_code || driverRow.id, driverRow.created_at),
+              fullName: driverRow.full_name || driverRow.name,
+              mobile: driverRow.mobile || driverRow.phone,
+              licenceNumber: driverRow.licence_number || driverRow.license_number,
             }
             : null,
           documents: (docs || []).map((d) => ({
@@ -3423,6 +3756,7 @@ export const vendorService = {
             status: d.verification_status,
             uploadedAt: d.created_at,
           })),
+          waypointEvents: mappedWaypoints,
         };
       }
       return null;
@@ -3434,18 +3768,79 @@ export const vendorService = {
   async updateTripStatus(
     tripId: string,
     bookingId: string,
-    nextStatus: 'AT_LOADING' | 'IN_TRANSIT' | 'AT_UNLOADING' | 'DELIVERED' | 'COMPLETED'
+    nextStatus: string,
+    actor?: { userId?: string; userName?: string; notes?: string }
   ): Promise<boolean> {
     try {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`${getBackendApiUrl()}/trips/${tripId}/milestone`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            newStatus: nextStatus,
+            notes: actor?.notes,
+            updatedBy: actor?.userId,
+            updatedByRole: 'VENDOR',
+            updatedByName: actor?.userName,
+          }),
+        });
+        const json = await res.json();
+        if (res.ok && json.success) {
+          return true;
+        }
+      } catch {}
+
+      const now = new Date().toISOString();
       const updatePayload: any = { trip_status: nextStatus };
-      if (nextStatus === 'COMPLETED') {
-        updatePayload.completed_at = new Date().toISOString();
+      if (nextStatus === 'TRIP_STARTED' || nextStatus === 'IN_TRANSIT') {
+        updatePayload.started_at = now;
+      }
+      if (nextStatus === 'COMPLETED' || nextStatus === 'DELIVERED') {
+        updatePayload.completed_at = now;
       }
 
-      await supabase.from('trips').update(updatePayload).eq('id', tripId);
+      let { error: tripErr } = await supabase.from('trips').update(updatePayload).eq('id', tripId);
+      if (tripErr) {
+        const legacyPayload = { ...updatePayload, trip_status: mapToLegacyDbTripStatus(nextStatus) };
+        const retry = await supabase.from('trips').update(legacyPayload).eq('id', tripId);
+        tripErr = retry.error;
+      }
+      if (tripErr) {
+        console.warn('Vendor trip status update error:', tripErr.message);
+        return false;
+      }
+
+      try {
+        await supabase.from('trip_waypoint_events').insert([
+          {
+            trip_id: tripId,
+            event_type: nextStatus,
+            notes: actor?.notes
+              ? `${actor.notes} [VENDOR${actor.userName ? `: ${actor.userName}` : ''}]`
+              : `Stage updated to ${nextStatus} [VENDOR${actor?.userName ? `: ${actor.userName}` : ''}]`,
+            triggered_at: now,
+            created_at: now,
+          },
+        ]);
+      } catch {}
 
       // Synchronize booking status
-      if (nextStatus === 'IN_TRANSIT') {
+      if (
+        [
+          'STARTED_TOWARDS_PICKUP',
+          'REACHED_PICKUP',
+          'AT_LOADING',
+          'LOADING_STARTED',
+          'LOADING_COMPLETED',
+          'TRIP_STARTED',
+          'IN_TRANSIT',
+          'REACHED_DESTINATION',
+          'AT_UNLOADING',
+          'UNLOADING_STARTED',
+          'UNLOADING_COMPLETED',
+        ].includes(nextStatus)
+      ) {
         await supabase
           .from('bookings')
           .update({ booking_status: 'IN_PROGRESS' })
@@ -3459,7 +3854,7 @@ export const vendorService = {
 
       return true;
     } catch {
-      return true;
+      return false;
     }
   },
 
