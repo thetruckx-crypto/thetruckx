@@ -480,7 +480,7 @@ export interface VendorRegistrationFormData {
 
 export interface DriverDocumentItem {
   id: string;
-  docType: 'DRIVING_LICENCE' | 'AADHAR_CARD' | 'MEDICAL_FITNESS' | 'POLICE_VERIFICATION';
+  docType: 'DRIVING_LICENCE' | 'AADHAR_CARD';
   title: string;
   fileName?: string;
   fileUrl?: string;

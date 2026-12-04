@@ -121,8 +121,37 @@ export const BookingDetailsScreen: React.FC<BookingDetailsScreenProps> = ({
   }, [bookingId]);
 
   useEffect(() => {
+    let isMounted = true;
     fetchDetails();
-  }, [fetchDetails]);
+
+    const cleanChan = (bookingId || '').replace(/[^a-zA-Z0-9]/g, '');
+    const channel = supabase
+      .channel(`client_booking_details_${cleanChan}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
+        if (isMounted) fetchDetails();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => {
+        if (isMounted) fetchDetails();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'documents' }, () => {
+        if (isMounted) fetchDetails();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'weighments' }, () => {
+        if (isMounted) fetchDetails();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_pod_submissions' }, () => {
+        if (isMounted) fetchDetails();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'auth_audit_log' }, () => {
+        if (isMounted) fetchDetails();
+      })
+      .subscribe();
+
+    return () => {
+      isMounted = false;
+      supabase.removeChannel(channel);
+    };
+  }, [bookingId, fetchDetails]);
 
   const handleCopy = (text: string) => {
     Clipboard.setString(text);

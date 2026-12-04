@@ -58,6 +58,7 @@ import {
   rejectVehicleDocument,
 } from '../../services/vehicleService';
 import { supabase, ensureAdminSession } from '../../utils/supabase';
+import { apiFetch } from '../../utils/api';
 import { useToast } from '../../context/ToastContext';
 import { formatDisplayId } from '../../utils/idGenerator';
 import { useAuth } from '../../context/AuthContext';
@@ -1300,6 +1301,23 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
       }
 
       toast.success(`Vehicle ${vehicle.registration_number} approved and verified for operations`);
+      const targetVendorId = transporterDetails[vehicle.id]?.vendorId;
+      if (targetVendorId) {
+        apiFetch('/notifications/send-push', {
+          method: 'POST',
+          body: JSON.stringify({
+            userId: targetVendorId,
+            role: 'VENDOR',
+            title: `Vehicle Verified: ${vehicle.registration_number}`,
+            body: `Your vehicle ${vehicle.registration_number} has been approved and is ready for trip dispatch.`,
+            notificationType: 'VEHICLE_APPROVED',
+            category: 'compliance',
+            entityType: 'VEHICLE',
+            entityId: vehicle.id,
+            deepLink: 'VENDOR_FLEET_MANAGEMENT',
+          }),
+        }).catch(() => {});
+      }
       fetchStats();
     } catch (err: any) {
       toast.error(err.message || 'Failed to approve vehicle');
@@ -1335,6 +1353,23 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
       }
 
       toast.success(`Vehicle ${rejectingVehicle.registration_number} marked as Rejected`);
+      const targetVendorId = transporterDetails[rejectingVehicle.id]?.vendorId;
+      if (targetVendorId) {
+        apiFetch('/notifications/send-push', {
+          method: 'POST',
+          body: JSON.stringify({
+            userId: targetVendorId,
+            role: 'VENDOR',
+            title: `Vehicle Rejected: ${rejectingVehicle.registration_number}`,
+            body: `Reason: ${rejectionReason.trim()}. Please review and update vehicle details/documents.`,
+            notificationType: 'VEHICLE_REJECTED',
+            category: 'compliance',
+            entityType: 'VEHICLE',
+            entityId: rejectingVehicle.id,
+            deepLink: 'VENDOR_FLEET_MANAGEMENT',
+          }),
+        }).catch(() => {});
+      }
       setRejectingVehicle(null);
       fetchStats();
     } catch (err: any) {
@@ -1377,6 +1412,23 @@ export const SharedVehicleMasterDirectory: React.FC<SharedVehicleMasterDirectory
       toast.success(
         `Correction request recorded for ${correctionVehicle.registration_number}. Vendor notified.`
       );
+      const targetVendorId = transporterDetails[correctionVehicle.id]?.vendorId;
+      if (targetVendorId) {
+        apiFetch('/notifications/send-push', {
+          method: 'POST',
+          body: JSON.stringify({
+            userId: targetVendorId,
+            role: 'VENDOR',
+            title: `Vehicle Correction Required: ${correctionVehicle.registration_number}`,
+            body: `Operations requested updates: ${correctionFeedback.trim()}`,
+            notificationType: 'VEHICLE_CORRECTION_REQUIRED',
+            category: 'compliance',
+            entityType: 'VEHICLE',
+            entityId: correctionVehicle.id,
+            deepLink: 'VENDOR_FLEET_MANAGEMENT',
+          }),
+        }).catch(() => {});
+      }
       setCorrectionVehicle(null);
       fetchStats();
     } catch (err: any) {

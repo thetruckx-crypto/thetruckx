@@ -180,17 +180,7 @@ export async function checkUserRegistration(phoneNumber: string, requestedRole?:
 
       if (!rpcRes?.error && rpcRes?.data && rpcRes.data.status !== 'NEW_USER') {
         const d = rpcRes.data;
-        if (d.status === 'ROLE_CONFLICT') {
-          activeRoles.push({
-            role: d.previous_role,
-            status: 'ACTIVE',
-            profile: {
-              fullName: `${d.previous_role} User`,
-              role: d.previous_role,
-              mobile: cleanPhone,
-            },
-          });
-        } else {
+        if (d.status !== 'ROLE_CONFLICT') {
           activeRoles.push({
             role: 'CLIENT',
             status: d.status || 'PENDING_APPROVAL',
@@ -463,6 +453,24 @@ export async function checkUserRegistration(phoneNumber: string, requestedRole?:
             },
           });
         }
+      }
+
+      // Only fall back to RPC ROLE_CONFLICT stub if no concrete role record was found above
+      if (
+        !rpcRes?.error &&
+        rpcRes?.data?.status === 'ROLE_CONFLICT' &&
+        rpcRes.data.previous_role &&
+        !activeRoles.some((r) => r.role === rpcRes.data.previous_role)
+      ) {
+        activeRoles.push({
+          role: rpcRes.data.previous_role,
+          status: 'ACTIVE',
+          profile: {
+            fullName: `${rpcRes.data.previous_role} User`,
+            role: rpcRes.data.previous_role,
+            mobile: cleanPhone,
+          },
+        });
       }
     } catch (dbErr) {
       // Non-blocking notice
@@ -1404,6 +1412,19 @@ app.post('/api/client/submit-registration', async (req: Request, res: Response) 
     });
     saveServerUserRegistry(filtered);
 
+    NotificationService.dispatchRoleNotification({
+      userId: targetCompanyId,
+      role: 'CLIENT',
+      title: 'Welcome to THE TRUCKX!',
+      message: `Hello ${fullName.trim()}, your corporate shipper registration (${generatedCode}) has been received and is under verification.`,
+      notificationType: 'WELCOME_NOTIFICATION',
+      category: 'account',
+      entityType: 'CLIENT',
+      entityId: targetCompanyId,
+      deepLink: 'CLIENT_DASHBOARD',
+      eventKey: `WELCOME_CLIENT_${targetCompanyId}`,
+    }).catch(() => {});
+
     return res.json({
       success: true,
       companyId: targetCompanyId,
@@ -2136,6 +2157,19 @@ app.post('/api/vendor/submit-registration', async (req: Request, res: Response) 
 
     const finalVendorCode = canonicalVendorCode || formatDisplayId('VE', targetVendorId) || formatDisplayId('VD', targetVendorId);
 
+    NotificationService.dispatchRoleNotification({
+      userId: targetVendorId,
+      role: 'VENDOR',
+      title: 'Welcome to THE TRUCKX!',
+      message: `Your transporter registration (${finalVendorCode}) has been submitted and is pending compliance approval.`,
+      notificationType: 'WELCOME_NOTIFICATION',
+      category: 'account',
+      entityType: 'VENDOR',
+      entityId: targetVendorId,
+      deepLink: 'VENDOR_DASHBOARD',
+      eventKey: `WELCOME_VENDOR_${targetVendorId}`,
+    }).catch(() => {});
+
     return res.json({
       success: true,
       vendorId: targetVendorId,
@@ -2575,6 +2609,21 @@ app.post('/api/driver/submit-registration', async (req: Request, res: Response) 
       registeredAt: new Date().toISOString(),
     });
     saveServerUserRegistry(filtered);
+
+    if (targetDriverId) {
+      NotificationService.dispatchRoleNotification({
+        userId: targetDriverId,
+        role: 'DRIVER',
+        title: 'Welcome to THE TRUCKX!',
+        message: `Welcome ${fullName.trim()}! Your driver profile (${canonicalDriverCode}) is submitted for verification.`,
+        notificationType: 'WELCOME_NOTIFICATION',
+        category: 'account',
+        entityType: 'DRIVER',
+        entityId: targetDriverId,
+        deepLink: 'DRIVER_DASHBOARD',
+        eventKey: `WELCOME_DRIVER_${targetDriverId}`,
+      }).catch(() => {});
+    }
 
     return res.json({
       success: true,
@@ -4000,100 +4049,21 @@ app.post('/api/search/recent/clear', authenticateToken, (req: Request, res: Resp
   res.json({ success: true, recentSearches });
 });
 
-// 6. Real-Time FCM Notifications API
-app.get('/api/notifications', authenticateToken, async (req: Request, res: Response) => {
-  try {
-    const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
-    const role = typeof req.query.role === 'string' ? req.query.role.toUpperCase() : undefined;
-
-    let query = supabase
-      .from('notifications')
-      .select('*')
-      .eq('is_deleted', false)
-      .order('created_at', { ascending: false })
-      .limit(100);
-
-    if (userId) query = query.eq('user_id', userId);
-    if (role) query = query.eq('user_role', role);
-
-    const { data, error } = await query;
-    if (error) {
-      return res.json({ total: 0, unreadCount: 0, notifications: [] });
-    }
-
-    const notifs = (data || []).map((n: any) => ({
-      id: n.id,
-      userId: n.user_id,
-      role: n.user_role,
-      category: n.category || 'general',
-      notificationType: n.notification_type,
-      entityType: n.related_entity_type,
-      entityId: n.related_entity_id,
-      refId: n.related_entity_id || n.id,
-      deepLink: n.deep_link,
-      title: n.title,
-      subtitle: n.message,
-      content: n.message,
-      time: n.created_at,
-      timestamp: new Date(n.created_at),
-      isRead: Boolean(n.is_read),
-      deliveryStatus: n.delivery_status,
-      metadata: n.metadata || {},
-    }));
-
-    const unreadCount = notifs.filter((n: any) => !n.isRead).length;
-    res.json({
-      total: notifs.length,
-      unreadCount,
-      notifications: notifs,
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+// 6. Real-Time FCM Notifications API (FCM-only; history stored on client devices)
+app.get('/api/notifications', authenticateToken, async (_req: Request, res: Response) => {
+  res.json({ total: 0, unreadCount: 0, notifications: [] });
 });
 
-app.post('/api/notifications/:id/read', authenticateToken, async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    await supabase
-      .from('notifications')
-      .update({ is_read: true, read_at: new Date().toISOString() })
-      .eq('id', id);
-    res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+app.post('/api/notifications/:id/read', authenticateToken, async (_req: Request, res: Response) => {
+  res.json({ success: true });
 });
 
-app.post('/api/notifications/read-all', authenticateToken, async (req: Request, res: Response) => {
-  try {
-    const { userId, role } = req.body || {};
-    let query = supabase
-      .from('notifications')
-      .update({ is_read: true, read_at: new Date().toISOString() })
-      .eq('is_read', false);
-
-    if (userId) query = query.eq('user_id', String(userId));
-    if (role) query = query.eq('user_role', String(role).toUpperCase());
-
-    await query;
-    res.json({ success: true, unreadCount: 0 });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+app.post('/api/notifications/read-all', authenticateToken, async (_req: Request, res: Response) => {
+  res.json({ success: true, unreadCount: 0 });
 });
 
-app.delete('/api/notifications/:id', authenticateToken, async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    await supabase
-      .from('notifications')
-      .update({ is_deleted: true })
-      .eq('id', id);
-    res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+app.delete('/api/notifications/:id', authenticateToken, async (_req: Request, res: Response) => {
+  res.json({ success: true });
 });
 
 // FCM Device Token Registry
@@ -7204,11 +7174,17 @@ app.get('/api/driver/trips', authenticateToken, async (req: AuthenticatedRequest
         effectiveLr = formatLrNumber(t.id, t.created_at);
       }
 
+      const memStatus = memoryTripTelemetry.get(t.id)?.tripStatus;
+      const effectiveTripStatus =
+        memStatus && (TRIP_STAGE_RANK[memStatus] ?? 0) > (TRIP_STAGE_RANK[t.trip_status || 'CREATED'] ?? 0)
+          ? memStatus
+          : t.trip_status;
+
       return {
         id: t.id,
         tripCode: formatTripCode(t.id, t.created_at),
         bookingId: t.booking_id,
-        tripStatus: t.trip_status,
+        tripStatus: effectiveTripStatus,
         origin: reqData?.pickup_address || reqData?.origin || 'Pickup Terminal',
         originPincode: reqData?.pickup_pincode || '',
         pickupContactName: reqData?.loading_contact_person || 'Loading Supervisor',
@@ -7252,6 +7228,119 @@ app.get('/api/driver/trips', authenticateToken, async (req: AuthenticatedRequest
     return res.json({ success: true, trips: sanitizedTrips });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || 'Failed to fetch driver trips.' });
+  }
+});
+
+/**
+ * GET /api/driver/trips/:tripId
+ * Returns single trip details with waypointEvents & documents for the driver app.
+ */
+app.get('/api/driver/trips/:tripId', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  const tripId = String(req.params.tripId || '').trim();
+  if (!tripId) {
+    return res.status(400).json({ error: 'tripId is required.' });
+  }
+
+  try {
+    await ensureAdminAuth();
+    const { data: t, error } = await supabase
+      .from('trips')
+      .select('*, bookings(*, requirements(*, client_companies(*))), vehicles(*), drivers(*), vendor_companies:vendor_id(*)')
+      .eq('id', tripId)
+      .maybeSingle();
+
+    if (error || !t) {
+      return res.status(404).json({ error: error?.message || 'Trip not found.' });
+    }
+
+    const [{ data: docs }, { data: wpRows }] = await Promise.all([
+      supabase.from('documents').select('*').eq('reference_id', tripId),
+      supabase.from('trip_waypoint_events').select('*').eq('trip_id', tripId).order('triggered_at', { ascending: true }),
+    ]);
+
+    const waypoints = (wpRows && wpRows.length > 0) ? wpRows : (memoryWaypointEvents.get(tripId) || []);
+    const reqData = t.bookings?.requirements;
+    const clientData = reqData?.client_companies;
+    const vehicleData = t.vehicles;
+    const vendorData = t.vendor_companies;
+
+    const memStatus = memoryTripTelemetry.get(t.id)?.tripStatus;
+    let effectiveTripStatus =
+      memStatus && (TRIP_STAGE_RANK[memStatus] ?? 0) > (TRIP_STAGE_RANK[t.trip_status || 'CREATED'] ?? 0)
+        ? memStatus
+        : t.trip_status;
+    if (waypoints.length > 0) {
+      const latestWp = waypoints[waypoints.length - 1];
+      if (
+        latestWp?.event_type &&
+        (TRIP_STAGE_RANK[latestWp.event_type] ?? 0) >= (TRIP_STAGE_RANK[effectiveTripStatus || 'CREATED'] ?? 0)
+      ) {
+        effectiveTripStatus = latestWp.event_type;
+      }
+    }
+
+    return res.json({
+      success: true,
+      trip: {
+        id: t.id,
+        tripCode: formatTripCode(t.id, t.created_at),
+        bookingId: t.booking_id,
+        bookingCode: t.bookings?.booking_code || `TRUCKX-BK-${String(t.booking_id || '').slice(0, 8).toUpperCase()}`,
+        driverId: t.driver_id,
+        tripStatus: effectiveTripStatus || 'LORRY_ASSIGNED',
+        origin: reqData?.pickup_address || reqData?.origin || 'Pickup Terminal',
+        originPincode: reqData?.pickup_pincode || '',
+        pickupContactName: reqData?.loading_contact_person || 'Loading Supervisor',
+        pickupContactPhone: reqData?.loading_contact_phone || '',
+        destination: reqData?.destination_address || reqData?.destination || 'Delivery Terminal',
+        destinationPincode: reqData?.destination_pincode || '',
+        dropContactName: reqData?.unloading_contact_person || 'Receiving Incharge',
+        dropContactPhone: reqData?.unloading_contact_phone || '',
+        clientName: clientData?.company_name || 'Client Enterprise',
+        transporterName: vendorData?.vendor_name || 'NECL Transporter',
+        vendorPhone: vendorData?.contact_phone || vendorData?.phone || '',
+        materialType: reqData?.material_type || 'Cargo',
+        capacityMt: Number(reqData?.required_capacity_mt || 0),
+        loadingDatetime: reqData?.loading_datetime,
+        expectedDeliveryDatetime: reqData?.expected_delivery_datetime || reqData?.unloading_datetime || null,
+        driver: t.drivers
+          ? {
+              id: t.drivers.id,
+              fullName: t.drivers.full_name || t.drivers.name || 'Assigned Driver',
+              mobile: t.drivers.mobile || t.drivers.phone || '',
+            }
+          : null,
+        vehicle: vehicleData
+          ? {
+              id: vehicleData.id,
+              registrationNumber: vehicleData.registration_number,
+              vehicleType: vehicleData.vehicle_type,
+              model: vehicleData.model || vehicleData.vehicle_model || '',
+            }
+          : null,
+        lrNumber: t.lr_number || null,
+        ewaybillNumber: t.ewaybill_number || null,
+        startedAt: t.started_at,
+        completedAt: t.completed_at,
+        createdAt: t.created_at,
+        documents: (docs || []).map((d: any) => ({
+          id: d.id,
+          type: d.document_type,
+          fileUrl: d.file_url,
+          status: d.verification_status,
+          consigneeStampVerified: d.consignee_stamp_verified,
+          uploadedAt: d.created_at,
+        })),
+        waypointEvents: waypoints.map((w: any) => ({
+          id: w.id,
+          eventType: w.event_type,
+          notes: w.notes,
+          triggeredAt: w.triggered_at || w.created_at,
+        })),
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to fetch trip details.' });
   }
 });
 
@@ -7329,10 +7418,50 @@ function isValidMilestoneTransition(currentStatus: string, nextStatus: string): 
   return nextRank > curRank;
 }
 
-// In-memory telemetry cache as robust fallback
+// In-memory telemetry & waypoint cache with disk persistence so tsx restarts/redeploys never lose state
+const TRIP_STATE_CACHE_FILE = path.resolve(__dirname, '../.cache/trip-state-cache.json');
 const memoryLocationLogs = new Map<string, any[]>();
 const memoryWaypointEvents = new Map<string, any[]>();
 const memoryTripTelemetry = new Map<string, any>();
+
+try {
+  if (fs.existsSync(TRIP_STATE_CACHE_FILE)) {
+    const raw = fs.readFileSync(TRIP_STATE_CACHE_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed?.waypoints && typeof parsed.waypoints === 'object') {
+      for (const [k, v] of Object.entries(parsed.waypoints)) {
+        if (Array.isArray(v)) memoryWaypointEvents.set(k, v);
+      }
+    }
+    if (parsed?.telemetry && typeof parsed.telemetry === 'object') {
+      for (const [k, v] of Object.entries(parsed.telemetry)) {
+        if (v && typeof v === 'object') memoryTripTelemetry.set(k, v);
+      }
+    }
+  }
+} catch {
+  // Non-fatal: start with empty cache if file is missing/corrupted
+}
+
+let persistTripCacheTimer: NodeJS.Timeout | null = null;
+function schedulePersistTripStateCache() {
+  if (persistTripCacheTimer) return;
+  persistTripCacheTimer = setTimeout(async () => {
+    persistTripCacheTimer = null;
+    try {
+      await fs.promises.mkdir(path.dirname(TRIP_STATE_CACHE_FILE), { recursive: true });
+      const payload = JSON.stringify({
+        waypoints: Object.fromEntries(memoryWaypointEvents.entries()),
+        telemetry: Object.fromEntries(memoryTripTelemetry.entries()),
+      });
+      const tmpFile = `${TRIP_STATE_CACHE_FILE}.tmp`;
+      await fs.promises.writeFile(tmpFile, payload, 'utf-8');
+      await fs.promises.rename(tmpFile, TRIP_STATE_CACHE_FILE);
+    } catch {
+      // Best-effort persistence
+    }
+  }, 150);
+}
 
 // Phase 10 in-memory fallbacks for e-POD, weighbridge, and damage claims
 const memoryPodSubmissions = new Map<string, any[]>();
@@ -7542,6 +7671,7 @@ app.post('/api/trips/:tripId/location-ping', authenticateToken, async (req: Auth
       const wpList = memoryWaypointEvents.get(tripId) || [];
       wpList.unshift(wpItem);
       memoryWaypointEvents.set(tripId, wpList);
+      schedulePersistTripStateCache();
 
       try {
         await db.from('trip_waypoint_events').insert([wpItem]);
@@ -7594,6 +7724,7 @@ app.post('/api/trips/:tripId/location-ping', authenticateToken, async (req: Auth
       tripStatus: nextStatus,
       distanceRemainingKm: distanceToDestinationKm,
     });
+    schedulePersistTripStateCache();
 
     // Directly update trip_status in trips table
     try {
@@ -7724,6 +7855,36 @@ app.post('/api/trips/:tripId/milestone', authenticateToken, async (req: Authenti
       });
     }
 
+    // Unloading Weighbill Gate: must upload unloading weighbill before moving to DELIVERED / COMPLETED
+    if (newStatus === 'DELIVERED' || newStatus === 'COMPLETED') {
+      const refIds = [tripId, trip.booking_id].filter(Boolean);
+      const [{ data: wbDocs }, { data: wbRows }] = await Promise.all([
+        supabase
+          .from('documents')
+          .select('id, document_type, file_name, storage_path')
+          .in('reference_id', refIds)
+          .in('document_type', ['WEIGHBRIDGE_SLIP', 'UNLOADING_WEIGHBILL']),
+        supabase
+          .from('trip_weighments')
+          .select('id, weighment_type')
+          .eq('trip_id', tripId)
+          .eq('weighment_type', 'UNLOADING'),
+      ]);
+      const memWb = (memoryWeighments.get(tripId) || []).some((w: any) => w.weighmentType === 'UNLOADING');
+      const hasUnloadingDoc = (wbDocs || []).some(
+        (d: any) =>
+          d.document_type === 'UNLOADING_WEIGHBILL' ||
+          String(d.file_name || '').toLowerCase().includes('unloading') ||
+          String(d.storage_path || '').toLowerCase().includes('unloading')
+      );
+      if (!memWb && !(wbRows && wbRows.length > 0) && !hasUnloadingDoc) {
+        return res.status(400).json({
+          error: 'Please upload the Unloading Weighbill before proceeding to Delivery / POD completion.',
+          code: 'UNLOADING_WEIGHBILL_REQUIRED',
+        });
+      }
+    }
+
     const now = new Date().toISOString();
     const actorRole = String(updatedByRole || req.user?.role || 'DRIVER').toUpperCase();
     const actorId = updatedBy || req.user?.userId || trip.driver_id || trip.vendor_id || '00000000-0000-0000-0000-000000000001';
@@ -7763,6 +7924,7 @@ app.post('/api/trips/:tripId/milestone', authenticateToken, async (req: Authenti
 
     const cachedTelem = memoryTripTelemetry.get(tripId) || {};
     memoryTripTelemetry.set(tripId, { ...cachedTelem, tripStatus: newStatus });
+    schedulePersistTripStateCache();
 
     // 2. Synchronize booking status
     if (trip.booking_id) {
@@ -7815,6 +7977,18 @@ app.post('/api/trips/:tripId/milestone', authenticateToken, async (req: Authenti
     const wpList = memoryWaypointEvents.get(tripId) || [];
     wpList.unshift({ ...wpEvent, updated_by: actorId, updated_by_role: actorRole, updated_by_name: updatedByName || null });
     memoryWaypointEvents.set(tripId, wpList);
+    schedulePersistTripStateCache();
+
+    // Broadcast trip milestone update so mobile clients refresh immediately without needing anon RLS on trips
+    try {
+      const ch = supabase.channel('trips-live-updates');
+      await ch.send({
+        type: 'broadcast',
+        event: 'TRIP_UPDATED',
+        payload: { tripId, tripStatus: newStatus, driverId: trip.driver_id, bookingId: trip.booking_id },
+      });
+      await supabase.removeChannel(ch);
+    } catch { }
 
     try {
       await supabase.from('trip_waypoint_events').insert([wpEvent]);
@@ -7862,16 +8036,141 @@ app.post('/api/trips/:tripId/milestone', authenticateToken, async (req: Authenti
     const keyPushStages = new Set([
       'LORRY_ASSIGNED',
       'DRIVER_ACCEPTED',
+      'STARTED_TOWARDS_PICKUP',
       'REACHED_PICKUP',
       'AT_LOADING',
+      'LOADING_STARTED',
       'LOADING_COMPLETED',
       'TRIP_STARTED',
       'IN_TRANSIT',
       'REACHED_DESTINATION',
       'AT_UNLOADING',
+      'UNLOADING_STARTED',
+      'UNLOADING_COMPLETED',
       'DELIVERED',
       'COMPLETED',
     ]);
+
+    // Stage-specific document & action push notifications for Loading, Unloading, Weighbill & POD
+    if (newStatus === 'REACHED_PICKUP' || newStatus === 'AT_LOADING' || newStatus === 'LOADING_STARTED') {
+      const loadTitle = 'Loading Stage — Upload Loading Weighbill & Docs';
+      const loadBody = `Trip ${tripCode} is at loading. Please upload the Loading Weighbill, E-Waybill, and Digital LR / Cargo Invoice.`;
+      if (trip.driver_id) {
+        NotificationService.dispatchRoleNotification({
+          userId: trip.driver_id,
+          role: 'DRIVER',
+          title: loadTitle,
+          message: loadBody,
+          notificationType: 'LOADING_DOCS_REQUIRED',
+          category: 'shipment',
+          entityType: 'TRIP',
+          entityId: tripId,
+          deepLink: 'DRIVER_TRIP_PROGRESS',
+          eventKey: `LOADING_DOCS_${tripId}_${newStatus}_DRIVER`,
+          data: { tripId, bookingId: trip.booking_id, status: newStatus },
+        }).catch(() => {});
+      }
+      if (trip.vendor_id) {
+        NotificationService.dispatchRoleNotification({
+          userId: trip.vendor_id,
+          role: 'VENDOR',
+          title: loadTitle,
+          message: loadBody,
+          notificationType: 'LOADING_DOCS_REQUIRED',
+          category: 'shipment',
+          entityType: 'TRIP',
+          entityId: tripId,
+          deepLink: 'VENDOR_TRIP_DOCUMENTS',
+          eventKey: `LOADING_DOCS_${tripId}_${newStatus}_VENDOR`,
+          data: { tripId, bookingId: trip.booking_id, status: newStatus },
+        }).catch(() => {});
+      }
+    }
+
+    if (newStatus === 'REACHED_DESTINATION' || newStatus === 'AT_UNLOADING' || newStatus === 'UNLOADING_STARTED') {
+      const unloadTitle = 'Unloading Stage — Prepare Unloading Weighbill & POD';
+      const unloadBody = `Trip ${tripCode} arrived for unloading. Please upload the Unloading Weighbill and prepare signed POD.`;
+      if (trip.driver_id) {
+        NotificationService.dispatchRoleNotification({
+          userId: trip.driver_id,
+          role: 'DRIVER',
+          title: unloadTitle,
+          message: unloadBody,
+          notificationType: 'UNLOADING_DOCS_REQUIRED',
+          category: 'shipment',
+          entityType: 'TRIP',
+          entityId: tripId,
+          deepLink: 'DRIVER_TRIP_PROGRESS',
+          eventKey: `UNLOADING_DOCS_${tripId}_${newStatus}_DRIVER`,
+          data: { tripId, bookingId: trip.booking_id, status: newStatus },
+        }).catch(() => {});
+      }
+      if (trip.vendor_id) {
+        NotificationService.dispatchRoleNotification({
+          userId: trip.vendor_id,
+          role: 'VENDOR',
+          title: unloadTitle,
+          message: unloadBody,
+          notificationType: 'UNLOADING_DOCS_REQUIRED',
+          category: 'shipment',
+          entityType: 'TRIP',
+          entityId: tripId,
+          deepLink: 'VENDOR_TRIP_DOCUMENTS',
+          eventKey: `UNLOADING_DOCS_${tripId}_${newStatus}_VENDOR`,
+          data: { tripId, bookingId: trip.booking_id, status: newStatus },
+        }).catch(() => {});
+      }
+    }
+
+    if (newStatus === 'UNLOADING_COMPLETED') {
+      const wbTitle = 'Unloading Completed — Upload Weighbill';
+      const wbBody = `Unloading completed for ${tripCode}. Please upload the Unloading Weighbill before proceeding to Delivery / POD completion.`;
+      if (trip.driver_id) {
+        NotificationService.dispatchRoleNotification({
+          userId: trip.driver_id,
+          role: 'DRIVER',
+          title: wbTitle,
+          message: wbBody,
+          notificationType: 'UNLOADING_WEIGHBILL_REQUIRED',
+          category: 'shipment',
+          entityType: 'TRIP',
+          entityId: tripId,
+          deepLink: 'DRIVER_TRIP_PROGRESS',
+          eventKey: `UNLOADING_WB_REQ_${tripId}_DRIVER`,
+          data: { tripId, bookingId: trip.booking_id, status: newStatus },
+        }).catch(() => {});
+      }
+      if (trip.vendor_id) {
+        NotificationService.dispatchRoleNotification({
+          userId: trip.vendor_id,
+          role: 'VENDOR',
+          title: wbTitle,
+          message: wbBody,
+          notificationType: 'UNLOADING_WEIGHBILL_REQUIRED',
+          category: 'shipment',
+          entityType: 'TRIP',
+          entityId: tripId,
+          deepLink: 'VENDOR_TRIP_DOCUMENTS',
+          eventKey: `UNLOADING_WB_REQ_${tripId}_VENDOR`,
+          data: { tripId, bookingId: trip.booking_id, status: newStatus },
+        }).catch(() => {});
+      }
+      if (clientId) {
+        NotificationService.dispatchRoleNotification({
+          userId: clientId,
+          role: 'CLIENT',
+          title: 'Unloading Completed — Submit POD',
+          message: `Cargo unloaded for ${tripCode}. You can now submit Proof of Delivery (POD) in your app.`,
+          notificationType: 'CLIENT_POD_SUBMISSION_READY',
+          category: 'shipment',
+          entityType: 'POD',
+          entityId: tripId,
+          deepLink: 'PROOF_OF_DELIVERY',
+          eventKey: `UNLOADING_POD_READY_${tripId}_CLIENT`,
+          data: { tripId, bookingId: trip.booking_id, status: newStatus },
+        }).catch(() => {});
+      }
+    }
 
     if (keyPushStages.has(newStatus) || isVendorUpdate) {
       const actorDesc = isVendorUpdate ? 'Vendor updated' : 'Driver updated';
@@ -8244,6 +8543,7 @@ app.post('/api/trips/:tripId/pod', authenticateToken, async (req: AuthenticatedR
       // Update memory telemetry
       const cached = memoryTripTelemetry.get(tripId) || {};
       memoryTripTelemetry.set(tripId, { ...cached, tripStatus: 'DELIVERED' });
+      schedulePersistTripStateCache();
     }
 
     // Audit log in auth_audit_log
@@ -8279,6 +8579,37 @@ app.post('/api/trips/:tripId/pod', authenticateToken, async (req: AuthenticatedR
         },
       ]);
     } catch { }
+
+    // Push notifications for POD submission
+    const podTripCode = formatTripCode(tripId, trip.created_at);
+    if (trip.driver_id) {
+      NotificationService.dispatchRoleNotification({
+        userId: trip.driver_id,
+        role: 'DRIVER',
+        title: `POD Submitted (${podTripCode})`,
+        message: `Proof of Delivery recorded for ${podTripCode} (Receiver: ${receiverName.trim()}).`,
+        notificationType: 'POD_SUBMITTED',
+        category: 'shipment',
+        entityType: 'TRIP',
+        entityId: tripId,
+        deepLink: 'DRIVER_TRIP_DETAILS',
+        eventKey: `POD_SUBMITTED_${tripId}_DRIVER`,
+      }).catch(() => {});
+    }
+    if (trip.vendor_id) {
+      NotificationService.dispatchRoleNotification({
+        userId: trip.vendor_id,
+        role: 'VENDOR',
+        title: `POD Submitted (${podTripCode})`,
+        message: `Proof of Delivery submitted for ${podTripCode}. Pending admin verification.`,
+        notificationType: 'POD_SUBMITTED',
+        category: 'shipment',
+        entityType: 'TRIP',
+        entityId: tripId,
+        deepLink: 'VENDOR_TRIP_DOCUMENTS',
+        eventKey: `POD_SUBMITTED_${tripId}_VENDOR`,
+      }).catch(() => {});
+    }
 
     return res.json({
       success: true,
@@ -8808,6 +9139,39 @@ app.post('/api/trips/:tripId/weighbridge', authenticateToken, async (req: Authen
         },
       ]);
     } catch { }
+
+    // Push notifications when Loading / Unloading Weighbill is uploaded
+    const wbTripCode = formatTripCode(tripId, trip.created_at);
+    const wbStageLabel = stg === 'UNLOADING' ? 'Unloading Weighbill' : 'Loading Weighbill';
+    const wbNextHint = stg === 'UNLOADING' ? ' You can now proceed to Upload POD & Delivery Completed.' : '';
+    if (trip.driver_id) {
+      NotificationService.dispatchRoleNotification({
+        userId: trip.driver_id,
+        role: 'DRIVER',
+        title: `${wbStageLabel} Uploaded (${wbTripCode})`,
+        message: `${wbStageLabel} (${netWeight} MT) recorded for ${wbTripCode}.${wbNextHint}`,
+        notificationType: 'WEIGHBILL_UPLOADED',
+        category: 'shipment',
+        entityType: 'TRIP',
+        entityId: tripId,
+        deepLink: 'DRIVER_TRIP_PROGRESS',
+        eventKey: `WB_UPLOADED_${tripId}_${stg}_DRIVER`,
+      }).catch(() => {});
+    }
+    if (trip.vendor_id) {
+      NotificationService.dispatchRoleNotification({
+        userId: trip.vendor_id,
+        role: 'VENDOR',
+        title: `${wbStageLabel} Uploaded (${wbTripCode})`,
+        message: `${wbStageLabel} (${netWeight} MT) recorded for ${wbTripCode}.${wbNextHint}`,
+        notificationType: 'WEIGHBILL_UPLOADED',
+        category: 'shipment',
+        entityType: 'TRIP',
+        entityId: tripId,
+        deepLink: 'VENDOR_TRIP_DOCUMENTS',
+        eventKey: `WB_UPLOADED_${tripId}_${stg}_VENDOR`,
+      }).catch(() => {});
+    }
 
     return res.json({
       success: true,

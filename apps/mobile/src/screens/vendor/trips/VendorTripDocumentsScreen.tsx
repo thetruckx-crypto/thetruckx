@@ -24,11 +24,18 @@ import {
   Scale,
   X,
   FileUp,
+  Trash2,
+  Send,
 } from 'lucide-react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BrandLogoHeader } from '../../../components/BrandLogoHeader';
+import { DocumentPickerModal, PickedDocumentResult } from '../../../components/DocumentPickerModal';
 import { vendorService } from '../../../services/vendorService';
 import { authService } from '../../../services/authService';
+import { fetchBackendApi } from '../../../utils/apiConfig';
 import { documentWorkflowService } from '../../../services/documentWorkflowService';
+import { supabase } from '../../../supabase';
+import { uploadDocumentToStorage } from '../../../utils/mobileStorageHelper';
 
 interface VendorTripDocumentsScreenProps {
   tripId: string;
@@ -49,45 +56,211 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
   const [grossWeight, setGrossWeight] = useState('');
   const [tareWeight, setTareWeight] = useState('');
 
-  const docSlots = [
+  // Camera / Image / File picker modal with compression
+  const [activePickerSlot, setActivePickerSlot] = useState<{
+    type: string;
+    title: string;
+    refScope: 'VEHICLE' | 'DRIVER' | 'TRIP';
+  } | null>(null);
+  const [requestedDocLabels, setRequestedDocLabels] = useState<string[]>([]);
+  const [showAllSlots, setShowAllSlots] = useState(false);
+  const [draftDocs, setDraftDocs] = useState<
+    Record<string, { type: string; title: string; refScope: 'VEHICLE' | 'DRIVER' | 'TRIP'; file: PickedDocumentResult }>
+  >({});
+
+  const docSlots: Array<{
+    type: string;
+    matchTypes: string[];
+    title: string;
+    description: string;
+    required: boolean;
+    isOnBehalf: boolean;
+    refScope: 'VEHICLE' | 'DRIVER' | 'TRIP';
+    stage: 'PRE_TRIP' | 'LOADING' | 'DELIVERY';
+  }> = [
     {
-      type: 'LOADING_WEIGHBILL',
-      title: 'Loading Weighbridge Bill (On Behalf of Driver)',
-      description: 'Upload weighbridge gross & tare slip if driver is unable to upload from scale yard',
-      required: true,
-      isOnBehalf: true,
-    },
-    {
-      type: 'POD_LR',
-      title: 'Signed Proof of Delivery (POD / Consignee Copy)',
-      description: 'Counter-signed LR with rubber stamp and receiver seal',
+      type: 'RC',
+      matchTypes: ['RC', 'VEHICLE_RC', 'RC_FRONT', 'RC_BACK', 'REGISTRATION_CERTIFICATE'],
+      title: 'Vehicle Registration (RC)',
+      description: 'Valid Registration Certificate of the assigned vehicle',
       required: true,
       isOnBehalf: false,
+      refScope: 'VEHICLE',
+      stage: 'PRE_TRIP',
     },
     {
-      type: 'DELIVERY_RECEIPT',
-      title: 'Unloading Acknowledgment Receipt',
-      description: 'Consignee warehouse receiving voucher / gate pass',
-      required: false,
+      type: 'INSURANCE',
+      matchTypes: ['INSURANCE', 'VEHICLE_INSURANCE', 'COMMERCIAL_INSURANCE'],
+      title: 'Commercial Vehicle Insurance',
+      description: 'Active comprehensive / third-party commercial motor insurance',
+      required: true,
       isOnBehalf: false,
+      refScope: 'VEHICLE',
+      stage: 'PRE_TRIP',
+    },
+    {
+      type: 'FITNESS',
+      matchTypes: ['FITNESS', 'PERMIT', 'NATIONAL_PERMIT', 'FITNESS_CERTIFICATE', 'PUC'],
+      title: 'Vehicle Fitness & Permit',
+      description: 'Valid Fitness Certificate, National/State Permit & PUC',
+      required: true,
+      isOnBehalf: false,
+      refScope: 'VEHICLE',
+      stage: 'PRE_TRIP',
+    },
+    {
+      type: 'LICENCE',
+      matchTypes: ['DL', 'DRIVING_LICENCE', 'DRIVER_DL', 'LICENSE', 'LICENCE'],
+      title: 'Driver Commercial DL',
+      description: 'Valid Heavy Motor Vehicle (HMV) Driving Licence of assigned driver',
+      required: true,
+      isOnBehalf: false,
+      refScope: 'DRIVER',
+      stage: 'PRE_TRIP',
     },
     {
       type: 'WAYBILL',
-      title: 'E-Waybill Transit Copy',
-      description: 'Official GST e-waybill document copy',
+      matchTypes: ['EWAY_BILL', 'E_WAY_BILL', 'EWAYBILL', 'TRANSIT_PERMIT', 'WAYBILL'],
+      title: 'E-Waybill / Transit Permit',
+      description: 'Official GST E-Waybill or state transit permit (required at loading)',
       required: false,
       isOnBehalf: false,
+      refScope: 'TRIP',
+      stage: 'LOADING',
+    },
+    {
+      type: 'CLIENT_INVOICE',
+      matchTypes: ['DIGITAL_LR', 'LR', 'LORRY_RECEIPT', 'CARGO_INVOICE', 'INVOICE', 'CLIENT_INVOICE'],
+      title: 'Digital LR / Cargo Invoice',
+      description: 'Lorry Receipt (LR) / Consignment Note or Cargo Invoice (required at loading)',
+      required: false,
+      isOnBehalf: false,
+      refScope: 'TRIP',
+      stage: 'LOADING',
+    },
+    {
+      type: 'WEIGHBRIDGE_SLIP',
+      matchTypes: ['LOADING_WEIGHBILL', 'WEIGHBRIDGE_SLIP'],
+      title: 'Loading Weighbridge Bill (On Behalf of Driver)',
+      description: 'Upload weighbridge gross & tare slip at loading yard',
+      required: false,
+      isOnBehalf: true,
+      refScope: 'TRIP',
+      stage: 'LOADING',
+    },
+    {
+      type: 'UNLOADING_WEIGHBILL',
+      matchTypes: ['UNLOADING_WEIGHBILL', 'WEIGHBRIDGE_SLIP'],
+      title: 'Unloading Weighbridge Bill',
+      description: 'Destination weighbridge gross & tare slip after unloading',
+      required: false,
+      isOnBehalf: true,
+      refScope: 'TRIP',
+      stage: 'DELIVERY',
+    },
+    {
+      type: 'POD_LR',
+      matchTypes: ['POD_LR', 'POD'],
+      title: 'Signed Proof of Delivery (POD / Consignee Copy)',
+      description: 'Counter-signed LR with rubber stamp and receiver seal (at destination)',
+      required: false,
+      isOnBehalf: false,
+      refScope: 'TRIP',
+      stage: 'DELIVERY',
+    },
+    {
+      type: 'DELIVERY_RECEIPT',
+      matchTypes: ['DELIVERY_RECEIPT'],
+      title: 'Unloading Acknowledgment Receipt',
+      description: 'Consignee warehouse receiving voucher / gate pass (at unloading)',
+      required: false,
+      isOnBehalf: false,
+      refScope: 'TRIP',
+      stage: 'DELIVERY',
     },
   ];
 
   const loadData = useCallback(async () => {
     try {
-      const [tripDetails, docs] = await Promise.all([
-        vendorService.getTripDetails(tripId),
-        vendorService.getTripDocuments(tripId),
-      ]);
+      const tripDetails = await vendorService.getTripDetails(tripId);
       setTrip(tripDetails);
-      setDocuments(docs);
+
+      const refIds = Array.from(
+        new Set(
+          [
+            tripId,
+            tripDetails?.vehicle?.id,
+            tripDetails?.driver?.id,
+            tripDetails?.bookingId,
+          ]
+            .filter(Boolean)
+            .map(String)
+        )
+      );
+
+      if (refIds.length > 0) {
+        const { data: allDocs } = await supabase
+          .from('documents')
+          .select('*')
+          .in('reference_id', refIds)
+          .order('created_at', { ascending: false });
+
+        setDocuments(
+          (allDocs || []).map((d: any) => ({
+            id: d.id,
+            referenceId: d.reference_id,
+            documentType: d.document_type,
+            fileUrl: d.file_url,
+            fileName: d.file_name,
+            status: d.verification_status,
+            rejectionReason: d.rejection_reason,
+            createdAt: d.created_at,
+            uploadedBy: d.uploaded_by,
+            uploadResponsibility: d.upload_responsibility,
+            metadata: documentWorkflowService.parseNotes(d.rejection_notes),
+          }))
+        );
+      } else {
+        const fallbackDocs = await vendorService.getTripDocuments(tripId);
+        setDocuments(fallbackDocs);
+      }
+
+      // Check local FCM inbox for Admin-requested document labels for this trip
+      try {
+        const rawInbox = await AsyncStorage.getItem('@necl_fcm_inbox_VENDOR');
+        if (rawInbox) {
+          const items: any[] = JSON.parse(rawInbox);
+          const matching = (items || []).filter(
+            (it) =>
+              it.notificationType === 'VENDOR_DOC_REQUEST' &&
+              (!tripId || String(it.entityId || it.refId || '') === String(tripId))
+          );
+          const labels: string[] = [];
+          matching.forEach((m) => {
+            const text = `${m.subtitle || ''} ${m.content || ''}`.toLowerCase();
+            docSlots.forEach((s) => {
+              if (text.includes(s.title.toLowerCase()) || text.includes(s.type.toLowerCase())) {
+                labels.push(s.type);
+              }
+            });
+          });
+          setRequestedDocLabels(Array.from(new Set(labels)));
+        }
+        // Restore any unsaved draft documents for this trip
+      try {
+        const draftRaw = await AsyncStorage.getItem(`@necl_trip_doc_draft_${tripId}`);
+        if (draftRaw) {
+          setDraftDocs(JSON.parse(draftRaw) || {});
+        }
+      } catch {}
+    } catch {}
+      // Restore any unsaved draft documents for this trip
+      try {
+        const draftRaw = await AsyncStorage.getItem(`@necl_trip_doc_draft_${tripId}`);
+        if (draftRaw) {
+          setDraftDocs(JSON.parse(draftRaw) || {});
+        }
+      } catch {}
     } catch {
       // Keep state
     } finally {
@@ -149,23 +322,170 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
     }
   };
 
-  const handleUploadGenericDoc = async (type: string, title: string) => {
+  const saveDraftMap = async (
+    nextMap: Record<string, { type: string; title: string; refScope: 'VEHICLE' | 'DRIVER' | 'TRIP'; file: PickedDocumentResult }>
+  ) => {
+    setDraftDocs(nextMap);
+    try {
+      await AsyncStorage.setItem(`@necl_trip_doc_draft_${tripId}`, JSON.stringify(nextMap));
+    } catch {}
+  };
+
+  const handlePickedDocument = async (file: PickedDocumentResult) => {
+    if (!activePickerSlot) return;
+    const { type, title, refScope } = activePickerSlot;
+    setActivePickerSlot(null);
+    const nextDraft = {
+      ...draftDocs,
+      [type]: { type, title, refScope, file },
+    };
+    await saveDraftMap(nextDraft);
+  };
+
+  const handleRemoveDraftDoc = async (type: string) => {
+    const nextDraft = { ...draftDocs };
+    delete nextDraft[type];
+    await saveDraftMap(nextDraft);
+  };
+
+  const handleRemoveUploadedDoc = async (docId: string, title: string) => {
+    try {
+      setUploading(true);
+      await supabase.from('documents').delete().eq('id', docId);
+      Alert.alert('Removed', `${title} was removed. You can now upload the correct document.`);
+      await loadData();
+    } catch (e: any) {
+      Alert.alert('Remove Failed', e?.message || 'Could not remove uploaded document.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleSubmitAllDrafts = async () => {
+    const entries = Object.values(draftDocs);
+    if (entries.length === 0) return;
+
     setUploading(true);
     try {
-      const simulatedUrl = `https://trucks-storage.s3.ap-south-1.amazonaws.com/trips/${tripId}/${type.toLowerCase()}_signed.pdf`;
-      await vendorService.uploadTripDocument({
-        tripId,
-        documentType: type as any,
-        fileUrl: simulatedUrl,
-      });
+      const session = await authService.getCurrentSession().catch(() => null);
+      const uploadedTitles: string[] = [];
+
+      for (const entry of entries) {
+        const { type, title, refScope, file } = entry;
+        const targetRefId =
+          refScope === 'VEHICLE' && trip?.vehicle?.id
+            ? String(trip.vehicle.id)
+            : refScope === 'DRIVER' && trip?.driver?.id
+              ? String(trip.driver.id)
+              : String(tripId);
+
+        const category =
+          refScope === 'VEHICLE'
+            ? 'VEHICLE'
+            : refScope === 'DRIVER'
+              ? 'DRIVER'
+              : 'TRIP';
+
+        const cleanExt = (file.fileName.split('.').pop() || 'jpg').toLowerCase();
+        const storagePath = `vendors/${targetRefId}/${type.toLowerCase()}-${Date.now()}.${cleanExt}`;
+
+        const uploadRes = await uploadDocumentToStorage({
+          uri: file.uri,
+          blob: file.blob,
+          fileName: file.fileName,
+          fileSize: file.fileSize,
+          mimeType: file.mimeType,
+          storagePath,
+        });
+
+        const finalUrl = uploadRes.fileUrl || uploadRes.storagePath || file.uri;
+
+        const dbDocType = type === 'UNLOADING_WEIGHBILL' ? 'WEIGHBRIDGE_SLIP' : type;
+        const dbFileName = type === 'UNLOADING_WEIGHBILL' ? `unloading_weighbill_${file.fileName}` : file.fileName;
+
+        const { error: insertErr } = await supabase.from('documents').insert([
+          {
+            reference_id: targetRefId,
+            category,
+            document_type: dbDocType,
+            file_name: dbFileName,
+            file_url: finalUrl,
+            file_size: file.fileSize,
+            verification_status: 'PENDING',
+            uploaded_by: session?.fullName || session?.companyName || 'VENDOR',
+          },
+        ]);
+        if (insertErr) {
+          console.warn('Direct documents insert notice:', insertErr.message);
+          const fallbackRes = await vendorService.uploadTripDocument({
+            tripId: targetRefId,
+            documentType: type as any,
+            fileUrl: finalUrl,
+            uploadedBy: session?.fullName || 'VENDOR',
+          });
+          if (!fallbackRes.success) {
+            throw new Error(insertErr.message || 'Could not save document record.');
+          }
+        }
+        uploadedTitles.push(title);
+      }
+
+      await saveDraftMap({});
+
+      // Automatically notify Driver, Vendor & Admin audit log
+      const summary = uploadedTitles.join(', ');
+      if (trip?.driver?.id) {
+        fetchBackendApi('/notifications/send-push', {
+          method: 'POST',
+          body: JSON.stringify({
+            userId: trip.driver.id,
+            role: 'DRIVER',
+            title: 'Trip Documents Submitted',
+            body: `Transporter uploaded ${summary} for Trip #${tripId.slice(0, 8)}.`,
+            notificationType: 'TRIP_DOCS_UPLOADED',
+            category: 'compliance',
+            entityType: 'TRIP',
+            entityId: tripId,
+            deepLink: 'DRIVER_TRIP_DETAILS',
+          }),
+        }).catch(() => {});
+      }
+      if (trip?.vendorId || session?.userId) {
+        fetchBackendApi('/notifications/send-push', {
+          method: 'POST',
+          body: JSON.stringify({
+            userId: trip?.vendorId || session?.userId,
+            role: 'VENDOR',
+            title: 'Documents Sent for Admin Approval',
+            body: `Submitted ${summary} for Trip #${tripId.slice(0, 8)}.`,
+            notificationType: 'TRIP_DOCS_UPLOADED',
+            category: 'compliance',
+            entityType: 'TRIP',
+            entityId: tripId,
+            deepLink: 'VENDOR_TRIP_DOCUMENTS',
+          }),
+        }).catch(() => {});
+      }
+      try {
+        await supabase.from('audit_logs').insert([
+          {
+            user_id: session?.userId || 'VENDOR',
+            user_role: 'VENDOR',
+            action: 'VENDOR_SUBMITTED_TRIP_DOCS',
+            entity_type: 'TRIP',
+            entity_id: tripId,
+            payload_after: { submitted_docs: uploadedTitles },
+          },
+        ]);
+      } catch {}
 
       Alert.alert(
-        'Document Uploaded',
-        `${title} has been uploaded and queued for TRUCKS consignee audit.`
+        'Submitted for Approval',
+        `${uploadedTitles.length} document(s) saved to database and sent to Admin for verification. Driver & Vendor notified.`
       );
       await loadData();
     } catch (e: any) {
-      Alert.alert('Error', e.message || 'Could not upload document');
+      Alert.alert('Submit Error', e?.message || 'Could not submit draft documents.');
     } finally {
       setUploading(false);
     }
@@ -174,10 +494,10 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.scrollContainer} bounces={false}>
-        {/* Clean Professional Top Bar (Unwanted image removed) */}
+        {/* Clean Light Top Bar */}
         <View style={styles.topBar}>
           <TouchableOpacity style={styles.backBtn} onPress={onBack} accessibilityLabel="Back">
-            <ChevronLeft size={22} color="#FFFFFF" />
+            <ChevronLeft size={22} color="#0F172A" />
           </TouchableOpacity>
           <View style={styles.topBarCenter}>
             <BrandLogoHeader size="sm" theme="light" showSubtitle={false} />
@@ -189,29 +509,88 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
         <View style={styles.contentWrap}>
           <View style={styles.headingWrap}>
             <Text style={styles.titleText}>
-              Trip & Driver <Text style={styles.goldText}>Documents</Text>
+              Trip &amp; Driver <Text style={styles.goldText}>Documents</Text>
             </Text>
             <Text style={styles.subText}>
-              Upload signed consignee POD receipts and support drivers with loading weighbill submissions.
+              Upload pre-trip clearance, vehicle/driver KYC, and delivery POD documents using Camera, Gallery, or Files with automatic clarity-preserving compression.
             </Text>
           </View>
+
+          {uploading && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF7ED', padding: 12, borderRadius: 10, marginBottom: 12, borderWidth: 1, borderColor: '#FED7AA' }}>
+              <ActivityIndicator size="small" color="#F05A22" />
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#9A3412' }}>Compressing &amp; uploading document...</Text>
+            </View>
+          )}
 
           {/* Compliance Notice */}
           <View style={styles.noticeBox}>
-            <ShieldCheck size={16} color="#10B981" />
+            <ShieldCheck size={16} color="#F05A22" />
             <Text style={styles.noticeText}>
-              Vendor-Uploaded Driver Weighbills will be clearly labeled and require independent confirmation from the driver.
+              Uploaded photos are automatically compressed to save mobile data while preserving sharp, readable text for Admin verification.
             </Text>
           </View>
 
+          {/* Filter Header: Show Only Requested vs All */}
+          {requestedDocLabels.length > 0 && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#0F172A' }}>
+                {showAllSlots ? `All Trip & Driver Documents (${docSlots.length})` : `Requested Documents (${requestedDocLabels.length})`}
+              </Text>
+              <TouchableOpacity onPress={() => setShowAllSlots((p) => !p)} activeOpacity={0.7}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#F05A22' }}>
+                  {showAllSlots ? 'Show Only Requested' : 'Show All Documents'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* Document Slots */}
           <View style={styles.slotsCol}>
-            {docSlots.map((slot) => {
-              const uploadedDoc = documents.find(
-                (d) =>
-                  d.documentType === slot.type ||
-                  (slot.type === 'LOADING_WEIGHBILL' && d.documentType === 'WEIGHBRIDGE_SLIP')
-              );
+            {[...docSlots]
+              .filter((slot) => {
+                if (showAllSlots) return true;
+                if (draftDocs[slot.type]) return true;
+                if (requestedDocLabels.length > 0) {
+                  return requestedDocLabels.includes(slot.type);
+                }
+                const tripStatus = String(trip?.tripStatus || '').toUpperCase();
+                const isLoadingStage = [
+                  'AT_LOADING',
+                  'LOADING_STARTED',
+                  'LOADING_COMPLETED',
+                  'TRIP_STARTED',
+                  'IN_TRANSIT',
+                  'REACHED_DESTINATION',
+                  'AT_UNLOADING',
+                  'UNLOADING_STARTED',
+                  'UNLOADING_COMPLETED',
+                  'COMPLETED',
+                ].includes(tripStatus);
+                const isDeliveryStage = [
+                  'REACHED_DESTINATION',
+                  'AT_UNLOADING',
+                  'UNLOADING_STARTED',
+                  'UNLOADING_COMPLETED',
+                  'COMPLETED',
+                ].includes(tripStatus);
+
+                if (slot.stage === 'LOADING' && !isLoadingStage) return false;
+                if (slot.stage === 'DELIVERY' && !isDeliveryStage) return false;
+                return true;
+              })
+              .sort((a, b) => {
+                const aReq = requestedDocLabels.includes(a.type) ? 0 : 1;
+                const bReq = requestedDocLabels.includes(b.type) ? 0 : 1;
+                return aReq - bReq;
+              })
+              .map((slot) => {
+              const uploadedDoc = documents.find((d) => {
+                const dt = String(d.documentType || '').toUpperCase();
+                return slot.matchTypes.some((m) => dt === m || dt.includes(m));
+              });
+              const draftEntry = draftDocs[slot.type];
+              const isAdminRequested = requestedDocLabels.includes(slot.type);
 
               const isVendorOnBehalf =
                 uploadedDoc?.uploadResponsibility === 'VENDOR_ON_BEHALF_OF_DRIVER' ||
@@ -222,10 +601,22 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
                   uploadedDoc.uploadResponsibility === 'DRIVER');
 
               return (
-                <View key={slot.type} style={styles.slotCard}>
+                <View
+                  key={slot.type}
+                  style={[
+                    styles.slotCard,
+                    (isAdminRequested || draftEntry) && { borderColor: '#F05A22', borderWidth: 1.5, backgroundColor: '#FFFDFB' },
+                  ]}
+                >
+                  {isAdminRequested && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 8, backgroundColor: '#FFF7ED', alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, borderWidth: 1, borderColor: '#FED7AA' }}>
+                      <AlertCircle size={12} color="#EA580C" />
+                      <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#EA580C' }}>Requested by Admin</Text>
+                    </View>
+                  )}
                   <View style={styles.slotHeader}>
                     <View style={styles.slotIconBox}>
-                      {slot.type === 'LOADING_WEIGHBILL' ? (
+                      {slot.type === 'WEIGHBRIDGE_SLIP' ? (
                         <Scale size={18} color="#F05A22" />
                       ) : (
                         <FileText size={18} color="#F05A22" />
@@ -237,13 +628,20 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
                       <Text style={styles.slotSub}>{slot.description}</Text>
                     </View>
 
-                    {uploadedDoc ? (
+                    {draftEntry ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#EFF6FF', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4 }}>
+                        <Clock size={12} color="#2563EB" />
+                        <Text style={{ fontSize: 10, fontWeight: '800', color: '#1D4ED8' }}>Draft Saved</Text>
+                      </View>
+                    ) : uploadedDoc ? (
                       <View style={styles.badgeSuccess}>
                         <CheckCircle2 size={13} color="#15803D" />
                         <Text style={styles.badgeSuccessText}>
-                          {slot.type === 'LOADING_WEIGHBILL' && !isDriverConfirmed
-                            ? 'Uploaded (Driver Pending)'
-                            : 'Submitted'}
+                          {String(uploadedDoc.status || '').toUpperCase() === 'APPROVED' || String(uploadedDoc.status || '').toUpperCase() === 'VERIFIED'
+                            ? 'Verified'
+                            : slot.type === 'WEIGHBRIDGE_SLIP' && !isDriverConfirmed
+                              ? 'Uploaded (Driver Pending)'
+                              : 'Pending Review'}
                         </Text>
                       </View>
                     ) : (
@@ -255,6 +653,27 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
                       </View>
                     )}
                   </View>
+
+                  {/* Draft File Preview + Remove */}
+                  {draftEntry && (
+                    <View style={{ marginTop: 10, backgroundColor: '#F8FAFC', borderRadius: 8, padding: 10, borderWidth: 1, borderColor: '#E2E8F0', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#0F172A' }} numberOfLines={1}>
+                          {draftEntry.file.fileName}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+                          {draftEntry.file.fileSize}{draftEntry.file.isCompressed && draftEntry.file.compressionRatio ? ` • ${draftEntry.file.compressionRatio}` : ''}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() => handleRemoveDraftDoc(slot.type)}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA' }}
+                      >
+                        <Trash2 size={13} color="#DC2626" />
+                        <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#DC2626' }}>Remove</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
 
                   {/* Label for vendor on behalf */}
                   {uploadedDoc && isVendorOnBehalf && (
@@ -271,28 +690,32 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
                   )}
 
                   {/* Action Buttons */}
-                  <View style={styles.slotActionRow}>
-                    {slot.type === 'LOADING_WEIGHBILL' ? (
+                  <View style={[styles.slotActionRow, { flexDirection: 'row', gap: 8 }]}>
+                    <TouchableOpacity
+                      style={[styles.uploadBtn, { flex: 1 }]}
+                      onPress={() =>
+                        setActivePickerSlot({
+                          type: slot.type,
+                          title: slot.title,
+                          refScope: slot.refScope,
+                        })
+                      }
+                      activeOpacity={0.85}
+                    >
+                      <UploadCloud size={15} color="#FFFFFF" />
+                      <Text style={styles.uploadBtnText}>
+                        {draftEntry ? 'Change File' : uploadedDoc ? 'Replace (Camera / Image / File)' : 'Upload (Camera / Image / File)'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {uploadedDoc && !draftEntry && String(uploadedDoc.status || '').toUpperCase() !== 'APPROVED' && String(uploadedDoc.status || '').toUpperCase() !== 'VERIFIED' && (
                       <TouchableOpacity
-                        style={styles.uploadBtn}
-                        onPress={() => setShowWeighbillModal(true)}
+                        onPress={() => handleRemoveUploadedDoc(uploadedDoc.id, slot.title)}
+                        style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA' }}
                         activeOpacity={0.85}
                       >
-                        <FileUp size={15} color="#FFFFFF" />
-                        <Text style={styles.uploadBtnText}>
-                          {uploadedDoc ? 'Replace Slip on Driver Behalf' : 'Upload on Behalf of Driver'}
-                        </Text>
-                      </TouchableOpacity>
-                    ) : (
-                      <TouchableOpacity
-                        style={styles.uploadBtn}
-                        onPress={() => handleUploadGenericDoc(slot.type, slot.title)}
-                        activeOpacity={0.85}
-                      >
-                        <UploadCloud size={15} color="#FFFFFF" />
-                        <Text style={styles.uploadBtnText}>
-                          {uploadedDoc ? 'Replace Document' : 'Upload File'}
-                        </Text>
+                        <Trash2 size={14} color="#DC2626" />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }}>Remove</Text>
                       </TouchableOpacity>
                     )}
                   </View>
@@ -300,6 +723,31 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
               );
             })}
           </View>
+
+          {/* Submit Drafts Button */}
+          {Object.keys(draftDocs).length > 0 && (
+            <TouchableOpacity
+              style={{
+                marginTop: 18,
+                backgroundColor: '#16A34A',
+                paddingVertical: 14,
+                borderRadius: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                opacity: uploading ? 0.65 : 1,
+              }}
+              disabled={uploading}
+              onPress={handleSubmitAllDrafts}
+              activeOpacity={0.85}
+            >
+              <Send size={16} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '800' }}>
+                Submit {Object.keys(draftDocs).length} Document(s) for Admin Approval
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
 
@@ -381,6 +829,17 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
           </View>
         </View>
       </Modal>
+
+      {/* Camera / Gallery Image / File Picker Modal with High-Clarity Compression */}
+      {activePickerSlot && (
+        <DocumentPickerModal
+          visible={Boolean(activePickerSlot)}
+          documentTitle={activePickerSlot.title}
+          docType={activePickerSlot.type}
+          onClose={() => setActivePickerSlot(null)}
+          onFilePicked={handlePickedDocument}
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -388,7 +847,7 @@ export const VendorTripDocumentsScreen: React.FC<VendorTripDocumentsScreenProps>
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F8FAFC',
   },
   scrollContainer: {
     paddingBottom: 60,
@@ -398,19 +857,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 16,
-    backgroundColor: '#0F172A',
+    paddingTop: 14,
+    paddingBottom: 14,
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
+    borderBottomColor: '#E2E8F0',
   },
   backBtn: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#1E293B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -428,32 +887,32 @@ const styles = StyleSheet.create({
   titleText: {
     fontSize: 22,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 4,
   },
   goldText: {
     color: '#F05A22',
   },
   subText: {
-    fontSize: 12,
-    color: '#94A3B8',
-    lineHeight: 17,
+    fontSize: 12.5,
+    color: '#64748B',
+    lineHeight: 18,
   },
   noticeBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#1E293B',
+    backgroundColor: '#FFF7ED',
     padding: 12,
     borderRadius: 10,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#FED7AA',
   },
   noticeText: {
     flex: 1,
     fontSize: 11.5,
-    color: '#E2E8F0',
+    color: '#9A3412',
     lineHeight: 16,
   },
   slotsCol: {
@@ -463,6 +922,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   slotHeader: {
     flexDirection: 'row',

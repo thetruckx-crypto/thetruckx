@@ -975,6 +975,23 @@ export const PricingModule: React.FC<PricingModuleProps> = ({
             updated_at: new Date().toISOString()
           })
           .eq('id', quote.requirement_id);
+
+        if (quote.requirement?.client_id) {
+          apiFetch('/notifications/send-push', {
+            method: 'POST',
+            body: JSON.stringify({
+              userId: quote.requirement.client_id,
+              role: 'CLIENT',
+              title: 'Quotation Ready for Review',
+              body: `Quote ${(quote as any).quote_code || quote.id.slice(0, 8)} (₹${Number(quote.total_client_amount || 0).toLocaleString('en-IN')}) has been sent for your requirement.`,
+              notificationType: 'CLIENT_QUOTATION_RECEIVED',
+              category: 'quotation',
+              entityType: 'QUOTATION',
+              entityId: quote.id,
+              deepLink: 'QUOTATIONS_LIST',
+            }),
+          }).catch(() => {});
+        }
       } else if (newStatus === 'ACCEPTED') {
         await supabase
           .from('requirements')

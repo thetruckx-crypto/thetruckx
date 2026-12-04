@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, StyleSheet, Alert, Text, TouchableOpacity, AppState, AppStateStatus } from 'react-native';
+import { View, StyleSheet, Alert, Text, TouchableOpacity, AppState, AppStateStatus, BackHandler } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { Clock, X } from 'lucide-react-native';
@@ -299,7 +299,44 @@ class MobileErrorBoundary extends React.Component<{ children: React.ReactNode },
 
 export default function App() {
   const [currentScreen, setCurrentScreen] = useState<ScreenId>('SPLASH');
+  const [screenStack, setScreenStack] = useState<ScreenId[]>([]);
   const [mobileNumber, setMobileNumber] = useState<string>('');
+
+  const navigateTo = useCallback((nextScreen: ScreenId, opts?: { resetStack?: boolean }) => {
+    setCurrentScreen((prev) => {
+      if (opts?.resetStack) {
+        setScreenStack([]);
+        return nextScreen;
+      }
+      if (prev && prev !== nextScreen && prev !== 'SPLASH') {
+        setScreenStack((stack) => [...stack.slice(-24), prev]);
+      }
+      return nextScreen;
+    });
+  }, []);
+
+  const navigateBack = useCallback((fallbackScreen: ScreenId = 'CLIENT_DASHBOARD') => {
+    setScreenStack((stack) => {
+      if (stack.length > 0) {
+        const prev = stack[stack.length - 1];
+        setCurrentScreen(prev);
+        return stack.slice(0, -1);
+      }
+      setCurrentScreen(fallbackScreen);
+      return stack;
+    });
+  }, []);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (screenStack.length > 0) {
+        navigateBack();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [screenStack.length, navigateBack]);
   const [selectedRole, setSelectedRole] = useState<MobileRole>('CLIENT');
   const [testOtpCode, setTestOtpCode] = useState<string | undefined>('123456');
   const [session, setSession] = useState<AuthSessionData | null>(null);
@@ -516,8 +553,17 @@ export default function App() {
   // Foreground FCM Push Notification, Token Refresh & Notification Tap Listeners
   useEffect(() => {
     const unsubscribeForeground = mobileNotificationService.setupForegroundHandler((remoteMessage) => {
-      // System push notification is already displayed inside setupForegroundHandler;
-      // refresh notification list cache when user is authenticated
+      // Display in-app banner & persist FCM notification locally on device (FCM-only mode)
+      const rawTitle = remoteMessage?.notification?.title || remoteMessage?.data?.title;
+      const rawBody = remoteMessage?.notification?.body || remoteMessage?.data?.body;
+      const title = typeof rawTitle === 'string' ? rawTitle : 'THE TRUCKX Dispatch Alert';
+      const body = typeof rawBody === 'string' ? rawBody : 'New operational update received.';
+      setLiveInAppNotif({ title, body });
+      setTimeout(() => setLiveInAppNotif((prev) => (prev?.title === title && prev?.body === body ? null : prev)), 6000);
+
+      mobileNotificationService.saveLocalFcmNotification(remoteMessage, session?.role).catch(() => {});
+
+      // Refresh notification list cache when user is authenticated
       if (session?.userId) {
         mobileNotificationService.fetchAndCacheNotifications(session.userId, session.role).catch(() => {});
       }
@@ -580,56 +626,10 @@ export default function App() {
       }
     });
 
-    // Supabase Realtime live notification listener (works in Expo Go, Web, and Native APK)
-    let notifChannel: any = null;
-    if (session?.userId) {
-      const candidateIds = new Set<string>([String(session.userId)]);
-      if ((session as any)?.vendorId) candidateIds.add(String((session as any).vendorId));
-      if ((session as any)?.clientId) candidateIds.add(String((session as any).clientId));
-      if ((session as any)?.driverId) candidateIds.add(String((session as any).driverId));
-      const roleUpper = String(session.role || selectedRole || '').toUpperCase();
-
-      notifChannel = supabase
-        .channel(`app-live-notifs-${session.userId}-${Date.now()}`)
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload: any) => {
-          const row = payload?.new;
-          if (!row) return;
-          const rowRole = String(row.user_role || '').toUpperCase();
-          if (rowRole && roleUpper && rowRole !== roleUpper) return;
-          if (row.user_id && !candidateIds.has(String(row.user_id))) return;
-
-          const title = row.title || 'THE TRUCKX Notification';
-          const body = row.message || 'You have a new update.';
-          setLiveInAppNotif({ title, body });
-          showSystemPushNotification(title, body, { entityType: row.related_entity_type, entityId: row.related_entity_id }).catch(() => {});
-          mobileNotificationService.fetchAndCacheNotifications(session.userId, session.role).catch(() => {});
-          setTimeout(() => setLiveInAppNotif((prev) => (prev?.title === title && prev?.body === body ? null : prev)), 6000);
-        })
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'audit_logs' }, (payload: any) => {
-          const row = payload?.new;
-          if (!row || row.action !== 'PRE_TRIP_VENDOR_DOCS_REQUESTED' || roleUpper !== 'VENDOR') return;
-          const vId = row?.payload_after?.vendor_id ? String(row.payload_after.vendor_id) : '';
-          if (vId && !candidateIds.has(vId)) return;
-
-          const reqDocs = Array.isArray(row?.payload_after?.requested_docs)
-            ? row.payload_after.requested_docs.join(', ')
-            : 'Pre-Trip Documents';
-          const title = 'Missing Pre-Trip Documents Requested';
-          const body = `Please upload: ${reqDocs}`;
-          setLiveInAppNotif({ title, body });
-          showSystemPushNotification(title, body, { entityType: 'VENDOR_DOC_REQUEST', entityId: row.entity_id }).catch(() => {});
-          setTimeout(() => setLiveInAppNotif((prev) => (prev?.title === title && prev?.body === body ? null : prev)), 6000);
-        })
-        .subscribe();
-    }
-
     return () => {
       unsubscribeForeground();
       unsubscribeRefresh();
       unsubscribeOpened();
-      if (notifChannel) {
-        supabase.removeChannel(notifChannel).catch(() => {});
-      }
     };
   }, [session?.userId, session?.role, selectedRole]);
 
@@ -1776,7 +1776,7 @@ export default function App() {
         <NotificationsScreen
           role={selectedRole}
           onBack={() =>
-            setCurrentScreen(
+            navigateBack(
               selectedRole === 'CLIENT'
                 ? 'CLIENT_DASHBOARD'
                 : selectedRole === 'VENDOR'
@@ -1800,7 +1800,11 @@ export default function App() {
           }}
           onNavigateToQuotations={(reqId) => {
             if (reqId) setActiveRequirementId(reqId);
-            setCurrentScreen('QUOTATIONS_LIST');
+            if (selectedRole === 'VENDOR') {
+              setCurrentScreen('VENDOR_MY_QUOTATIONS');
+            } else {
+              setCurrentScreen('QUOTATIONS_LIST');
+            }
           }}
           onNavigateToBooking={(bookingId) => {
             setActiveBookingId(bookingId);
@@ -1811,12 +1815,22 @@ export default function App() {
             }
           }}
           onNavigateToTracking={(tripOrBookingId) => {
+            if (selectedRole === 'VENDOR') {
+              setActiveVendorTripId(tripOrBookingId);
+              setCurrentScreen('VENDOR_TRIP_DETAILS');
+              return;
+            }
             setActiveTrackingId(tripOrBookingId);
             setActiveBookingId(tripOrBookingId);
             setTrackingReturnScreen('NOTIFICATIONS');
             setCurrentScreen('SHIPMENT_TRACKING');
           }}
           onNavigateToPOD={(tripOrBookingId) => {
+            if (selectedRole === 'VENDOR') {
+              setActiveVendorTripId(tripOrBookingId);
+              setCurrentScreen('VENDOR_TRIP_DOCUMENTS');
+              return;
+            }
             setActiveTrackingId(tripOrBookingId);
             setActiveBookingId(tripOrBookingId);
             setTrackingReturnScreen('NOTIFICATIONS');
@@ -1824,7 +1838,19 @@ export default function App() {
           }}
           onNavigateToInvoices={(bookingId) => {
             if (bookingId) setActiveBookingId(bookingId);
-            setCurrentScreen('BOOKING_DETAILS');
+            if (selectedRole === 'VENDOR') {
+              setCurrentScreen('VENDOR_BOOKING_DETAILS');
+            } else {
+              setCurrentScreen('BOOKING_DETAILS');
+            }
+          }}
+          onNavigateToVendorTripDocs={(tripId) => {
+            setActiveVendorTripId(tripId);
+            setCurrentScreen('VENDOR_TRIP_DOCUMENTS');
+          }}
+          onNavigateToVendorTripDetails={(tripId) => {
+            setActiveVendorTripId(tripId);
+            setCurrentScreen('VENDOR_TRIP_DETAILS');
           }}
           onNavigateToDocumentCorrection={() => {
             if (selectedRole === 'VENDOR') {
@@ -1848,7 +1874,7 @@ export default function App() {
             const category = selectedNotification.category;
             const entityType = selectedNotification.entityType;
 
-            if (entityType === 'REQUIREMENT' || targetRef?.startsWith('REQ') || targetRef?.startsWith('TR-')) {
+            if (entityType === 'REQUIREMENT' || targetRef?.startsWith('REQ')) {
               if (targetRef) setActiveRequirementId(targetRef);
               if (selectedRole === 'VENDOR') {
                 setCurrentScreen('VENDOR_REQUIREMENT_DETAILS');
@@ -1857,7 +1883,11 @@ export default function App() {
               }
             } else if (entityType === 'QUOTATION' || category === 'quotation') {
               if (targetRef) setActiveRequirementId(targetRef);
-              setCurrentScreen('QUOTATIONS_LIST');
+              if (selectedRole === 'VENDOR') {
+                setCurrentScreen('VENDOR_MY_QUOTATIONS');
+              } else {
+                setCurrentScreen('QUOTATIONS_LIST');
+              }
             } else if (entityType === 'BOOKING' || targetRef?.startsWith('BOK') || targetRef?.startsWith('BK')) {
               if (targetRef) setActiveBookingId(targetRef);
               if (selectedRole === 'VENDOR') {
@@ -1872,10 +1902,15 @@ export default function App() {
               targetRef?.startsWith('SHP') ||
               category === 'shipment'
             ) {
-              setActiveTrackingId(targetRef || selectedNotification.id);
-              if (targetRef) setActiveBookingId(targetRef);
-              setTrackingReturnScreen('NOTIFICATIONS');
-              setCurrentScreen('SHIPMENT_TRACKING');
+              if (selectedRole === 'VENDOR') {
+                setActiveVendorTripId(targetRef || '');
+                setCurrentScreen('VENDOR_TRIP_DETAILS');
+              } else {
+                setActiveTrackingId(targetRef || selectedNotification.id);
+                if (targetRef) setActiveBookingId(targetRef);
+                setTrackingReturnScreen('NOTIFICATIONS');
+                setCurrentScreen('SHIPMENT_TRACKING');
+              }
             } else if (
               entityType === 'DOCUMENT_REJECTED' ||
               category === 'document_correction' ||
@@ -1890,10 +1925,15 @@ export default function App() {
                 setCurrentScreen('CLIENT_DOC_UPLOAD');
               }
             } else if (entityType === 'POD' || category === 'document') {
-              setActiveTrackingId(targetRef || selectedNotification.id);
-              if (targetRef) setActiveBookingId(targetRef);
-              setTrackingReturnScreen('NOTIFICATIONS');
-              setCurrentScreen('PROOF_OF_DELIVERY');
+              if (selectedRole === 'VENDOR') {
+                setActiveVendorTripId(targetRef || '');
+                setCurrentScreen('VENDOR_TRIP_DOCUMENTS');
+              } else {
+                setActiveTrackingId(targetRef || selectedNotification.id);
+                if (targetRef) setActiveBookingId(targetRef);
+                setTrackingReturnScreen('NOTIFICATIONS');
+                setCurrentScreen('PROOF_OF_DELIVERY');
+              }
             } else if (entityType === 'INVOICE' || category === 'payment') {
               if (targetRef) setActiveBookingId(targetRef);
               setCurrentScreen('BOOKING_DETAILS');
@@ -1916,12 +1956,12 @@ export default function App() {
           role={selectedRole}
           hideBiometrics={selectedRole === 'CLIENT'}
           onBack={() =>
-            setCurrentScreen(
+            navigateBack(
               selectedRole === 'DRIVER' ? 'DRIVER_DASHBOARD' : 'PROFILE'
             )
           }
           onNavigateToTerms={handleShowTermsNotice}
-          onNavigateToSupport={() => setCurrentScreen('HELP_SUPPORT')}
+          onNavigateToSupport={() => navigateTo('HELP_SUPPORT')}
         />
       )}
 
@@ -1930,7 +1970,7 @@ export default function App() {
         <HelpSupportScreen
           session={session}
           onBack={() =>
-            setCurrentScreen(
+            navigateBack(
               selectedRole === 'CLIENT'
                 ? 'CLIENT_DASHBOARD'
                 : selectedRole === 'VENDOR'
@@ -2130,35 +2170,43 @@ export default function App() {
         <ClientDashboardScreen
           session={session}
           onLogout={handleLogout}
-          onOpenProfile={() => setCurrentScreen('PROFILE')}
+          onOpenProfile={() => navigateTo('PROFILE')}
           onNavigateToCreateRequirement={handleStartNewRequirement}
-          onNavigateToRequirements={() => setCurrentScreen('MY_REQUIREMENTS')}
-          onNavigateToBookings={() => setCurrentScreen('MY_BOOKINGS')}
-          onNavigateToShipments={() => setCurrentScreen('MY_SHIPMENTS')}
+          onNavigateToRequirements={() => navigateTo('MY_REQUIREMENTS')}
+          onNavigateToBookings={() => navigateTo('MY_SHIPMENTS')}
+          onNavigateToShipments={() => navigateTo('MY_SHIPMENTS')}
           onNavigateToTracking={(trackId) => {
             setActiveTrackingId(trackId);
             setActiveBookingId(trackId);
             setTrackingReturnScreen('CLIENT_DASHBOARD');
-            setCurrentScreen('SHIPMENT_TRACKING');
+            navigateTo('SHIPMENT_TRACKING');
           }}
           onNavigateToRequirementDetails={(reqId) => {
             setActiveRequirementId(reqId);
-            setCurrentScreen('REQUIREMENT_DETAILS');
+            navigateTo('REQUIREMENT_DETAILS');
           }}
           onNavigateToBookingDetails={(bId) => {
             setActiveBookingId(bId);
             setBookingReturnScreen('CLIENT_DASHBOARD');
-            setCurrentScreen('BOOKING_DETAILS');
+            navigateTo('BOOKING_DETAILS');
           }}
           onNavigateToQuotations={(reqId) => {
             if (reqId) setActiveRequirementId(reqId);
-            setCurrentScreen('QUOTATIONS_LIST');
+            navigateTo('QUOTATIONS_LIST');
           }}
-          onNavigateToPayments={() => setCurrentScreen('MY_BOOKINGS')}
-          onNavigateToDocuments={() => setCurrentScreen('MY_BOOKINGS')}
-          onNavigateToSupport={() => setCurrentScreen('HELP_SUPPORT')}
-          onNavigateToSavedAddresses={() => setCurrentScreen('SAVED_ADDRESSES')}
-          onNavigateToNotifications={() => setCurrentScreen('NOTIFICATIONS')}
+          onNavigateToPayments={() => navigateTo('MY_SHIPMENTS')}
+          onNavigateToDocuments={(id) => {
+            if (id) {
+              setActiveTrackingId(id);
+              setDocumentsReturnScreen('CLIENT_DASHBOARD');
+              navigateTo('SHIPMENT_DOCUMENTS');
+            } else {
+              navigateTo('MY_SHIPMENTS');
+            }
+          }}
+          onNavigateToSupport={() => navigateTo('HELP_SUPPORT')}
+          onNavigateToSavedAddresses={() => navigateTo('SAVED_ADDRESSES')}
+          onNavigateToNotifications={() => navigateTo('NOTIFICATIONS')}
         />
       )}
 
@@ -2255,31 +2303,31 @@ export default function App() {
       {currentScreen === 'MY_REQUIREMENTS' && (
         <MyRequirementsScreen
           clientId={session?.userId || registeredClientId}
-          onBack={() => setCurrentScreen('CLIENT_DASHBOARD')}
+          onBack={() => navigateBack('CLIENT_DASHBOARD')}
           onSelectRequirement={(reqId) => {
             setActiveRequirementId(reqId);
-            setCurrentScreen('REQUIREMENT_DETAILS');
+            navigateTo('REQUIREMENT_DETAILS');
           }}
           onViewQuotations={(reqId) => {
             setActiveRequirementId(reqId);
-            setCurrentScreen('QUOTATIONS_LIST');
+            navigateTo('QUOTATIONS_LIST');
           }}
           onTrackShipment={(trackingId) => {
             setActiveTrackingId(trackingId);
             setActiveBookingId(trackingId);
             setTrackingReturnScreen('MY_REQUIREMENTS');
-            setCurrentScreen('SHIPMENT_TRACKING');
+            navigateTo('SHIPMENT_TRACKING');
           }}
           onSelectBooking={(bookingId) => {
             setActiveBookingId(bookingId);
-            setCurrentScreen('BOOKING_DETAILS');
+            navigateTo('BOOKING_DETAILS');
           }}
           onCreateNew={handleStartNewRequirement}
           onResumeDraft={(draftData) => {
             setRequirementDraft((prev) => ({ ...prev, ...draftData }));
-            setCurrentScreen('CREATE_REQUIREMENT');
+            navigateTo('CREATE_REQUIREMENT');
           }}
-          onNavigateToShipments={() => setCurrentScreen('MY_SHIPMENTS')}
+          onNavigateToShipments={() => navigateTo('MY_SHIPMENTS')}
         />
       )}
 
@@ -2288,10 +2336,10 @@ export default function App() {
         <RequirementDetailsScreen
           requirementId={activeRequirementId}
           clientId={session?.userId || registeredClientId}
-          onBack={() => setCurrentScreen('MY_REQUIREMENTS')}
+          onBack={() => navigateBack('MY_REQUIREMENTS')}
           onViewQuotations={(id) => {
             setActiveRequirementId(id);
-            setCurrentScreen('QUOTATIONS_LIST');
+            navigateTo('QUOTATIONS_LIST');
           }}
           onEditRequirement={(req) => {
             setRequirementDraft({
@@ -2318,13 +2366,13 @@ export default function App() {
           }}
           onViewBooking={(bokId) => {
             setActiveBookingId(bokId);
-            setCurrentScreen('BOOKING_DETAILS');
+            navigateTo('BOOKING_DETAILS');
           }}
           onViewTracking={(bookingOrTripId) => {
             setActiveTrackingId(bookingOrTripId);
             setActiveBookingId(bookingOrTripId);
             setTrackingReturnScreen('REQUIREMENT_DETAILS');
-            setCurrentScreen('SHIPMENT_TRACKING');
+            navigateTo('SHIPMENT_TRACKING');
           }}
         />
       )}
@@ -2334,19 +2382,19 @@ export default function App() {
         <QuotationsListScreen
           requirementId={activeRequirementId}
           clientId={session?.userId || registeredClientId}
-          onBack={() => setCurrentScreen('REQUIREMENT_DETAILS')}
+          onBack={() => navigateBack('REQUIREMENT_DETAILS')}
           onCompare={(id, quotes) => {
             setActiveRequirementId(id);
             setActiveQuotations(quotes);
-            setCurrentScreen('QUOTATION_COMPARISON');
+            navigateTo('QUOTATION_COMPARISON');
           }}
           onViewQuoteDetails={(quote) => {
             setSelectedQuotation(quote);
-            setCurrentScreen('QUOTATION_DETAILS');
+            navigateTo('QUOTATION_DETAILS');
           }}
           onAcceptAndBook={(quote) => {
             setSelectedQuotation(quote);
-            setCurrentScreen('QUOTATION_DETAILS');
+            navigateTo('QUOTATION_DETAILS');
           }}
         />
       )}
@@ -2387,8 +2435,9 @@ export default function App() {
           onBack={() => setCurrentScreen('QUOTATIONS_LIST')}
           onBookingCreated={(bokId) => {
             setActiveBookingId(bokId);
-            setActiveTrackingId(`NEC${bokId.slice(-8).toUpperCase()}`);
-            setCurrentScreen('BOOKING_CONFIRMATION');
+            setActiveTrackingId(bokId);
+            setBookingReturnScreen('MY_SHIPMENTS');
+            setCurrentScreen('BOOKING_DETAILS');
           }}
         />
       )}
@@ -2415,32 +2464,32 @@ export default function App() {
       {currentScreen === 'MY_SHIPMENTS' && (
         <MyShipmentsScreen
           clientId={session?.userId || registeredClientId}
-          onBack={() => setCurrentScreen('CLIENT_DASHBOARD')}
+          onBack={() => navigateBack('CLIENT_DASHBOARD')}
           onSelectShipment={(shipmentId) => {
             setActiveTrackingId(shipmentId);
-            setCurrentScreen('SHIPMENT_TRACKING');
+            navigateTo('SHIPMENT_TRACKING');
           }}
           onTrackShipment={(shipmentId) => {
             setActiveTrackingId(shipmentId);
-            setCurrentScreen('SHIPMENT_TRACKING');
+            navigateTo('SHIPMENT_TRACKING');
           }}
           onViewDocuments={(shipmentId) => {
             setActiveTrackingId(shipmentId);
-            setCurrentScreen('SHIPMENT_DOCUMENTS');
+            navigateTo('SHIPMENT_DOCUMENTS');
           }}
           onViewPod={(shipmentId) => {
             setActiveTrackingId(shipmentId);
-            setCurrentScreen('PROOF_OF_DELIVERY');
+            navigateTo('PROOF_OF_DELIVERY');
           }}
           onBookShipment={handleStartNewRequirement}
           onNavigateToBookingDetails={(bookingId) => {
             setActiveBookingId(bookingId);
             setBookingReturnScreen('MY_SHIPMENTS');
-            setCurrentScreen('BOOKING_DETAILS');
+            navigateTo('BOOKING_DETAILS');
           }}
-          onOpenProfile={() => setCurrentScreen('PROFILE')}
-          onNavigateToNotifications={() => setCurrentScreen('NOTIFICATIONS')}
-          onNavigateToRequirements={() => setCurrentScreen('MY_REQUIREMENTS')}
+          onOpenProfile={() => navigateTo('PROFILE')}
+          onNavigateToNotifications={() => navigateTo('NOTIFICATIONS')}
+          onNavigateToRequirements={() => navigateTo('MY_REQUIREMENTS')}
         />
       )}
 
@@ -2448,16 +2497,16 @@ export default function App() {
       {currentScreen === 'MY_BOOKINGS' && (
         <MyBookingsScreen
           clientId={session?.userId || registeredClientId}
-          onBack={() => setCurrentScreen('MY_SHIPMENTS')}
+          onBack={() => navigateBack('MY_SHIPMENTS')}
           onSelectBooking={(bokId) => {
             setActiveBookingId(bokId);
             setBookingReturnScreen('MY_BOOKINGS');
-            setCurrentScreen('BOOKING_DETAILS');
+            navigateTo('BOOKING_DETAILS');
           }}
           onTrackShipment={(id) => {
             setActiveTrackingId(id);
             setTrackingReturnScreen('BOOKING_DETAILS');
-            setCurrentScreen('SHIPMENT_TRACKING');
+            navigateTo('SHIPMENT_TRACKING');
           }}
           onBookShipment={handleStartNewRequirement}
         />
@@ -2467,27 +2516,27 @@ export default function App() {
       {currentScreen === 'BOOKING_DETAILS' && (
         <BookingDetailsScreen
           bookingId={activeBookingId}
-          onBack={() => setCurrentScreen(bookingReturnScreen || 'MY_SHIPMENTS')}
+          onBack={() => navigateBack(bookingReturnScreen || 'MY_SHIPMENTS')}
           onTrackShipment={(id) => {
             setActiveTrackingId(id);
             setTrackingReturnScreen('BOOKING_DETAILS');
-            setCurrentScreen('SHIPMENT_TRACKING');
+            navigateTo('SHIPMENT_TRACKING');
           }}
           onViewDocuments={(id) => {
             setActiveTrackingId(id);
             setDocumentsReturnScreen('BOOKING_DETAILS');
-            setCurrentScreen('SHIPMENT_DOCUMENTS');
+            navigateTo('SHIPMENT_DOCUMENTS');
           }}
           onViewPod={(id) => {
             setActiveTrackingId(id);
             setPodReturnScreen('BOOKING_DETAILS');
-            setCurrentScreen('PROOF_OF_DELIVERY');
+            navigateTo('PROOF_OF_DELIVERY');
           }}
           onViewRequirement={(reqId) => {
             setActiveRequirementId(reqId);
-            setCurrentScreen('REQUIREMENT_DETAILS');
+            navigateTo('REQUIREMENT_DETAILS');
           }}
-          onContactSupport={() => setCurrentScreen('HELP_SUPPORT')}
+          onContactSupport={() => navigateTo('HELP_SUPPORT')}
         />
       )}
 
@@ -2495,23 +2544,23 @@ export default function App() {
       {currentScreen === 'SHIPMENT_TRACKING' && (
         <ShipmentTrackingScreen
           trackingId={activeTrackingId || activeBookingId}
-          onBack={() => setCurrentScreen(trackingReturnScreen || 'CLIENT_DASHBOARD')}
+          onBack={() => navigateBack(trackingReturnScreen || 'CLIENT_DASHBOARD')}
           onViewDocuments={(id) => {
             setActiveTrackingId(id);
             setDocumentsReturnScreen('SHIPMENT_TRACKING');
-            setCurrentScreen('SHIPMENT_DOCUMENTS');
+            navigateTo('SHIPMENT_DOCUMENTS');
           }}
           onViewPod={(id) => {
             setActiveTrackingId(id);
             setPodReturnScreen('SHIPMENT_TRACKING');
-            setCurrentScreen('PROOF_OF_DELIVERY');
+            navigateTo('PROOF_OF_DELIVERY');
           }}
           onViewDetails={(id) => {
             setActiveBookingId(id);
             setBookingReturnScreen('SHIPMENT_TRACKING');
-            setCurrentScreen('BOOKING_DETAILS');
+            navigateTo('BOOKING_DETAILS');
           }}
-          onHelp={() => setCurrentScreen('HELP_SUPPORT')}
+          onHelp={() => navigateTo('HELP_SUPPORT')}
         />
       )}
 
@@ -2519,10 +2568,10 @@ export default function App() {
       {currentScreen === 'SHIPMENT_DOCUMENTS' && (
         <ShipmentDocumentsScreen
           shipmentId={activeTrackingId || activeBookingId}
-          onBack={() => setCurrentScreen(documentsReturnScreen || 'SHIPMENT_TRACKING')}
+          onBack={() => navigateBack(documentsReturnScreen || 'SHIPMENT_TRACKING')}
           onViewPod={(id) => {
             setActiveTrackingId(id);
-            setCurrentScreen('PROOF_OF_DELIVERY');
+            navigateTo('PROOF_OF_DELIVERY');
           }}
         />
       )}
@@ -2531,8 +2580,8 @@ export default function App() {
       {currentScreen === 'PROOF_OF_DELIVERY' && (
         <ProofOfDeliveryScreen
           shipmentId={activeTrackingId || activeBookingId}
-          onBack={() => setCurrentScreen(podReturnScreen || 'SHIPMENT_TRACKING')}
-          onContactSupport={() => setCurrentScreen('HELP_SUPPORT')}
+          onBack={() => navigateBack(podReturnScreen || 'SHIPMENT_TRACKING')}
+          onContactSupport={() => navigateTo('HELP_SUPPORT')}
         />
       )}
 
@@ -2890,43 +2939,43 @@ export default function App() {
         <VendorDashboardScreen
           session={session}
           onLogout={handleLogout}
-          onBrowseRequirements={() => setCurrentScreen('VENDOR_REQUIREMENTS')}
+          onBrowseRequirements={() => navigateTo('VENDOR_REQUIREMENTS')}
           onViewRequirementDetails={(reqId) => {
             setVendorReqReturnScreen('VENDOR_DASHBOARD');
             setActiveRequirementId(reqId);
-            setCurrentScreen('VENDOR_REQUIREMENT_DETAILS');
+            navigateTo('VENDOR_REQUIREMENT_DETAILS');
           }}
           onSubmitQuote={(req) => {
             setVendorQuoteReturnScreen('VENDOR_DASHBOARD');
             setActiveRequirementId(req.id);
             setSelectedVendorRequirement(req);
-            setCurrentScreen('VENDOR_SUBMIT_QUOTATION');
+            navigateTo('VENDOR_SUBMIT_QUOTATION');
           }}
-          onViewMyQuotations={() => setCurrentScreen('VENDOR_MY_QUOTATIONS')}
-          onViewAwardedBookings={() => setCurrentScreen('VENDOR_AWARDED_BOOKINGS')}
-          onViewFleet={() => setCurrentScreen('VENDOR_FLEET_MANAGEMENT')}
-          onViewDrivers={() => setCurrentScreen('VENDOR_DRIVER_MANAGEMENT')}
-          onViewTrips={() => setCurrentScreen('VENDOR_TRIP_MANAGEMENT')}
+          onViewMyQuotations={() => navigateTo('VENDOR_MY_QUOTATIONS')}
+          onViewAwardedBookings={() => navigateTo('VENDOR_AWARDED_BOOKINGS')}
+          onViewFleet={() => navigateTo('VENDOR_FLEET_MANAGEMENT')}
+          onViewDrivers={() => navigateTo('VENDOR_DRIVER_MANAGEMENT')}
+          onViewTrips={() => navigateTo('VENDOR_TRIP_MANAGEMENT')}
           onViewTripDetails={(tripId) => {
             setActiveVendorTripId(tripId);
-            setCurrentScreen('VENDOR_TRIP_DETAILS');
+            navigateTo('VENDOR_TRIP_DETAILS');
           }}
-          onViewTripDocuments={() => setCurrentScreen('VENDOR_TRIP_MANAGEMENT')}
+          onViewTripDocuments={() => navigateTo('VENDOR_TRIP_MANAGEMENT')}
           onViewTripDocumentsForTrip={(tripId) => {
             setActiveVendorTripId(tripId);
-            setCurrentScreen('VENDOR_TRIP_DOCUMENTS');
+            navigateTo('VENDOR_TRIP_DOCUMENTS');
           }}
-          onViewVerificationStatus={() => setCurrentScreen('VENDOR_VERIFICATION_STATUS')}
-          onOpenNotifications={() => setCurrentScreen('NOTIFICATIONS')}
-          onOpenProfile={() => setCurrentScreen('PROFILE')}
-          onOpenSupport={() => setCurrentScreen('HELP_SUPPORT')}
-          onAssignFleet={() => setCurrentScreen('VENDOR_AWARDED_BOOKINGS')}
+          onViewVerificationStatus={() => navigateTo('VENDOR_VERIFICATION_STATUS')}
+          onOpenNotifications={() => navigateTo('NOTIFICATIONS')}
+          onOpenProfile={() => navigateTo('PROFILE')}
+          onOpenSupport={() => navigateTo('HELP_SUPPORT')}
+          onAssignFleet={() => navigateTo('VENDOR_AWARDED_BOOKINGS')}
           onSelectNavTab={(tab) => {
-            if (tab === 'HOME') setCurrentScreen('VENDOR_DASHBOARD');
-            else if (tab === 'LOADS') setCurrentScreen('VENDOR_REQUIREMENTS');
-            else if (tab === 'TRIPS') setCurrentScreen('VENDOR_TRIP_MANAGEMENT');
-            else if (tab === 'FLEET') setCurrentScreen('VENDOR_FLEET_MANAGEMENT');
-            else if (tab === 'MORE') setCurrentScreen('PROFILE');
+            if (tab === 'HOME') navigateTo('VENDOR_DASHBOARD', { resetStack: true });
+            else if (tab === 'LOADS') navigateTo('VENDOR_REQUIREMENTS', { resetStack: true });
+            else if (tab === 'TRIPS') navigateTo('VENDOR_TRIP_MANAGEMENT', { resetStack: true });
+            else if (tab === 'FLEET') navigateTo('VENDOR_FLEET_MANAGEMENT', { resetStack: true });
+            else if (tab === 'MORE') navigateTo('PROFILE', { resetStack: true });
           }}
         />
       )}
@@ -2935,25 +2984,25 @@ export default function App() {
       {currentScreen === 'VENDOR_REQUIREMENTS' && (
         <VendorRequirementsScreen
           vendorId={effectiveVendorId}
-          onBack={() => setCurrentScreen('VENDOR_DASHBOARD')}
-          onContinueRegistration={() => setCurrentScreen('VENDOR_VERIFICATION_STATUS')}
+          onBack={() => navigateBack('VENDOR_DASHBOARD')}
+          onContinueRegistration={() => navigateTo('VENDOR_VERIFICATION_STATUS')}
           onSelectRequirement={(reqId) => {
             setVendorReqReturnScreen('VENDOR_REQUIREMENTS');
             setActiveRequirementId(reqId);
-            setCurrentScreen('VENDOR_REQUIREMENT_DETAILS');
+            navigateTo('VENDOR_REQUIREMENT_DETAILS');
           }}
           onSubmitQuote={(req) => {
             setVendorQuoteReturnScreen('VENDOR_REQUIREMENTS');
             setActiveRequirementId(req.id);
             setSelectedVendorRequirement(req);
-            setCurrentScreen('VENDOR_SUBMIT_QUOTATION');
+            navigateTo('VENDOR_SUBMIT_QUOTATION');
           }}
           onSelectNavTab={(tab) => {
-            if (tab === 'HOME') setCurrentScreen('VENDOR_DASHBOARD');
-            else if (tab === 'LOADS') setCurrentScreen('VENDOR_REQUIREMENTS');
-            else if (tab === 'TRIPS') setCurrentScreen('VENDOR_TRIP_MANAGEMENT');
-            else if (tab === 'FLEET') setCurrentScreen('VENDOR_FLEET_MANAGEMENT');
-            else if (tab === 'MORE') setCurrentScreen('PROFILE');
+            if (tab === 'HOME') navigateTo('VENDOR_DASHBOARD', { resetStack: true });
+            else if (tab === 'LOADS') navigateTo('VENDOR_REQUIREMENTS', { resetStack: true });
+            else if (tab === 'TRIPS') navigateTo('VENDOR_TRIP_MANAGEMENT', { resetStack: true });
+            else if (tab === 'FLEET') navigateTo('VENDOR_FLEET_MANAGEMENT', { resetStack: true });
+            else if (tab === 'MORE') navigateTo('PROFILE', { resetStack: true });
           }}
         />
       )}
@@ -2964,11 +3013,11 @@ export default function App() {
           requirementId={activeRequirementId}
           vendorId={effectiveVendorId}
           initialRequirement={selectedVendorRequirement}
-          onBack={() => setCurrentScreen(vendorReqReturnScreen || 'VENDOR_REQUIREMENTS')}
+          onBack={() => navigateBack(vendorReqReturnScreen || 'VENDOR_REQUIREMENTS')}
           onSubmitQuotation={(req) => {
             setVendorQuoteReturnScreen('VENDOR_REQUIREMENT_DETAILS');
             setSelectedVendorRequirement(req);
-            setCurrentScreen('VENDOR_SUBMIT_QUOTATION');
+            navigateTo('VENDOR_SUBMIT_QUOTATION');
           }}
         />
       )}
@@ -2978,10 +3027,10 @@ export default function App() {
         <VendorSubmitQuotationScreen
           vendorId={effectiveVendorId}
           requirement={selectedVendorRequirement || { id: activeRequirementId }}
-          onBack={() => setCurrentScreen(vendorQuoteReturnScreen || 'VENDOR_REQUIREMENTS')}
+          onBack={() => navigateBack(vendorQuoteReturnScreen || 'VENDOR_REQUIREMENTS')}
           onSubmitSuccess={(data) => {
             setActiveQuotationResult(data);
-            setCurrentScreen('VENDOR_QUOTATION_CONFIRM');
+            navigateTo('VENDOR_QUOTATION_CONFIRM');
           }}
         />
       )}
@@ -2992,8 +3041,8 @@ export default function App() {
           quotationId={activeQuotationResult.quotationId}
           quotedRate={activeQuotationResult.quotedRate}
           transitDays={activeQuotationResult.transitDays}
-          onViewMyQuotes={() => setCurrentScreen('VENDOR_MY_QUOTATIONS')}
-          onBackToBoard={() => setCurrentScreen('VENDOR_REQUIREMENTS')}
+          onViewMyQuotes={() => navigateTo('VENDOR_MY_QUOTATIONS', { resetStack: true })}
+          onBackToBoard={() => navigateTo('VENDOR_REQUIREMENTS', { resetStack: true })}
         />
       )}
 
@@ -3001,10 +3050,10 @@ export default function App() {
       {currentScreen === 'VENDOR_MY_QUOTATIONS' && (
         <VendorQuotationsListScreen
           vendorId={effectiveVendorId}
-          onBack={() => setCurrentScreen('VENDOR_DASHBOARD')}
+          onBack={() => navigateBack('VENDOR_DASHBOARD')}
           onSelectQuotation={(quote) => {
             setSelectedVendorQuotation(quote);
-            setCurrentScreen('VENDOR_QUOTATION_DETAILS');
+            navigateTo('VENDOR_QUOTATION_DETAILS');
           }}
         />
       )}
@@ -3013,8 +3062,8 @@ export default function App() {
       {currentScreen === 'VENDOR_QUOTATION_DETAILS' && (
         <VendorQuotationDetailsScreen
           quotation={selectedVendorQuotation}
-          onBack={() => setCurrentScreen('VENDOR_MY_QUOTATIONS')}
-          onNavigateToBooking={() => setCurrentScreen('VENDOR_AWARDED_BOOKINGS')}
+          onBack={() => navigateBack('VENDOR_MY_QUOTATIONS')}
+          onNavigateToBooking={() => navigateTo('VENDOR_AWARDED_BOOKINGS')}
         />
       )}
 
@@ -3022,19 +3071,19 @@ export default function App() {
       {currentScreen === 'VENDOR_AWARDED_BOOKINGS' && (
         <VendorAwardedBookingsScreen
           vendorId={effectiveVendorId}
-          onBack={() => setCurrentScreen('VENDOR_DASHBOARD')}
+          onBack={() => navigateBack('VENDOR_DASHBOARD')}
           onSelectBooking={(bookingId) => {
             setActiveBookingId(bookingId);
-            setCurrentScreen('VENDOR_BOOKING_DETAILS');
+            navigateTo('VENDOR_BOOKING_DETAILS');
           }}
           onAssignFleet={(booking) => {
             setSelectedVendorBooking(booking);
             setActiveBookingId(booking.id);
-            setCurrentScreen('VENDOR_ASSIGN_VEHICLE');
+            navigateTo('VENDOR_ASSIGN_VEHICLE');
           }}
           onViewTrip={(tripId) => {
             setActiveVendorTripId(tripId);
-            setCurrentScreen('VENDOR_TRIP_DETAILS');
+            navigateTo('VENDOR_TRIP_DETAILS');
           }}
         />
       )}
@@ -3043,14 +3092,14 @@ export default function App() {
       {currentScreen === 'VENDOR_BOOKING_DETAILS' && (
         <VendorBookingDetailsScreen
           bookingId={activeBookingId}
-          onBack={() => setCurrentScreen('VENDOR_AWARDED_BOOKINGS')}
+          onBack={() => navigateBack('VENDOR_AWARDED_BOOKINGS')}
           onAssignFleet={(booking) => {
             setSelectedVendorBooking(booking);
-            setCurrentScreen('VENDOR_ASSIGN_VEHICLE');
+            navigateTo('VENDOR_ASSIGN_VEHICLE');
           }}
           onViewTrip={(tripId) => {
             setActiveVendorTripId(tripId);
-            setCurrentScreen('VENDOR_TRIP_DETAILS');
+            navigateTo('VENDOR_TRIP_DETAILS');
           }}
         />
       )}
@@ -3059,13 +3108,13 @@ export default function App() {
       {currentScreen === 'VENDOR_FLEET_MANAGEMENT' && (
         <VendorFleetManagementScreen
           vendorId={effectiveVendorId}
-          onBack={() => setCurrentScreen('VENDOR_DASHBOARD')}
+          onBack={() => navigateBack('VENDOR_DASHBOARD')}
           onSelectNavTab={(tab) => {
-            if (tab === 'HOME') setCurrentScreen('VENDOR_DASHBOARD');
-            else if (tab === 'LOADS') setCurrentScreen('VENDOR_REQUIREMENTS');
-            else if (tab === 'TRIPS') setCurrentScreen('VENDOR_TRIP_MANAGEMENT');
-            else if (tab === 'FLEET') setCurrentScreen('VENDOR_FLEET_MANAGEMENT');
-            else if (tab === 'MORE') setCurrentScreen('PROFILE');
+            if (tab === 'HOME') navigateTo('VENDOR_DASHBOARD', { resetStack: true });
+            else if (tab === 'LOADS') navigateTo('VENDOR_REQUIREMENTS', { resetStack: true });
+            else if (tab === 'TRIPS') navigateTo('VENDOR_TRIP_MANAGEMENT', { resetStack: true });
+            else if (tab === 'FLEET') navigateTo('VENDOR_FLEET_MANAGEMENT', { resetStack: true });
+            else if (tab === 'MORE') navigateTo('PROFILE', { resetStack: true });
           }}
         />
       )}
@@ -3074,13 +3123,13 @@ export default function App() {
       {currentScreen === 'VENDOR_DRIVER_MANAGEMENT' && (
         <VendorDriverManagementScreen
           vendorId={effectiveVendorId}
-          onBack={() => setCurrentScreen('VENDOR_DASHBOARD')}
+          onBack={() => navigateBack('VENDOR_DASHBOARD')}
           onSelectNavTab={(tab) => {
-            if (tab === 'HOME') setCurrentScreen('VENDOR_DASHBOARD');
-            else if (tab === 'LOADS') setCurrentScreen('VENDOR_REQUIREMENTS');
-            else if (tab === 'TRIPS') setCurrentScreen('VENDOR_TRIP_MANAGEMENT');
-            else if (tab === 'FLEET') setCurrentScreen('VENDOR_FLEET_MANAGEMENT');
-            else if (tab === 'MORE') setCurrentScreen('PROFILE');
+            if (tab === 'HOME') navigateTo('VENDOR_DASHBOARD', { resetStack: true });
+            else if (tab === 'LOADS') navigateTo('VENDOR_REQUIREMENTS', { resetStack: true });
+            else if (tab === 'TRIPS') navigateTo('VENDOR_TRIP_MANAGEMENT', { resetStack: true });
+            else if (tab === 'FLEET') navigateTo('VENDOR_FLEET_MANAGEMENT', { resetStack: true });
+            else if (tab === 'MORE') navigateTo('PROFILE', { resetStack: true });
           }}
         />
       )}
@@ -3090,10 +3139,10 @@ export default function App() {
         <VendorAssignVehicleScreen
           vendorId={effectiveVendorId}
           booking={selectedVendorBooking || { id: activeBookingId }}
-          onBack={() => setCurrentScreen('VENDOR_BOOKING_DETAILS')}
+          onBack={() => navigateBack('VENDOR_BOOKING_DETAILS')}
           onSelectVehicle={(veh) => {
             setSelectedAssignVehicle(veh);
-            setCurrentScreen('VENDOR_ASSIGN_DRIVER');
+            navigateTo('VENDOR_ASSIGN_DRIVER');
           }}
         />
       )}
@@ -3104,10 +3153,10 @@ export default function App() {
           vendorId={effectiveVendorId}
           booking={selectedVendorBooking || { id: activeBookingId }}
           selectedVehicle={selectedAssignVehicle}
-          onBack={() => setCurrentScreen('VENDOR_ASSIGN_VEHICLE')}
+          onBack={() => navigateBack('VENDOR_ASSIGN_VEHICLE')}
           onSelectDriver={(drv) => {
             setSelectedAssignDriver(drv);
-            setCurrentScreen('VENDOR_ASSIGNMENT_CONFIRM');
+            navigateTo('VENDOR_ASSIGNMENT_CONFIRM');
           }}
         />
       )}
@@ -3119,10 +3168,10 @@ export default function App() {
           booking={selectedVendorBooking || { id: activeBookingId }}
           vehicle={selectedAssignVehicle}
           driver={selectedAssignDriver}
-          onBack={() => setCurrentScreen('VENDOR_ASSIGN_DRIVER')}
+          onBack={() => navigateBack('VENDOR_ASSIGN_DRIVER')}
           onConfirmed={(tripId) => {
             setActiveVendorTripId(tripId);
-            setCurrentScreen('VENDOR_TRIP_DETAILS');
+            navigateTo('VENDOR_TRIP_DETAILS');
           }}
         />
       )}
@@ -3131,17 +3180,17 @@ export default function App() {
       {currentScreen === 'VENDOR_TRIP_MANAGEMENT' && (
         <VendorTripManagementScreen
           vendorId={effectiveVendorId}
-          onBack={() => setCurrentScreen('VENDOR_DASHBOARD')}
+          onBack={() => navigateBack('VENDOR_DASHBOARD')}
           onSelectTrip={(tripId) => {
             setActiveVendorTripId(tripId);
-            setCurrentScreen('VENDOR_TRIP_DETAILS');
+            navigateTo('VENDOR_TRIP_DETAILS');
           }}
           onSelectNavTab={(tab) => {
-            if (tab === 'HOME') setCurrentScreen('VENDOR_DASHBOARD');
-            else if (tab === 'LOADS') setCurrentScreen('VENDOR_REQUIREMENTS');
-            else if (tab === 'TRIPS') setCurrentScreen('VENDOR_TRIP_MANAGEMENT');
-            else if (tab === 'FLEET') setCurrentScreen('VENDOR_FLEET_MANAGEMENT');
-            else if (tab === 'MORE') setCurrentScreen('PROFILE');
+            if (tab === 'HOME') navigateTo('VENDOR_DASHBOARD', { resetStack: true });
+            else if (tab === 'LOADS') navigateTo('VENDOR_REQUIREMENTS', { resetStack: true });
+            else if (tab === 'TRIPS') navigateTo('VENDOR_TRIP_MANAGEMENT', { resetStack: true });
+            else if (tab === 'FLEET') navigateTo('VENDOR_FLEET_MANAGEMENT', { resetStack: true });
+            else if (tab === 'MORE') navigateTo('PROFILE', { resetStack: true });
           }}
         />
       )}
@@ -3150,10 +3199,10 @@ export default function App() {
       {currentScreen === 'VENDOR_TRIP_DETAILS' && (
         <VendorTripDetailsScreen
           tripId={activeVendorTripId}
-          onBack={() => setCurrentScreen('VENDOR_TRIP_MANAGEMENT')}
+          onBack={() => navigateBack('VENDOR_TRIP_MANAGEMENT')}
           onViewDocuments={(tripId) => {
             setActiveVendorTripId(tripId);
-            setCurrentScreen('VENDOR_TRIP_DOCUMENTS');
+            navigateTo('VENDOR_TRIP_DOCUMENTS');
           }}
         />
       )}
@@ -3162,7 +3211,7 @@ export default function App() {
       {currentScreen === 'VENDOR_TRIP_DOCUMENTS' && (
         <VendorTripDocumentsScreen
           tripId={activeVendorTripId}
-          onBack={() => setCurrentScreen('VENDOR_TRIP_DETAILS')}
+          onBack={() => navigateBack('VENDOR_TRIP_DETAILS')}
         />
       )}
 
@@ -3459,33 +3508,33 @@ export default function App() {
         <DriverDashboardScreen
           initialMobile={mobileNumber}
           driverId={effectiveDriverId}
-          onNavigateTrips={() => setCurrentScreen('DRIVER_ASSIGNED_TRIPS')}
+          onNavigateTrips={() => navigateTo('DRIVER_ASSIGNED_TRIPS')}
           onNavigateTripDetails={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_TRIP_DETAILS');
+            navigateTo('DRIVER_TRIP_DETAILS');
           }}
           onNavigateTripProgress={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_TRIP_PROGRESS');
+            navigateTo('DRIVER_TRIP_PROGRESS');
           }}
           onNavigatePickupConfirm={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_PICKUP_CONFIRM');
+            navigateTo('DRIVER_PICKUP_CONFIRM');
           }}
           onNavigateDeliveryConfirm={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_DELIVERY_CONFIRM');
+            navigateTo('DRIVER_DELIVERY_CONFIRM');
           }}
           onNavigatePodUpload={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_POD_UPLOAD');
+            navigateTo('DRIVER_POD_UPLOAD');
           }}
-          onNavigateTripHistory={() => setCurrentScreen('DRIVER_TRIP_HISTORY')}
-          onNavigateDocuments={() => setCurrentScreen('DRIVER_DOCUMENTS')}
-          onNavigateNotifications={() => setCurrentScreen('NOTIFICATIONS')}
-          onNavigateProfile={() => setCurrentScreen('PROFILE')}
-          onNavigateSettings={() => setCurrentScreen('SETTINGS')}
-          onNavigateHelpSupport={() => setCurrentScreen('HELP_SUPPORT')}
+          onNavigateTripHistory={() => navigateTo('DRIVER_TRIP_HISTORY')}
+          onNavigateDocuments={() => navigateTo('DRIVER_DOCUMENTS')}
+          onNavigateNotifications={() => navigateTo('NOTIFICATIONS')}
+          onNavigateProfile={() => navigateTo('PROFILE')}
+          onNavigateSettings={() => navigateTo('SETTINGS')}
+          onNavigateHelpSupport={() => navigateTo('HELP_SUPPORT')}
           onLogout={handleLogout}
         />
       )}
@@ -3495,10 +3544,10 @@ export default function App() {
         <DriverAssignedTripsScreen
           driverId={effectiveDriverId}
           initialMobile={mobileNumber}
-          onBack={() => setCurrentScreen('DRIVER_DASHBOARD')}
+          onBack={() => navigateBack('DRIVER_DASHBOARD')}
           onSelectTrip={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_TRIP_DETAILS');
+            navigateTo('DRIVER_TRIP_DETAILS');
           }}
         />
       )}
@@ -3507,22 +3556,22 @@ export default function App() {
       {currentScreen === 'DRIVER_TRIP_DETAILS' && (
         <DriverTripDetailsScreen
           tripId={activeDriverTripId}
-          onBack={() => setCurrentScreen('DRIVER_ASSIGNED_TRIPS')}
+          onBack={() => navigateBack('DRIVER_ASSIGNED_TRIPS')}
           onNavigateProgress={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_TRIP_PROGRESS');
+            navigateTo('DRIVER_TRIP_PROGRESS');
           }}
           onNavigatePickupConfirm={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_PICKUP_CONFIRM');
+            navigateTo('DRIVER_PICKUP_CONFIRM');
           }}
           onNavigateDeliveryConfirm={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_DELIVERY_CONFIRM');
+            navigateTo('DRIVER_DELIVERY_CONFIRM');
           }}
           onNavigatePodUpload={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_POD_UPLOAD');
+            navigateTo('DRIVER_POD_UPLOAD');
           }}
         />
       )}
@@ -3531,10 +3580,10 @@ export default function App() {
       {currentScreen === 'DRIVER_PICKUP_CONFIRM' && (
         <DriverPickupConfirmationScreen
           tripId={activeDriverTripId}
-          onBack={() => setCurrentScreen('DRIVER_TRIP_DETAILS')}
+          onBack={() => navigateBack('DRIVER_TRIP_DETAILS')}
           onPickupConfirmed={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_TRIP_PROGRESS');
+            navigateTo('DRIVER_TRIP_PROGRESS');
           }}
         />
       )}
@@ -3543,14 +3592,14 @@ export default function App() {
       {currentScreen === 'DRIVER_TRIP_PROGRESS' && (
         <DriverTripProgressScreen
           tripId={activeDriverTripId}
-          onBack={() => setCurrentScreen('DRIVER_TRIP_DETAILS')}
+          onBack={() => navigateBack('DRIVER_TRIP_DETAILS')}
           onNavigateDeliveryConfirm={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_DELIVERY_CONFIRM');
+            navigateTo('DRIVER_DELIVERY_CONFIRM');
           }}
           onNavigatePodUpload={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_POD_UPLOAD');
+            navigateTo('DRIVER_POD_UPLOAD');
           }}
         />
       )}
@@ -3559,10 +3608,10 @@ export default function App() {
       {currentScreen === 'DRIVER_DELIVERY_CONFIRM' && (
         <DriverDeliveryConfirmationScreen
           tripId={activeDriverTripId}
-          onBack={() => setCurrentScreen('DRIVER_TRIP_PROGRESS')}
+          onBack={() => navigateBack('DRIVER_TRIP_PROGRESS')}
           onDeliveryConfirmed={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_POD_UPLOAD');
+            navigateTo('DRIVER_POD_UPLOAD');
           }}
         />
       )}
@@ -3571,10 +3620,10 @@ export default function App() {
       {currentScreen === 'DRIVER_POD_UPLOAD' && (
         <DriverPodUploadScreen
           tripId={activeDriverTripId}
-          onBack={() => setCurrentScreen('DRIVER_TRIP_DETAILS')}
+          onBack={() => navigateBack('DRIVER_TRIP_DETAILS')}
           onTripCompleted={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_TRIP_COMPLETION');
+            navigateTo('DRIVER_TRIP_COMPLETION');
           }}
         />
       )}
@@ -3583,8 +3632,8 @@ export default function App() {
       {currentScreen === 'DRIVER_TRIP_COMPLETION' && (
         <DriverTripCompletionScreen
           tripId={activeDriverTripId}
-          onGoToDashboard={() => setCurrentScreen('DRIVER_DASHBOARD')}
-          onGoToTripHistory={() => setCurrentScreen('DRIVER_TRIP_HISTORY')}
+          onGoToDashboard={() => navigateTo('DRIVER_DASHBOARD', { resetStack: true })}
+          onGoToTripHistory={() => navigateTo('DRIVER_TRIP_HISTORY')}
         />
       )}
 
@@ -3593,10 +3642,10 @@ export default function App() {
         <DriverTripHistoryScreen
           driverId={effectiveDriverId}
           initialMobile={mobileNumber}
-          onBack={() => setCurrentScreen('DRIVER_DASHBOARD')}
+          onBack={() => navigateBack('DRIVER_DASHBOARD')}
           onSelectTrip={(tripId) => {
             setActiveDriverTripId(tripId);
-            setCurrentScreen('DRIVER_TRIP_DETAILS');
+            navigateTo('DRIVER_TRIP_DETAILS');
           }}
         />
       )}
@@ -3606,8 +3655,8 @@ export default function App() {
         <DriverDocumentsScreen
           initialMobile={mobileNumber}
           driverId={effectiveDriverId}
-          onBack={() => setCurrentScreen('DRIVER_DASHBOARD')}
-          onNavigateCorrection={() => setCurrentScreen('DRIVER_DOC_CORRECTION')}
+          onBack={() => navigateBack('DRIVER_DASHBOARD')}
+          onNavigateCorrection={() => navigateTo('DRIVER_DOC_CORRECTION')}
         />
       )}
 
@@ -3632,7 +3681,7 @@ export default function App() {
         />
       )}
 
-      {/* ── Four-Button Client Bottom Navigation Bar (Home | My Requirements | Received Quotations | Profile) ── */}
+      {/* ── Four-Button Client Bottom Navigation Bar (Home | Requirements | Shipments | Profile) ── */}
       {selectedRole === 'CLIENT' &&
         (currentScreen === 'CLIENT_DASHBOARD' ||
           currentScreen === 'MY_SHIPMENTS' ||
@@ -3642,27 +3691,21 @@ export default function App() {
           currentScreen === 'PROFILE') && (
           <ClientBottomNavBar
             activeTab={
-              currentScreen === 'MY_REQUIREMENTS' ||
-              currentScreen === 'MY_SHIPMENTS' ||
-              currentScreen === 'MY_BOOKINGS'
+              currentScreen === 'MY_REQUIREMENTS'
                 ? 'REQUIREMENTS'
-                : currentScreen === 'QUOTATIONS_LIST'
-                  ? 'QUOTATIONS'
+                : currentScreen === 'MY_SHIPMENTS' || currentScreen === 'MY_BOOKINGS'
+                  ? 'SHIPMENTS'
                   : currentScreen === 'PROFILE'
                     ? 'PROFILE'
                     : 'HOME'
             }
             onSelectTab={(tab: ClientNavTab | string) => {
-              if (tab === 'HOME') setCurrentScreen('CLIENT_DASHBOARD');
-              else if (
-                tab === 'REQUIREMENTS' ||
-                tab === 'SHIPMENT' ||
-                tab === 'SHIPMENTS' ||
-                tab === 'BOOKINGS'
-              )
-                setCurrentScreen('MY_REQUIREMENTS');
-              else if (tab === 'QUOTATIONS') setCurrentScreen('QUOTATIONS_LIST');
-              else if (tab === 'PROFILE') setCurrentScreen('PROFILE');
+              if (tab === 'HOME') navigateTo('CLIENT_DASHBOARD', { resetStack: true });
+              else if (tab === 'REQUIREMENTS') navigateTo('MY_REQUIREMENTS', { resetStack: true });
+              else if (tab === 'SHIPMENT' || tab === 'SHIPMENTS' || tab === 'BOOKINGS')
+                navigateTo('MY_SHIPMENTS', { resetStack: true });
+              else if (tab === 'QUOTATIONS') navigateTo('QUOTATIONS_LIST', { resetStack: true });
+              else if (tab === 'PROFILE') navigateTo('PROFILE', { resetStack: true });
             }}
           />
         )}
@@ -3688,11 +3731,11 @@ export default function App() {
                       : 'HOME'
             }
             onSelectTab={(tab: DriverNavTab) => {
-              if (tab === 'HOME') setCurrentScreen('DRIVER_DASHBOARD');
-              else if (tab === 'TRIPS') setCurrentScreen('DRIVER_ASSIGNED_TRIPS');
-              else if (tab === 'HISTORY') setCurrentScreen('DRIVER_TRIP_HISTORY');
-              else if (tab === 'VERIFICATION') setCurrentScreen('DRIVER_DOCUMENTS');
-              else if (tab === 'PROFILE') setCurrentScreen('PROFILE');
+              if (tab === 'HOME') navigateTo('DRIVER_DASHBOARD', { resetStack: true });
+              else if (tab === 'TRIPS') navigateTo('DRIVER_ASSIGNED_TRIPS', { resetStack: true });
+              else if (tab === 'HISTORY') navigateTo('DRIVER_TRIP_HISTORY', { resetStack: true });
+              else if (tab === 'VERIFICATION') navigateTo('DRIVER_DOCUMENTS', { resetStack: true });
+              else if (tab === 'PROFILE') navigateTo('PROFILE', { resetStack: true });
             }}
           />
         )}
@@ -3717,11 +3760,11 @@ export default function App() {
                       : 'HOME'
             }
             onSelectTab={(tab: VendorNavTab) => {
-              if (tab === 'HOME') setCurrentScreen('VENDOR_DASHBOARD');
-              else if (tab === 'LOADS') setCurrentScreen('VENDOR_REQUIREMENTS');
-              else if (tab === 'QUOTATIONS') setCurrentScreen('VENDOR_MY_QUOTATIONS');
-              else if (tab === 'BOOKINGS') setCurrentScreen('VENDOR_AWARDED_BOOKINGS');
-              else if (tab === 'MORE') setCurrentScreen('PROFILE');
+              if (tab === 'HOME') navigateTo('VENDOR_DASHBOARD', { resetStack: true });
+              else if (tab === 'LOADS') navigateTo('VENDOR_REQUIREMENTS', { resetStack: true });
+              else if (tab === 'QUOTATIONS') navigateTo('VENDOR_MY_QUOTATIONS', { resetStack: true });
+              else if (tab === 'BOOKINGS') navigateTo('VENDOR_AWARDED_BOOKINGS', { resetStack: true });
+              else if (tab === 'MORE') navigateTo('PROFILE', { resetStack: true });
             }}
           />
         )}

@@ -203,13 +203,16 @@ export const documentWorkflowService = {
     });
 
     // Compute Dual Weighbill Comparison
-    const clientWeighbill = clientLoadingDocs.find((d) => d.documentType === 'LOADING_WEIGHBILL');
+    const isWeighbillDoc = (d: WorkflowDocumentItem) =>
+      d.documentType === 'LOADING_WEIGHBILL' || (d.documentType as string) === 'WEIGHBRIDGE_SLIP';
+
+    const clientWeighbill = clientLoadingDocs.find(isWeighbillDoc);
     const driverOrVendorWeighbill =
-      driverLoadingDocs.find((d) => d.documentType === 'LOADING_WEIGHBILL') ||
-      vendorUploadedDriverDocs.find((d) => d.documentType === 'LOADING_WEIGHBILL');
+      driverLoadingDocs.find(isWeighbillDoc) ||
+      vendorUploadedDriverDocs.find(isWeighbillDoc);
 
     const clientWeight = clientWeighbill?.recordedWeightMt;
-    const clientConfirmed = !!(clientWeighbill && clientWeighbill.isConfirmed && clientWeight);
+    const clientConfirmed = !!(clientWeighbill && clientWeighbill.isConfirmed);
 
     const driverWeight = driverOrVendorWeighbill?.recordedWeightMt;
     const isVendorOnBehalf =
@@ -217,7 +220,6 @@ export const documentWorkflowService = {
     const driverConfirmed = !!(
       driverOrVendorWeighbill &&
       driverOrVendorWeighbill.isConfirmed &&
-      driverWeight &&
       (!isVendorOnBehalf || driverOrVendorWeighbill.metadata?.driverConfirmed)
     );
 
@@ -226,14 +228,7 @@ export const documentWorkflowService = {
     let isMatching = false;
     let weightDelta = 0;
 
-    if (isVendorOnBehalf && !driverConfirmed) {
-      dualStatus = 'PENDING_DRIVER_CONFIRMATION';
-      statusBadge = {
-        bg: '#FED7AA',
-        text: '#C2410C',
-        label: 'Uploaded by Vendor — Pending Driver Confirmation',
-      };
-    } else if (clientConfirmed && driverConfirmed && clientWeight && driverWeight) {
+    if (clientConfirmed && driverConfirmed && clientWeight && driverWeight) {
       weightDelta = Math.abs(clientWeight - driverWeight);
       if (weightDelta <= 0.05) {
         dualStatus = 'CONFIRMED_BY_BOTH';
@@ -248,12 +243,35 @@ export const documentWorkflowService = {
         };
         isMatching = false;
       }
+    } else if (clientWeighbill && driverOrVendorWeighbill) {
+      if (isVendorOnBehalf && !driverConfirmed) {
+        dualStatus = 'PENDING_DRIVER_CONFIRMATION';
+        statusBadge = {
+          bg: '#DBEAFE',
+          text: '#1D4ED8',
+          label: 'Both Slips Uploaded — Compare Side-by-Side (Pending Driver Confirm)',
+        };
+      } else {
+        dualStatus = 'PENDING_CONFIRMATION';
+        statusBadge = {
+          bg: '#DBEAFE',
+          text: '#1D4ED8',
+          label: 'Both Weighbills Uploaded — Ready for Admin Comparison',
+        };
+      }
+    } else if (isVendorOnBehalf && !driverConfirmed) {
+      dualStatus = 'PENDING_DRIVER_CONFIRMATION';
+      statusBadge = {
+        bg: '#FED7AA',
+        text: '#C2410C',
+        label: 'Uploaded by Vendor — Pending Driver Confirmation',
+      };
     } else if (clientConfirmed && !driverConfirmed) {
       dualStatus = 'PENDING_CONFIRMATION';
-      statusBadge = { bg: '#FEF3C7', text: '#B45309', label: 'Pending Driver Confirmation' };
+      statusBadge = { bg: '#FEF3C7', text: '#B45309', label: 'Pending Driver / Vendor Weighbill' };
     } else if (!clientConfirmed && driverConfirmed) {
       dualStatus = 'PENDING_CONFIRMATION';
-      statusBadge = { bg: '#FEF3C7', text: '#B45309', label: 'Pending Client Confirmation' };
+      statusBadge = { bg: '#FEF3C7', text: '#B45309', label: 'Pending Client Weighbill' };
     }
 
     const dualComparison: DualWeighbillComparison = {

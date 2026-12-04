@@ -358,7 +358,7 @@ describe("DocumentClearanceModule - Requirements 5.1 & 5.11", () => {
         documents: partialDocs,
       });
 
-      expect(res.pre_trip_gate_completion).toBe(50);
+      expect(res.pre_trip_gate_completion).toBe(75);
       expect(res.status).toBe("PARTIALLY_CLEARED");
       expect(res.needsAction).toBe(true);
     });

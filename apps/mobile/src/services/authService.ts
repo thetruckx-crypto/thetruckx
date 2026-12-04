@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, ensureMobileSession } from '../supabase';
 import { MobileRole, ClientProfileFormData, ScreenId } from '../types';
 import { formatDisplayId } from '../utils/idGenerator';
-import { getBackendApiUrl, getAuthHeaders } from '../utils/apiConfig';
+import { getBackendApiUrl, getAuthHeaders, getCandidateBackendUrls, fetchBackendApi } from '../utils/apiConfig';
 
 export { supabase, getBackendApiUrl };
 
@@ -31,35 +31,38 @@ async function callBackendApi<T = any>(
   method: string = 'GET',
   body?: any
 ): Promise<T | null> {
-  try {
-    const controller = new AbortController();
-    // 3500ms timeout for snappy fallback instead of 8-10s stalls
-    const timer = setTimeout(() => controller.abort(), 3500);
-    const base = getBackendApiUrl().replace(/\/api\/?$/, '');
-    const cleanEndpoint = endpoint.startsWith('/') ? endpoint : '/' + endpoint;
-    const url = `${base}/api${cleanEndpoint.replace(/^\/api/, '')}`;
-    const headers = await getAuthHeaders();
-    const res = await fetch(url, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const err = new Error(data.message || `API error ${res.status}`);
-      (err as any).status = res.status;
-      (err as any).data = data;
-      throw err;
+  const cleanEndpoint = endpoint.startsWith('/') ? endpoint : '/' + endpoint;
+  const normalizedPath = cleanEndpoint.replace(/^\/api/, '');
+  const headers = await getAuthHeaders();
+
+  for (const candidateBase of getCandidateBackendUrls()) {
+    const base = candidateBase.replace(/\/api\/?$/, '');
+    const url = `${base}/api${normalizedPath}`;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data.message || `API error ${res.status}`);
+        (err as any).status = res.status;
+        (err as any).data = data;
+        throw err;
+      }
+      return data;
+    } catch (e: any) {
+      if (e?.status && e.status >= 400 && e.status < 500) {
+        throw e;
+      }
+      // Network/timeout on this candidate URL — try next candidate
     }
-    return data;
-  } catch (e: any) {
-    if (e?.status && e.status >= 400 && e.status < 500) {
-      throw e;
-    }
-    return null;
   }
+  return null;
 }
 
 export interface AuthSessionData {
@@ -1395,9 +1398,8 @@ export const authService = {
     try {
       const pushToken = await AsyncStorage.getItem('@necl_device_push_token').catch(() => null);
       if (pushToken) {
-        fetch(`${getBackendApiUrl()}/notifications/unregister-token`, {
+        fetchBackendApi('/notifications/unregister-token', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ pushToken }),
         }).catch(() => {});
       }
@@ -2460,126 +2462,21 @@ export const authService = {
       const effectiveRole: MobileRole = role || session?.role || 'CLIENT';
       const cleanPhone = (session?.mobile || effectiveUserId || 'common').replace(/[^0-9]/g, '').slice(-10);
 
-      // 1. Fetch persisted backend FCM notifications from Supabase `notifications` table
+      // 1. Load received FCM push notifications stored locally on device (FCM-only mode)
       const items: any[] = [];
-      if (effectiveUserId) {
-        try {
-          const candidateUserIds = [String(effectiveUserId)];
-          if ((session as any)?.vendorId && !candidateUserIds.includes(String((session as any).vendorId))) {
-            candidateUserIds.push(String((session as any).vendorId));
-          }
-          if ((session as any)?.clientId && !candidateUserIds.includes(String((session as any).clientId))) {
-            candidateUserIds.push(String((session as any).clientId));
-          }
-          if ((session as any)?.driverId && !candidateUserIds.includes(String((session as any).driverId))) {
-            candidateUserIds.push(String((session as any).driverId));
-          }
-          if (effectiveRole === 'VENDOR' && cleanPhone.length === 10) {
-            try {
-              const { data: vUsers } = await supabase
-                .from('vendor_users')
-                .select('id, vendor_id')
-                .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
-                .limit(5);
-              (vUsers || []).forEach((u: any) => {
-                if (u?.id && !candidateUserIds.includes(String(u.id))) candidateUserIds.push(String(u.id));
-                if (u?.vendor_id && !candidateUserIds.includes(String(u.vendor_id))) candidateUserIds.push(String(u.vendor_id));
-              });
-            } catch {}
-          }
-
-          const { data: dbNotifs } = await supabase
-            .from('notifications')
-            .select('*')
-            .in('user_id', candidateUserIds)
-            .ilike('user_role', effectiveRole)
-            .order('created_at', { ascending: false })
-            .limit(40);
-
-          (dbNotifs || [])
-            .filter((n: any) => n.is_deleted !== true)
-            .forEach((n: any) => {
+      try {
+        const fcmInboxKey = `@necl_fcm_inbox_${String(effectiveRole).toUpperCase()}`;
+        const fcmRaw = await AsyncStorage.getItem(fcmInboxKey);
+        if (fcmRaw) {
+          const fcmItems: any[] = JSON.parse(fcmRaw);
+          (Array.isArray(fcmItems) ? fcmItems : []).forEach((n: any) => {
             items.push({
-              id: n.id,
-              category: n.category || 'general',
-              notificationType: n.notification_type,
-              entityType: n.related_entity_type,
-              entityId: n.related_entity_id,
-              refId: n.related_entity_id || n.id,
-              deepLink: n.deep_link,
-              title: n.title,
-              subtitle: n.message,
-              content: n.message,
-              time: n.created_at
-                ? new Date(n.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-                : 'Recently',
-              timestamp: n.created_at ? new Date(n.created_at) : new Date(),
-              isRead: Boolean(n.is_read),
-              read: Boolean(n.is_read),
-              isImportant: false,
+              ...n,
+              timestamp: n.timestamp ? new Date(n.timestamp) : new Date(),
             });
           });
-        } catch {
-          // Table may not be migrated yet; continue with live operational tables below
         }
-
-        // Fallback: also synthesize VENDOR_DOC_REQUEST from audit_logs if direct notifications insert was blocked by RLS
-        if (effectiveRole === 'VENDOR') {
-          try {
-            const candidateIds = [String(effectiveUserId)];
-            if ((session as any)?.vendorId && !candidateIds.includes(String((session as any).vendorId))) {
-              candidateIds.push(String((session as any).vendorId));
-            }
-            const { data: docAuditLogs } = await supabase
-              .from('audit_logs')
-              .select('id, entity_id, payload_after, created_at')
-              .eq('action', 'PRE_TRIP_VENDOR_DOCS_REQUESTED')
-              .order('created_at', { ascending: false })
-              .limit(20);
-
-            (docAuditLogs || []).forEach((log: any) => {
-              const payload = log?.payload_after || {};
-              const logVendorId = payload?.vendor_id ? String(payload.vendor_id) : '';
-              if (logVendorId && !candidateIds.includes(logVendorId)) return;
-
-              const tripId = String(log.entity_id || payload?.trip_id || '');
-              const alreadyHasNotif = items.some(
-                (it) =>
-                  it.notificationType === 'VENDOR_DOC_REQUEST' &&
-                  String(it.entityId || it.refId || '') === tripId
-              );
-              if (alreadyHasNotif) return;
-
-              const reqDocs = Array.isArray(payload?.requested_docs)
-                ? payload.requested_docs.join(', ')
-                : 'Required Pre-Trip Documents';
-              const tripRef = payload?.trip_reference || tripId.slice(0, 8);
-              const remarks = payload?.remarks ? ` Note: ${payload.remarks}` : '';
-              const msg = `Trip ${tripRef}: Please upload ${reqDocs}.${remarks}`;
-
-              items.push({
-                id: `audit-doc-req-${log.id}`,
-                category: 'document_clearance',
-                notificationType: 'VENDOR_DOC_REQUEST',
-                entityType: 'TRIP',
-                entityId: tripId,
-                refId: tripId || String(log.id),
-                deepLink: 'VENDOR_TRIP_DETAILS',
-                title: 'Missing Pre-Trip Documents Requested',
-                subtitle: msg,
-                content: msg,
-                time: log.created_at
-                  ? new Date(log.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-                  : 'Recently',
-                timestamp: log.created_at ? new Date(log.created_at) : new Date(),
-                isRead: false,
-                read: false,
-                isImportant: true,
-              });
-            });
-          } catch {}
-        }
-      }
+      } catch {}
 
       // 2. Fetch role-specific operational database notifications
       if (effectiveRole === 'VENDOR') {

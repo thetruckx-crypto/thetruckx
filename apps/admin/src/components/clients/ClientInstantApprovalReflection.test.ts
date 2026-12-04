@@ -46,7 +46,7 @@ describe('Instant Client Approval and Dashboard Reflection Integration', () => {
   describe('2. Mobile Client Service Latency Optimization', () => {
     it('prioritizes direct Supabase RPC before slower backend fetch to prevent hanging on abort timeouts', () => {
       const rpcIdx = mobileServiceCode.indexOf("supabase.rpc('check_client_account_status'");
-      const apiIdx = mobileServiceCode.indexOf('getBackendApiUrl()}/client/status/');
+      const apiIdx = mobileServiceCode.indexOf('`/client/status/');
       expect(rpcIdx).toBeGreaterThan(-1);
       expect(apiIdx).toBeGreaterThan(-1);
       expect(rpcIdx).toBeLessThan(apiIdx);

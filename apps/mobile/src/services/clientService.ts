@@ -48,7 +48,7 @@ export function invalidateClientShipmentsCache(clientId?: string) {
   }
 }
 
-import { getBackendApiUrl, getAuthHeaders } from '../utils/apiConfig';
+import { getBackendApiUrl, getAuthHeaders, fetchBackendApi } from '../utils/apiConfig';
 export { getBackendApiUrl };
 
 export interface SavedAddressItem {
@@ -346,13 +346,10 @@ export const clientService = {
 
     // 1. Primary: Server Backend Atomic Registration (Admin Authenticated Persistence)
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 1500);
-
-      const response = await fetch(`${getBackendApiUrl()}/client/submit-registration`, {
+      const response = await fetchBackendApi('/client/submit-registration', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
+        timeoutMs: 2500,
+        includeAuth: false,
         body: JSON.stringify({
           fullName: params.fullName.trim(),
           mobile: cleanContactPhone,
@@ -370,7 +367,7 @@ export const clientService = {
           pincode: params.pincode.trim(),
           documents: params.documents,
         }),
-      }).finally(() => clearTimeout(timeoutId));
+      });
 
       const data = await response.json().catch(() => null);
 
@@ -928,14 +925,12 @@ export const clientService = {
       } catch { }
     }
 
-    // 2. Fast Fallback: Local Server Backend Live Status API with ultra-fast 250ms abort timeout
+    // 2. Fast Fallback: Local Server Backend Live Status API
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 250);
-      const response = await fetch(`${getBackendApiUrl()}/client/status/${encodeURIComponent(lookupKey)}`, {
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timeoutId));
+      const response = await fetchBackendApi(`/client/status/${encodeURIComponent(lookupKey)}`, {
+        timeoutMs: 1200,
+        includeAuth: false,
+      });
 
       if (response.ok) {
         const data = await response.json();
@@ -1750,7 +1745,7 @@ export const clientService = {
         created_at: q.created_at,
         requirements: q.requirements,
         tierName: idx === 0 ? 'TRUCKS Priority Cargo' : idx === 1 ? 'TRUCKS Standard Express' : 'TRUCKS Dedicated Fleet',
-        vendorName: 'TRUCKS Verified Fleet Carrier',
+        vendorName: q.vendor_name || 'Verified Fleet Partner',
       }));
     } catch {
       return [];
@@ -1838,34 +1833,45 @@ export const clientService = {
         }
       }
 
-      // 1. Try to find trip by ID, booking_id, lr_number, or trip_code
+      // 1. Try to find trip by ID, booking_id, or lr_number
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
+      const tripOrFilter = isUuid
+        ? `id.eq.${cleanId},booking_id.eq.${cleanId},lr_number.eq.${cleanId}`
+        : `lr_number.eq.${cleanId}`;
+
       let tripRecord: any = null;
       try {
-        const query = supabase
+        const { data, error } = await supabase
           .from('trips')
           .select(`
             *,
-            vehicles(id, registration_number, vehicle_type, model, rated_capacity_mt),
-            drivers(id, full_name, mobile, licence_number),
-            vendors:vendor_id(id, name, company_name, phone),
+            vehicles(id, registration_number, vehicle_type, rated_capacity_mt),
+            drivers(id, full_name, mobile),
+            vendor_companies(id, vendor_name),
             bookings(id, requirement_id, client_id, booking_status, payment_status, confirmed_at, grand_total, booking_code, requirements(*))
           `)
-          .or(`id.eq.${cleanId},booking_id.eq.${cleanId},lr_number.eq.${cleanId},trip_code.eq.${cleanId}`);
+          .or(tripOrFilter)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
 
-        const { data, error } = await query.maybeSingle();
         if (data && !error) {
           tripRecord = data;
         }
-      } catch {
+      } catch {}
+
+      if (!tripRecord) {
         // Fallback simple trip select if nested relation failed
         try {
           const { data } = await supabase
             .from('trips')
-            .select('*, vehicles(*), drivers(*), bookings(*)')
-            .or(`id.eq.${cleanId},booking_id.eq.${cleanId},lr_number.eq.${cleanId}`)
+            .select('*, vehicles(*), drivers(*), bookings(*, requirements(*))')
+            .or(tripOrFilter)
+            .order('created_at', { ascending: false })
+            .limit(1)
             .maybeSingle();
           if (data) tripRecord = data;
-        } catch { }
+        } catch {}
       }
 
       if (tripRecord) {
@@ -1902,11 +1908,37 @@ export const clientService = {
       }
 
       // 2. If no direct trip, check if it exists as an active booking or requirement
-      const { data: bookingData } = await supabase
+      const bookingOrFilter = isUuid
+        ? `id.eq.${cleanId},booking_code.eq.${cleanId},requirement_id.eq.${cleanId}`
+        : `booking_code.eq.${cleanId}`;
+      let bookingData: any = null;
+      const { data: directBooking } = await supabase
         .from('bookings')
         .select('*, requirements(*)')
-        .or(`id.eq.${cleanId},booking_code.eq.${cleanId},requirement_id.eq.${cleanId}`)
+        .or(bookingOrFilter)
+        .limit(1)
         .maybeSingle();
+      bookingData = directBooking;
+
+      // 2b. Fallback for formatted display IDs (e.g. TRUCKX-BK-..., TRUCKX-TR-..., NEC...)
+      if (!bookingData && !isUuid) {
+        try {
+          const { data: recentBookings } = await supabase
+            .from('bookings')
+            .select('*, requirements(*)')
+            .order('confirmed_at', { ascending: false })
+            .limit(40);
+          const upperClean = cleanId.toUpperCase();
+          bookingData = (recentBookings || []).find((b: any) => {
+            const genCode = formatDisplayId('BK', b.id, b.confirmed_at || b.created_at).toUpperCase();
+            return (
+              genCode === upperClean ||
+              String(b.booking_code || '').toUpperCase() === upperClean ||
+              String(b.id || '').toUpperCase().endsWith(upperClean.replace(/^NEC/, ''))
+            );
+          }) || null;
+        } catch {}
+      }
 
       if (bookingData) {
         if (clientId || targetCompanyId) {
@@ -1921,11 +1953,13 @@ export const clientService = {
             .from('trips')
             .select(`
               *,
-              vehicles(id, registration_number, vehicle_type, model),
+              vehicles(id, registration_number, vehicle_type, rated_capacity_mt),
               drivers(id, full_name, mobile),
-              vendors:vendor_id(id, name, company_name, phone)
+              vendor_companies(id, vendor_name)
             `)
             .eq('booking_id', bookingData.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
             .maybeSingle();
 
           if (bTrip) {
@@ -1938,7 +1972,7 @@ export const clientService = {
         return {
           id: bookingData.id,
           booking_id: bookingData.id,
-          lr_number: formatDisplayId('BK', bookingData.id, bookingData.created_at),
+          lr_number: formatDisplayId('BK', bookingData.id, bookingData.confirmed_at || bookingData.created_at),
           trip_status: isCancelled ? 'CANCELLED' : (bookingData.booking_status || 'BOOKED'),
           status: isCancelled ? 'CANCELLED' : (bookingData.booking_status || 'BOOKED'),
           pickup_city:
@@ -1956,6 +1990,30 @@ export const clientService = {
           vehicles: null,
           drivers: null,
         };
+      }
+
+      // 3. Fallback: if trackingId is a requirement UUID not yet converted to a booking
+      if (isUuid) {
+        const { data: reqData } = await supabase
+          .from('requirements')
+          .select('*')
+          .eq('id', cleanId)
+          .maybeSingle();
+        if (reqData) {
+          return {
+            id: reqData.id,
+            booking_id: null,
+            lr_number: formatDisplayId('RQ', reqData.id, reqData.created_at),
+            trip_status: reqData.status || 'SUBMITTED',
+            status: reqData.status || 'SUBMITTED',
+            pickup_city: reqData.pickup_city || 'Origin Depot',
+            destination_city: reqData.destination_city || 'Destination Depot',
+            created_at: reqData.created_at,
+            bookings: { id: reqData.id, booking_status: reqData.status, requirements: reqData },
+            vehicles: null,
+            drivers: null,
+          };
+        }
       }
 
       return null;
@@ -2057,18 +2115,13 @@ export const clientService = {
         console.warn('RPC invocation fallback triggered:', rpcEx);
       }
 
-      // 2. Fallback to Express backend endpoint (with short timeout before Supabase fallback)
+      // 2. Fallback to Express backend endpoint
       try {
-        const backendUrl = getBackendApiUrl();
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 3000);
-        const response = await fetch(`${backendUrl}/client/quotes/${quoteId}/accept`, {
+        const response = await fetchBackendApi(`/client/quotes/${quoteId}/accept`, {
           method: 'POST',
-          headers: await getAuthHeaders(),
+          timeoutMs: 3000,
           body: JSON.stringify({ clientId }),
-          signal: controller.signal,
         });
-        clearTimeout(timer);
         if (response.ok) {
           const resJson = await response.json();
           if (resJson.success) {
@@ -2427,15 +2480,32 @@ export const clientService = {
 
       let bookingId: string | null = null;
       let bookingCode: string | null = null;
+      let bookingStatus: string | null = null;
+      let tripId: string | null = null;
+      let tripStatus: string | null = null;
       try {
         const { data: bRow } = await supabase
           .from('bookings')
-          .select('id, booking_code')
+          .select('id, booking_code, booking_status')
           .eq('requirement_id', reqId)
+          .order('confirmed_at', { ascending: false })
+          .limit(1)
           .maybeSingle();
         if (bRow?.id) {
           bookingId = bRow.id;
           bookingCode = bRow.booking_code;
+          bookingStatus = bRow.booking_status;
+          const { data: tRow } = await supabase
+            .from('trips')
+            .select('id, trip_status')
+            .eq('booking_id', bRow.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (tRow?.id) {
+            tripId = tRow.id;
+            tripStatus = tRow.trip_status;
+          }
         }
       } catch {
         // Fallback if query fails
@@ -2461,13 +2531,17 @@ export const clientService = {
           status: q.status,
           created_at: q.created_at,
           tierName: idx === 0 ? 'TRUCKS Priority Cargo' : idx === 1 ? 'TRUCKS Standard Express' : 'TRUCKS Dedicated Fleet',
-          vendorName: 'TRUCKS Verified Fleet Carrier',
+          vendorName: q.vendor_name || 'Verified Fleet Partner',
         }));
 
         return {
           ...data,
           booking_id: bookingId,
           booking_code: bookingCode,
+          booking_status: bookingStatus,
+          trip_id: tripId,
+          trip_status: tripStatus,
+          quotes_count: mappedQuotes.length,
           quotationsCount: mappedQuotes.length,
           quotations: mappedQuotes,
         };
@@ -2476,6 +2550,10 @@ export const clientService = {
           ...data,
           booking_id: bookingId,
           booking_code: bookingCode,
+          booking_status: bookingStatus,
+          trip_id: tripId,
+          trip_status: tripStatus,
+          quotes_count: 0,
           quotationsCount: 0,
           quotations: [],
         };
@@ -2507,7 +2585,7 @@ export const clientService = {
         status: q.status,
         created_at: q.created_at,
         tierName: idx === 0 ? 'TRUCKS Priority Cargo' : idx === 1 ? 'TRUCKS Standard Express' : 'TRUCKS Dedicated Fleet',
-        vendorName: 'TRUCKS Verified Fleet Carrier',
+        vendorName: q.vendor_name || 'Verified Fleet Partner',
       }));
     } catch {
       return [];
@@ -2846,10 +2924,8 @@ export const clientService = {
     message?: string;
   }> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/invoices/client/generate`, {
+      const resp = await fetchBackendApi('/invoices/client/generate', {
         method: 'POST',
-        headers: await getAuthHeaders(),
         body: JSON.stringify(payload),
       });
       return await resp.json();
@@ -2860,10 +2936,7 @@ export const clientService = {
 
   async getInvoice(invoiceId: string): Promise<ClientInvoice | null> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/invoices/client/${encodeURIComponent(invoiceId)}`, {
-        headers: await getAuthHeaders(),
-      });
+      const resp = await fetchBackendApi(`/invoices/client/${encodeURIComponent(invoiceId)}`);
       const data = await resp.json();
       return data?.invoice || null;
     } catch {
@@ -2882,10 +2955,8 @@ export const clientService = {
     message?: string;
   }> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/invoices/client/${encodeURIComponent(invoiceId)}/record-payment`, {
+      const resp = await fetchBackendApi(`/invoices/client/${encodeURIComponent(invoiceId)}/record-payment`, {
         method: 'POST',
-        headers: await getAuthHeaders(),
         body: JSON.stringify(payload),
       });
       return await resp.json();
@@ -2896,8 +2967,7 @@ export const clientService = {
 
   async getFinancialReconciliation(): Promise<FinancialReconciliation | null> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/finance/reconciliation`);
+      const resp = await fetchBackendApi('/finance/reconciliation', { includeAuth: false });
       const data = await resp.json();
       return data?.summary || null;
     } catch {

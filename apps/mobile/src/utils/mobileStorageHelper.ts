@@ -216,7 +216,7 @@ export async function uploadDocumentToStorage(
     }
 
     // Clean storage path
-    const cleanPath = storagePath.replace(/^\/+/, '');
+    const cleanPath = (storagePath || `uploads/${Date.now()}_${fileName || 'document'}`).replace(/^\/+/, '');
 
     // 3. Upload with automatic retry on transient failure
     let uploadResult: any = null;

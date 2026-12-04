@@ -28,6 +28,7 @@ import {
 } from 'lucide-react-native';
 import { AppNotificationItem, MobileRole } from '../../../types';
 import { authService } from '../../../services/authService';
+import { mobileNotificationService } from '../../../services/notificationService';
 import { supabase } from '../../../supabase';
 
 interface NotificationsScreenProps {
@@ -41,6 +42,8 @@ interface NotificationsScreenProps {
   onNavigateToPOD?: (tripOrBookingId: string) => void;
   onNavigateToInvoices?: (bookingId?: string) => void;
   onNavigateToDocumentCorrection?: () => void;
+  onNavigateToVendorTripDocs?: (tripId: string) => void;
+  onNavigateToVendorTripDetails?: (tripId: string) => void;
 }
 
 export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
@@ -54,6 +57,8 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   onNavigateToPOD,
   onNavigateToInvoices,
   onNavigateToDocumentCorrection,
+  onNavigateToVendorTripDocs,
+  onNavigateToVendorTripDetails,
 }) => {
   const [currentRole, setCurrentRole] = useState<MobileRole>(propRole || 'CLIENT');
   const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
@@ -63,6 +68,14 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isActionPending, setIsActionPending] = useState(false);
+  const [completedToast, setCompletedToast] = useState<string | null>(null);
+
+  const showAlreadyCompletedToast = useCallback((msg = 'Already completed') => {
+    setCompletedToast(msg);
+    setTimeout(() => {
+      setCompletedToast((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  }, []);
 
   // Load session role and notifications
   const loadNotifications = useCallback(
@@ -112,8 +125,6 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, triggerRefresh)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_pod_submissions' }, triggerRefresh)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'client_invoices' }, triggerRefresh)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, triggerRefresh)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'audit_logs' }, triggerRefresh)
         .subscribe();
     } catch (subErr) {
       console.warn('[NotificationsScreen] Realtime subscription notice:', subErr);
@@ -159,11 +170,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
 
   const handleDeleteNotification = async (id: string) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));
-    try {
-      await supabase.from('notifications').update({ is_deleted: true }).eq('id', id);
-    } catch {
-      // Local removal remains if not a DB UUID row
-    }
+    await mobileNotificationService.deleteLocalFcmNotification(id, currentRole).catch(() => {});
   };
 
   const unreadCount = useMemo(() => {
@@ -182,10 +189,81 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
 
     const targetRef = item.entityId || item.refId;
     const entityType = item.entityType;
+    const notifType = String((item as any).notificationType || '').toUpperCase();
+    const deepLink = String((item as any).deepLink || '').toUpperCase();
+
+    // Check if the target request is already completed/implemented before navigating
+    if (targetRef && currentRole === 'VENDOR') {
+      try {
+        if (entityType === 'BOOKING' || notifType === 'VENDOR_VEHICLE_DETAILS_REQUIRED') {
+          const [{ data: bk }, { data: trp }] = await Promise.all([
+            supabase.from('bookings').select('booking_status').eq('id', targetRef).maybeSingle(),
+            supabase.from('trips').select('id, vehicle_id, driver_id, trip_status').eq('booking_id', targetRef).maybeSingle(),
+          ]);
+          const bStatus = String(bk?.booking_status || '').toUpperCase();
+          if (bStatus === 'COMPLETED' || bStatus === 'DELIVERED' || bStatus === 'CANCELLED') {
+            showAlreadyCompletedToast('Already completed');
+            return;
+          }
+          if (notifType === 'VENDOR_VEHICLE_DETAILS_REQUIRED' && trp?.vehicle_id && trp?.driver_id) {
+            showAlreadyCompletedToast('Already completed — Vehicle & driver assigned');
+            return;
+          }
+        } else if (entityType === 'TRIP' || deepLink === 'VENDOR_TRIP_DOCUMENTS' || notifType === 'VENDOR_DOC_REQUEST' || notifType === 'UNLOADING_WEIGHBILL_REQUIRED') {
+          const { data: trp } = await supabase
+            .from('trips')
+            .select('id, trip_status')
+            .eq('id', targetRef)
+            .maybeSingle();
+          const tStatus = String(trp?.trip_status || '').toUpperCase();
+          if (tStatus === 'COMPLETED' || tStatus === 'CANCELLED') {
+            showAlreadyCompletedToast('Already completed');
+            return;
+          }
+        } else if (entityType === 'REQUIREMENT' || notifType === 'NEW_RFQ_PUBLISHED') {
+          const { data: reqRow } = await supabase
+            .from('requirements')
+            .select('status')
+            .eq('id', targetRef)
+            .maybeSingle();
+          const rStatus = String(reqRow?.status || '').toUpperCase();
+          if (rStatus === 'AWARDED' || rStatus === 'COMPLETED' || rStatus === 'CANCELLED') {
+            showAlreadyCompletedToast('Already completed');
+            return;
+          }
+        }
+      } catch {
+        // Proceed with navigation if check fails
+      }
+    }
 
     // Deep-link navigation for CLIENT, VENDOR, and DRIVER
     if (targetRef) {
-      if (entityType === 'REQUIREMENT' || targetRef.startsWith('REQ') || targetRef.startsWith('TR-')) {
+      if (
+        currentRole === 'VENDOR' &&
+        (deepLink === 'VENDOR_TRIP_DOCUMENTS' ||
+          notifType === 'VENDOR_DOC_REQUEST' ||
+          notifType === 'UNLOADING_WEIGHBILL_REQUIRED' ||
+          notifType === 'TRIP_DOCS_UPLOADED')
+      ) {
+        if (onNavigateToVendorTripDocs) {
+          onNavigateToVendorTripDocs(targetRef);
+          return;
+        }
+      }
+      if (
+        currentRole === 'VENDOR' &&
+        (entityType === 'TRIP' ||
+          deepLink === 'VENDOR_TRIP_DETAILS' ||
+          notifType === 'VENDOR_TRIP_STARTED' ||
+          notifType === 'TRIP_MILESTONE_UPDATED')
+      ) {
+        if (onNavigateToVendorTripDetails) {
+          onNavigateToVendorTripDetails(targetRef);
+          return;
+        }
+      }
+      if (entityType === 'REQUIREMENT' || targetRef.startsWith('REQ')) {
         if (onNavigateToRequirement) {
           onNavigateToRequirement(targetRef);
           return;
@@ -328,35 +406,61 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         )}
       </View>
 
-      {/* Category Filter Bar */}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#F1F5F9' }}>
-        {[
-          { key: 'ALL', label: 'All' },
-          { key: 'booking', label: 'Bookings' },
-          { key: 'shipment', label: 'Trips' },
-          { key: 'quotation', label: 'Quotes' },
-          { key: 'payment', label: 'Payments' },
-          { key: 'document', label: 'Docs' },
-        ].map((cat) => {
-          const active = selectedCategory === cat.key;
-          return (
-            <TouchableOpacity
-              key={cat.key}
-              onPress={() => setSelectedCategory(cat.key)}
-              style={{
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: 14,
-                backgroundColor: active ? '#F15A24' : '#F1F5F9',
-              }}
-            >
-              <Text style={{ fontSize: 11.5, fontWeight: '700', color: active ? '#FFFFFF' : '#475569' }}>
-                {cat.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      {/* Green "Already completed" Toast */}
+      {completedToast && (
+        <View
+          style={{
+            marginHorizontal: 16,
+            marginTop: 8,
+            paddingVertical: 10,
+            paddingHorizontal: 14,
+            borderRadius: 10,
+            backgroundColor: '#ECFDF5',
+            borderWidth: 1,
+            borderColor: '#A7F3D0',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+          }}
+        >
+          <ShieldCheck size={16} color="#059669" />
+          <Text style={{ fontSize: 13, fontWeight: '700', color: '#059669', flex: 1 }}>
+            {completedToast}
+          </Text>
+        </View>
+      )}
+
+      {/* Category Filter Bar (hidden for VENDOR so all notifications show directly) */}
+      {currentRole !== 'VENDOR' && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#F1F5F9' }}>
+          {[
+            { key: 'ALL', label: 'All' },
+            { key: 'booking', label: 'Bookings' },
+            { key: 'shipment', label: 'Trips' },
+            { key: 'quotation', label: 'Quotes' },
+            { key: 'payment', label: 'Payments' },
+            { key: 'document', label: 'Docs' },
+          ].map((cat) => {
+            const active = selectedCategory === cat.key;
+            return (
+              <TouchableOpacity
+                key={cat.key}
+                onPress={() => setSelectedCategory(cat.key)}
+                style={{
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 14,
+                  backgroundColor: active ? '#F15A24' : '#F1F5F9',
+                }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: '700', color: active ? '#FFFFFF' : '#475569' }}>
+                  {cat.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
 
       {/* Main Content: Unified Chronological List */}
       {loading ? (

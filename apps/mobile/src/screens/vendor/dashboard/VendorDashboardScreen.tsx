@@ -273,8 +273,6 @@ export const VendorDashboardScreen: React.FC<VendorDashboardScreenProps> = ({
       .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicles' }, () => loadDashboardData(true))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, () => loadDashboardData(true))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'requirements' }, () => loadDashboardData(true))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => loadDashboardData(true))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'audit_logs' }, () => loadDashboardData(true))
       .subscribe();
 
     const pollTimer = setInterval(() => {

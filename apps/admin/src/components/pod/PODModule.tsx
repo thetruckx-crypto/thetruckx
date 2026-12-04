@@ -4,6 +4,7 @@ import {
   Search, Truck, ChevronLeft, ChevronRight, FileText, ExternalLink, ShieldCheck, AlertTriangle
 } from "lucide-react";
 import { supabase, ensureAdminSession } from "../../utils/supabase";
+import { apiFetch } from "../../utils/api";
 import { formatDisplayId } from "../../utils/idGenerator";
 
 interface Trip {
@@ -34,6 +35,17 @@ export const PODModule: React.FC = () => {
   const [counts, setCounts] = useState({ pending: 0, approvedToday: 0, rejectedToday: 0, tripsClosedTotal: 0 });
   const [podDocs, setPodDocs] = useState<any[]>([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<{
+    id: string;
+    title: string;
+    url: string;
+    isPdf: boolean;
+    isPlaceholder: boolean;
+    status: string;
+    uploadedAt?: string;
+  } | null>(null);
+  const [verifyingDocId, setVerifyingDocId] = useState<string | null>(null);
+  const [viewedDocIds, setViewedDocIds] = useState<Record<string, boolean>>({});
 
   const showToast = (msg: string, type: "success" | "error" = "success") => {
     setToastMessage(msg);
@@ -97,6 +109,143 @@ export const PODModule: React.FC = () => {
 
   useEffect(() => { fetchTrips(); }, [fetchTrips]);
 
+  const handleViewDoc = async (doc: any) => {
+    const rawUrl = String(doc.file_url || "");
+    const storagePath = String(doc.storage_path || "");
+    let resolvedUrl = rawUrl;
+
+    // Resolve signed URL if stored in Supabase storage
+    if (storagePath && !rawUrl.startsWith("data:") && (!rawUrl || rawUrl.includes("supabase.co/storage"))) {
+      try {
+        const { data: signed } = await supabase.storage.from("documents").createSignedUrl(storagePath, 300);
+        if (signed?.signedUrl) resolvedUrl = signed.signedUrl;
+      } catch {}
+    }
+
+    const isPlaceholder =
+      !resolvedUrl ||
+      resolvedUrl.includes("trucks-storage.s3.ap-south-1.amazonaws.com");
+    const isPdf =
+      resolvedUrl.toLowerCase().includes(".pdf") ||
+      String(doc.file_name || "").toLowerCase().endsWith(".pdf");
+
+    if (doc.id) {
+      setViewedDocIds((prev) => ({ ...prev, [doc.id]: true }));
+    }
+    setPreviewDoc({
+      id: doc.id,
+      title: `${doc.document_type || "POD_LR"} — ${doc.file_name || "Document"}`,
+      url: resolvedUrl,
+      isPdf,
+      isPlaceholder,
+      status: doc.verification_status || "PENDING",
+      uploadedAt: doc.created_at,
+    });
+  };
+
+  const handleVerifySingleDoc = async (doc: any) => {
+    if (!doc?.id) return;
+    setVerifyingDocId(doc.id);
+    try {
+      await ensureAdminSession();
+      const { data: { user } } = await supabase.auth.getUser();
+      const adminId = user?.id || "5fa0f865-0388-4779-99ad-03d8979c484a";
+      const nowIso = new Date().toISOString();
+      const { error } = await supabase
+        .from("documents")
+        .update({
+          verification_status: "VERIFIED",
+          consignee_stamp_verified: true,
+          verified_by: adminId,
+          verified_at: nowIso,
+        })
+        .eq("id", doc.id);
+      if (error) throw error;
+      setPodDocs((prev) =>
+        prev.map((d) => (d.id === doc.id ? { ...d, verification_status: "VERIFIED", consignee_stamp_verified: true } : d))
+      );
+      if (previewDoc?.id === doc.id) {
+        setPreviewDoc((prev) => (prev ? { ...prev, status: "VERIFIED" } : null));
+      }
+      showToast(`${doc.document_type || "Document"} marked as VERIFIED`);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to verify document", "error");
+    } finally {
+      setVerifyingDocId(null);
+    }
+  };
+
+  const handleRequestSingleDocReupload = async (doc: { id: string; document_type?: string }) => {
+    if (!doc?.id || !selectedTrip) return;
+    const reason = "Document is unclear or blurry. Please re-upload a clear, legible copy.";
+    setVerifyingDocId(doc.id);
+    try {
+      await ensureAdminSession();
+      const { error } = await supabase
+        .from("documents")
+        .update({
+          verification_status: "REJECTED",
+          consignee_stamp_verified: false,
+          rejection_reason: reason,
+        })
+        .eq("id", doc.id);
+      if (error) throw error;
+
+      setPodDocs((prev) =>
+        prev.map((d) => (d.id === doc.id ? { ...d, verification_status: "REJECTED", rejection_reason: reason } : d))
+      );
+      if (previewDoc?.id === doc.id) {
+        setPreviewDoc((prev) => (prev ? { ...prev, status: "REJECTED" } : null));
+      }
+
+      const { data: tripRow } = await supabase
+        .from("trips")
+        .select("vendor_id, driver_id")
+        .eq("id", selectedTrip.id)
+        .maybeSingle();
+
+      const ref = selectedTrip.trip_reference || selectedTrip.id.slice(0, 8);
+      if (tripRow?.driver_id) {
+        apiFetch("/notifications/send-push", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: tripRow.driver_id,
+            role: "DRIVER",
+            title: `Re-upload Blurry POD (${ref})`,
+            body: `${doc.document_type || "POD"} for Trip ${ref} is unclear/blurry. Please re-upload a clear copy.`,
+            notificationType: "DOCUMENT_REJECTED",
+            category: "document_correction",
+            entityType: "TRIP",
+            entityId: selectedTrip.id,
+            deepLink: "DRIVER_TRIP_DETAILS",
+          }),
+        }).catch(() => {});
+      }
+      if (tripRow?.vendor_id) {
+        apiFetch("/notifications/send-push", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: tripRow.vendor_id,
+            role: "VENDOR",
+            title: `Re-upload Blurry POD (${ref})`,
+            body: `${doc.document_type || "POD"} for Trip ${ref} is unclear/blurry. Please re-upload a clear copy.`,
+            notificationType: "VENDOR_DOC_REQUEST",
+            category: "compliance",
+            entityType: "TRIP",
+            entityId: selectedTrip.id,
+            deepLink: "VENDOR_TRIP_DOCUMENTS",
+            data: { requestedDocs: [doc.document_type || "POD_LR"], reason },
+          }),
+        }).catch(() => {});
+      }
+      showToast("Re-upload requested — push notification sent to Driver & Vendor");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to request re-upload", "error");
+    } finally {
+      setVerifyingDocId(null);
+    }
+  };
+
   const openTripReview = async (trip: Trip) => {
     setSelectedTrip(trip);
     setShowReviewModal(true);
@@ -151,6 +300,63 @@ export const PODModule: React.FC = () => {
       } catch {}
 
       showToast("POD approved — trip completed and closed successfully");
+      try {
+        const { data: tripRow } = await supabase
+          .from("trips")
+          .select("id, vendor_id, driver_id, bookings(client_id)")
+          .eq("id", selectedTrip.id)
+          .maybeSingle();
+        const ref = selectedTrip.trip_reference || selectedTrip.id.slice(0, 8);
+        const clientId = (tripRow as any)?.bookings?.client_id;
+        if (clientId) {
+          apiFetch("/notifications/send-push", {
+            method: "POST",
+            body: JSON.stringify({
+              userId: clientId,
+              role: "CLIENT",
+              title: `Delivery & e-POD Approved (${ref})`,
+              body: `Proof of Delivery for Trip ${ref} has been verified and the trip is now completed.`,
+              notificationType: "POD_APPROVED",
+              category: "shipment",
+              entityType: "POD",
+              entityId: selectedTrip.id,
+              deepLink: "PROOF_OF_DELIVERY",
+            }),
+          }).catch(() => {});
+        }
+        if (tripRow?.vendor_id) {
+          apiFetch("/notifications/send-push", {
+            method: "POST",
+            body: JSON.stringify({
+              userId: tripRow.vendor_id,
+              role: "VENDOR",
+              title: `Trip Completed & POD Approved (${ref})`,
+              body: `POD for Trip ${ref} is approved. Trip is closed for settlement.`,
+              notificationType: "POD_APPROVED",
+              category: "shipment",
+              entityType: "TRIP",
+              entityId: selectedTrip.id,
+              deepLink: "VENDOR_TRIP_DETAILS",
+            }),
+          }).catch(() => {});
+        }
+        if (tripRow?.driver_id) {
+          apiFetch("/notifications/send-push", {
+            method: "POST",
+            body: JSON.stringify({
+              userId: tripRow.driver_id,
+              role: "DRIVER",
+              title: `POD Approved (${ref})`,
+              body: `Your Proof of Delivery for Trip ${ref} was approved. Great job!`,
+              notificationType: "POD_APPROVED",
+              category: "shipment",
+              entityType: "TRIP",
+              entityId: selectedTrip.id,
+              deepLink: "DRIVER_TRIP_DETAILS",
+            }),
+          }).catch(() => {});
+        }
+      } catch {}
       setShowReviewModal(false);
       fetchTrips();
     } catch (err: any) {
@@ -197,6 +403,46 @@ export const PODModule: React.FC = () => {
       } catch {}
 
       showToast("POD rejected — vendor/driver notified for re-upload");
+      try {
+        const { data: tripRow } = await supabase
+          .from("trips")
+          .select("id, vendor_id, driver_id")
+          .eq("id", selectedTrip.id)
+          .maybeSingle();
+        const ref = selectedTrip.trip_reference || selectedTrip.id.slice(0, 8);
+        if (tripRow?.vendor_id) {
+          apiFetch("/notifications/send-push", {
+            method: "POST",
+            body: JSON.stringify({
+              userId: tripRow.vendor_id,
+              role: "VENDOR",
+              title: `e-POD Rejected (${ref})`,
+              body: `Reason: ${rejectionReason}. Please re-upload a clear stamped POD.`,
+              notificationType: "DOCUMENT_REJECTED",
+              category: "document_correction",
+              entityType: "POD",
+              entityId: selectedTrip.id,
+              deepLink: "VENDOR_TRIP_DOCUMENTS",
+            }),
+          }).catch(() => {});
+        }
+        if (tripRow?.driver_id) {
+          apiFetch("/notifications/send-push", {
+            method: "POST",
+            body: JSON.stringify({
+              userId: tripRow.driver_id,
+              role: "DRIVER",
+              title: `e-POD Rejected (${ref})`,
+              body: `Reason: ${rejectionReason}. Please re-upload a clear stamped POD.`,
+              notificationType: "DOCUMENT_REJECTED",
+              category: "document_correction",
+              entityType: "POD",
+              entityId: selectedTrip.id,
+              deepLink: "DRIVER_POD_UPLOAD",
+            }),
+          }).catch(() => {});
+        }
+      } catch {}
       setShowReviewModal(false);
       setRejectionReason("");
       fetchTrips();
@@ -511,11 +757,10 @@ export const PODModule: React.FC = () => {
                           </div>
                         </div>
 
-                        {doc.file_url && (
-                          <a
-                            href={doc.file_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => handleViewDoc(doc)}
                             style={{
                               display: "inline-flex",
                               alignItems: "center",
@@ -523,17 +768,47 @@ export const PODModule: React.FC = () => {
                               padding: "6px 12px",
                               background: "#F1F5F9",
                               color: "#334155",
+                              border: "none",
                               borderRadius: "6px",
                               fontSize: "12px",
                               fontWeight: 600,
-                              textDecoration: "none",
-                              flexShrink: 0
+                              cursor: "pointer",
                             }}
                           >
                             <span>View</span>
                             <ExternalLink size={12} />
-                          </a>
-                        )}
+                          </button>
+                          {doc.verification_status !== "VERIFIED" && (
+                            <button
+                              type="button"
+                              disabled={verifyingDocId === doc.id}
+                              onClick={() => {
+                                if (!viewedDocIds[doc.id]) {
+                                  handleViewDoc(doc);
+                                  showToast("Please inspect the document first, then click Verify", "error");
+                                  return;
+                                }
+                                handleVerifySingleDoc(doc);
+                              }}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                padding: "6px 12px",
+                                background: viewedDocIds[doc.id] ? "#10B981" : "#E2E8F0",
+                                color: viewedDocIds[doc.id] ? "#FFFFFF" : "#475569",
+                                border: "none",
+                                borderRadius: "6px",
+                                fontSize: "12px",
+                                fontWeight: 700,
+                                cursor: verifyingDocId === doc.id ? "not-allowed" : "pointer",
+                              }}
+                            >
+                              <CheckCircle size={12} />
+                              <span>{verifyingDocId === doc.id ? "..." : "Verify"}</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -622,6 +897,124 @@ export const PODModule: React.FC = () => {
               >
                 <CheckCircle size={15} /> Approve POD & Close Trip
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Document Preview Modal */}
+      {previewDoc && (
+        <div
+          className="modal-overlay"
+          style={{ zIndex: 1100 }}
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: "780px", width: "calc(100vw - 32px)", maxHeight: "90vh", display: "flex", flexDirection: "column" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h3 className="modal-title" style={{ margin: 0, fontSize: "15px" }}>{previewDoc.title}</h3>
+                <span style={{ fontSize: "11.5px", color: "#64748B" }}>
+                  Status: <strong>{previewDoc.status}</strong>
+                  {previewDoc.uploadedAt ? ` • Uploaded ${new Date(previewDoc.uploadedAt).toLocaleString()}` : ""}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                style={{ background: "none", border: "none", cursor: "pointer", color: "#64748B", padding: "4px" }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ flex: 1, overflow: "auto", background: "#F8FAFC", padding: "16px", minHeight: "360px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              {previewDoc.isPlaceholder ? (
+                <div style={{ textAlign: "center", maxWidth: "460px", padding: "24px", background: "#FFFFFF", borderRadius: "12px", border: "1px solid #E2E8F0" }}>
+                  <AlertTriangle size={32} color="#F59E0B" style={{ margin: "0 auto 10px" }} />
+                  <div style={{ fontSize: "14px", fontWeight: 700, color: "#0F172A", marginBottom: "6px" }}>
+                    Legacy / Sample S3 File Link
+                  </div>
+                  <div style={{ fontSize: "12.5px", color: "#64748B", marginBottom: "14px" }}>
+                    This record points to a legacy sample URL (<code>{previewDoc.url}</code>) that is not hosted in Supabase Storage. Ask the driver/vendor to re-upload the signed POD photo/PDF if a fresh copy is needed, or verify below if already confirmed.
+                  </div>
+                </div>
+              ) : previewDoc.isPdf ? (
+                <iframe
+                  src={previewDoc.url}
+                  title={previewDoc.title}
+                  style={{ width: "100%", height: "520px", border: "1px solid #E2E8F0", borderRadius: "8px", background: "#FFFFFF" }}
+                />
+              ) : (
+                <img
+                  src={previewDoc.url}
+                  alt={previewDoc.title}
+                  style={{ maxWidth: "100%", maxHeight: "520px", borderRadius: "8px", objectFit: "contain", boxShadow: "0 4px 12px rgba(0,0,0,0.08)" }}
+                />
+              )}
+            </div>
+            <div className="modal-footer" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 18px", borderTop: "1px solid #E2E8F0", background: "#FFFFFF" }}>
+              <a
+                href={previewDoc.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ fontSize: "12.5px", fontWeight: 600, color: "#0F172A", display: "inline-flex", alignItems: "center", gap: "4px", textDecoration: "none" }}
+              >
+                <ExternalLink size={14} /> Open in New Tab
+              </a>
+              <div style={{ display: "flex", gap: "8px" }}>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc(null)}
+                  style={{ padding: "8px 14px", borderRadius: "8px", border: "1px solid #CBD5E1", background: "#FFFFFF", fontSize: "12.5px", fontWeight: 600, cursor: "pointer" }}
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={verifyingDocId === previewDoc.id}
+                  onClick={() => handleRequestSingleDocReupload({ id: previewDoc.id, document_type: previewDoc.title.split(" — ")[0] })}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    padding: "8px 14px",
+                    borderRadius: "8px",
+                    border: "1px solid #FDE68A",
+                    background: "#FFFBEB",
+                    color: "#B45309",
+                    fontSize: "12.5px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  <AlertTriangle size={14} /> Blurry / Request Re-upload
+                </button>
+                {previewDoc.status !== "VERIFIED" && (
+                  <button
+                    type="button"
+                    disabled={verifyingDocId === previewDoc.id}
+                    onClick={() => handleVerifySingleDoc({ id: previewDoc.id, document_type: previewDoc.title.split(" — ")[0] })}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: "8px 16px",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "#10B981",
+                      color: "#FFFFFF",
+                      fontSize: "12.5px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <CheckCircle size={14} /> Verify Document
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

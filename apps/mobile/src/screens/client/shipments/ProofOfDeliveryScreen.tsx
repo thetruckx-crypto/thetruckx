@@ -9,6 +9,8 @@ import {
   Alert,
   ActivityIndicator,
   Platform,
+  TextInput,
+  Linking,
 } from 'react-native';
 import {
   ArrowLeft,
@@ -24,8 +26,12 @@ import {
   QrCode,
   Clock,
   Compass,
+  Upload,
 } from 'lucide-react-native';
 import { supabase, ensureMobileSession } from '../../../supabase';
+import { fetchBackendApi } from '../../../utils/apiConfig';
+import { DocumentPickerModal, PickedDocumentResult } from '../../../components/DocumentPickerModal';
+import { uploadDocumentToStorage } from '../../../utils/mobileStorageHelper';
 
 interface ProofOfDeliveryScreenProps {
   shipmentId: string;
@@ -43,7 +49,16 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
   const [downloading, setDownloading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isDelivered, setIsDelivered] = useState(false);
+  const [canSubmitPod, setCanSubmitPod] = useState(false);
+  const [resolvedTripId, setResolvedTripId] = useState<string>('');
+  const [podDocUrl, setPodDocUrl] = useState<string | null>(null);
   const [deliveryData, setDeliveryData] = useState<any | null>(null);
+  const [clientReceiverName, setClientReceiverName] = useState('');
+  const [clientPodRemarks, setClientPodRemarks] = useState('');
+  const [clientPodFile, setClientPodFile] = useState<PickedDocumentResult | null>(null);
+  const [showPodPicker, setShowPodPicker] = useState(false);
+  const [submittingPod, setSubmittingPod] = useState(false);
+  const [clientPodSubmitted, setClientPodSubmitted] = useState(false);
 
   // Check delivery status for this consignment
   const checkDeliveryStatus = useCallback(async () => {
@@ -52,85 +67,192 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
       const cleanId = (shipmentId || '').trim();
       if (!cleanId) {
         setIsDelivered(false);
+        setCanSubmitPod(false);
         setDeliveryData(null);
         setLoading(false);
         return;
       }
 
-      await ensureMobileSession();
+      let trip: any = null;
+      try {
+        const res = await fetchBackendApi(`/driver/trips/${encodeURIComponent(cleanId)}`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.success && json?.trip) {
+            trip = json.trip;
+          }
+        }
+      } catch {}
 
-      // Check if delivered in persistent database
-      const { data: trip } = await supabase
-        .from('trips')
-        .select('*, bookings(*, requirements(*), client_companies(*))')
-        .or(`id.eq.${cleanId},lr_number.eq.${cleanId},booking_id.eq.${cleanId}`)
-        .maybeSingle();
+      if (!trip) {
+        await ensureMobileSession();
+        const { data } = await supabase
+          .from('trips')
+          .select('*, bookings(*, requirements(*), client_companies(*))')
+          .or(`id.eq.${cleanId},lr_number.eq.${cleanId},booking_id.eq.${cleanId}`)
+          .maybeSingle();
+        trip = data;
+      }
 
-      const tripStatus = (trip?.trip_status || '').toUpperCase();
-      const bookingStatus = (trip?.bookings?.booking_status || '').toUpperCase();
+      if (trip?.id) {
+        setResolvedTripId(trip.id);
+        try {
+          const { data: podDoc } = await supabase
+            .from('documents')
+            .select('file_url')
+            .or(`reference_id.eq.${trip.id},reference_id.eq.${trip.booking_id || trip.id}`)
+            .in('document_type', ['POD_LR', 'SIGNED_ACKNOWLEDGEMENT', 'PROOF_OF_DELIVERY'])
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          setPodDocUrl(podDoc?.file_url || trip?.pod_file_url || null);
+        } catch {}
+      }
+
+      const tripStatus = String(trip?.tripStatus || trip?.trip_status || '').toUpperCase();
+      const bookingStatus = String(trip?.bookings?.booking_status || '').toUpperCase();
+      const readyForPod =
+        tripStatus === 'UNLOADING_COMPLETED' ||
+        tripStatus === 'DELIVERED' ||
+        tripStatus === 'COMPLETED' ||
+        bookingStatus === 'DELIVERED';
+      setCanSubmitPod(readyForPod);
 
       // Consignment is delivered only when confirmed in backend records
       if (tripStatus === 'DELIVERED' || tripStatus === 'COMPLETED' || bookingStatus === 'DELIVERED') {
         const destCity =
+          trip?.destination ||
           trip?.destination_city ||
           trip?.bookings?.requirements?.destination_city ||
           'DELIVERY HUB';
         const receiver =
+          trip?.dropContactName ||
           trip?.bookings?.requirements?.drop_contact_name ||
+          trip?.clientName ||
           trip?.bookings?.client_companies?.company_name ||
           'Authorized Consignee';
         const address =
+          trip?.destinationAddress ||
           trip?.destination_address ||
           trip?.bookings?.requirements?.destination_address ||
           'Consignee Designated Hub';
+        const completedAt = trip?.completedAt || trip?.completed_at;
 
         setIsDelivered(true);
+        if (!clientReceiverName && receiver) setClientReceiverName(receiver);
         setDeliveryData({
-          deliveredAt: trip?.completed_at
-            ? new Date(trip.completed_at).toLocaleDateString('en-GB', {
+          deliveredAt: completedAt
+            ? new Date(completedAt).toLocaleDateString('en-GB', {
                 day: 'numeric',
                 month: 'short',
                 year: 'numeric',
-              }) + ' at ' + new Date(trip.completed_at).toLocaleTimeString('en-IN', {
+              }) + ' at ' + new Date(completedAt).toLocaleTimeString('en-IN', {
                 hour: '2-digit',
                 minute: '2-digit',
               })
             : 'Verified Upon Delivery',
           receiverName: receiver,
-          signeeName: trip?.bookings?.requirements?.drop_contact_name
-            ? `${trip.bookings.requirements.drop_contact_name} (Consignee In-Charge)`
+          signeeName: receiver
+            ? `${receiver} (Consignee In-Charge)`
             : 'Receiving Officer (POD on Record)',
           deliveryAddress: address,
           condition: 'Sound / Seal Intact',
           packages: '100% Cleared (Zero Shortage)',
-          stampConsignee: `${destCity.toUpperCase()} LOGISTICS RECEIVING DEPOT`,
+          stampConsignee: `${String(destCity).split(',')[0].toUpperCase()} LOGISTICS RECEIVING DEPOT`,
         });
       } else {
-        // Pending delivery
         setIsDelivered(false);
         setDeliveryData(null);
       }
     } catch {
       setIsDelivered(false);
+      setCanSubmitPod(false);
       setDeliveryData(null);
     } finally {
       setLoading(false);
     }
   }, [shipmentId]);
 
+  const handleSubmitClientPod = async () => {
+    const targetId = resolvedTripId || shipmentId;
+    if (!targetId) return;
+    if (!clientPodFile && !clientReceiverName.trim()) {
+      Alert.alert(
+        'POD Document Required',
+        'Please upload your signed POD using Camera, Image Gallery, or File Browser.'
+      );
+      return;
+    }
+    setSubmittingPod(true);
+    try {
+      let uploadedPodUrl: string | undefined;
+      if (clientPodFile) {
+        const safeRef = String(targetId).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const safeName = (clientPodFile.fileName || 'client_pod.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
+        const upRes = await uploadDocumentToStorage({
+          uri: clientPodFile.uri,
+          blob: clientPodFile.blob,
+          fileName: clientPodFile.fileName,
+          fileSize: clientPodFile.fileSize,
+          mimeType: clientPodFile.mimeType,
+          storagePath: `trips/${safeRef}/client_pod_${Date.now()}_${safeName}`,
+        });
+        if (!upRes.success || !upRes.fileUrl) {
+          throw new Error(upRes.error || 'Failed to upload POD file to storage.');
+        }
+        uploadedPodUrl = upRes.fileUrl;
+      }
+
+      const resp = await fetchBackendApi(`/trips/${encodeURIComponent(targetId)}/pod`, {
+        method: 'POST',
+        body: JSON.stringify({
+          receiverName: clientReceiverName.trim() || 'Client Consignee',
+          consigneeNotes: clientPodRemarks.trim() || 'Confirmed by Client Consignee via Mobile App',
+          podFileUrl: uploadedPodUrl,
+          submittedByRole: 'CLIENT',
+          consigneeStampVerified: true,
+        }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok && !json?.success) {
+        Alert.alert('Submission Failed', json?.error || json?.message || 'Unable to submit POD.');
+        return;
+      }
+      setClientPodSubmitted(true);
+      setClientPodFile(null);
+      Alert.alert('POD Submitted', 'Your Proof of Delivery document has been uploaded and recorded.');
+      await checkDeliveryStatus();
+    } catch (e: any) {
+      Alert.alert('Submission Error', e?.message || 'Unable to submit POD.');
+    } finally {
+      setSubmittingPod(false);
+    }
+  };
+
   useEffect(() => {
     checkDeliveryStatus();
   }, [checkDeliveryStatus]);
 
-  const handleDownload = () => {
-    setDownloading(true);
-    setTimeout(() => {
-      setDownloading(false);
+  const handleDownload = async () => {
+    if (!podDocUrl || podDocUrl.includes('trucks-storage.s3.ap-south-1.amazonaws.com')) {
       Alert.alert(
-        'Download Complete',
-        'The digitally signed e-POD has been saved to your downloads folder.'
+        'POD File Pending',
+        'No uploaded POD file is available in storage yet. Please upload or wait for the driver/consignee POD copy.'
       );
-    }, 1200);
+      return;
+    }
+    setDownloading(true);
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.document) {
+        window.open(podDocUrl, '_blank', 'noopener,noreferrer');
+      } else {
+        await Linking.openURL(podDocUrl);
+      }
+    } catch {
+      Alert.alert('Download Error', 'Unable to open the signed POD file.');
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (
@@ -302,6 +424,103 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
           </View>
         )}
 
+        {/* Client POD Submission Section (when unloading completed or delivered) */}
+        {canSubmitPod && !loading && (
+          <View
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderRadius: 16,
+              padding: 16,
+              marginTop: 14,
+              borderWidth: 1,
+              borderColor: clientPodSubmitted ? '#A7F3D0' : '#E2E8F0',
+            }}
+          >
+            <Text style={{ fontSize: 15, fontWeight: '800', color: '#0B1730', marginBottom: 4 }}>
+              {clientPodSubmitted ? 'Client POD Submitted ✓' : 'Submit Client POD Acknowledgement'}
+            </Text>
+            <Text style={{ fontSize: 12.5, color: '#64748B', marginBottom: 12 }}>
+              Confirm consignee receipt and optionally attach your signed POD copy.
+            </Text>
+
+            <TextInput
+              value={clientReceiverName}
+              onChangeText={setClientReceiverName}
+              placeholder="Receiver / Consignee Name"
+              placeholderTextColor="#94A3B8"
+              style={{
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                fontSize: 13.5,
+                color: '#0F172A',
+                marginBottom: 10,
+              }}
+            />
+
+            <TextInput
+              value={clientPodRemarks}
+              onChangeText={setClientPodRemarks}
+              placeholder="Delivery remarks (e.g. Received in good condition)"
+              placeholderTextColor="#94A3B8"
+              style={{
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                fontSize: 13.5,
+                color: '#0F172A',
+                marginBottom: 10,
+              }}
+            />
+
+            <TouchableOpacity
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                paddingVertical: 14,
+                paddingHorizontal: 14,
+                borderRadius: 10,
+                borderWidth: 1.5,
+                borderStyle: 'dashed',
+                borderColor: clientPodFile ? '#169B75' : '#F15A24',
+                backgroundColor: clientPodFile ? '#F0FDF4' : '#FFF7ED',
+                marginBottom: 12,
+              }}
+              onPress={() => setShowPodPicker(true)}
+            >
+              <Upload size={18} color={clientPodFile ? '#169B75' : '#F15A24'} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }} numberOfLines={1}>
+                  {clientPodFile ? clientPodFile.fileName : 'Upload Signed POD (Camera / Image / File)'}
+                </Text>
+                <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+                  {clientPodFile
+                    ? `${clientPodFile.fileSize} • Tap to change file`
+                    : 'Take photo, choose image from gallery, or browse PDF/file'}
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.downloadBtn, { backgroundColor: '#F15A24', opacity: submittingPod ? 0.7 : 1 }]}
+              disabled={submittingPod}
+              onPress={handleSubmitClientPod}
+              activeOpacity={0.88}
+            >
+              <FileCheck2 size={18} color="#FFFFFF" />
+              <Text style={styles.downloadBtnText}>
+                {submittingPod ? 'Submitting Client POD...' : 'Submit Client POD'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Discrepancy Reporting Link */}
         {onContactSupport && (
           <TouchableOpacity
@@ -318,6 +537,17 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      <DocumentPickerModal
+        visible={showPodPicker}
+        documentTitle="Signed Proof of Delivery (POD)"
+        docType="POD_LR"
+        onClose={() => setShowPodPicker(false)}
+        onFilePicked={(file) => {
+          setClientPodFile(file);
+          setShowPodPicker(false);
+        }}
+      />
     </SafeAreaView>
   );
 };

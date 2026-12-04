@@ -13,6 +13,7 @@ import {
   AppState,
   AppStateStatus,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Truck,
   MapPin,
@@ -37,10 +38,11 @@ import {
 import { BrandLogoHeader } from '../../../components/BrandLogoHeader';
 import { driverService } from '../../../services/driverService';
 import { authService } from '../../../services/authService';
-import { showSystemPushNotification } from '../../../services/notificationService';
+import { showSystemPushNotification, mobileNotificationService } from '../../../services/notificationService';
 import { DriverTripItem } from '../../../types';
 import { supabase } from '../../../supabase';
 import { formatDisplayId } from '../../../utils/idGenerator';
+import { getTripStageLabel } from '../../../constants/tripStages';
 
 interface DriverDashboardScreenProps {
   initialMobile: string;
@@ -85,12 +87,32 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
   const [vehicleModalVisible, setVehicleModalVisible] = useState(false);
   const [sunlightMode, setSunlightMode] = useState(false);
 
+  const cacheKey = `@necl_driver_profile_cache_${driverId || initialMobile || 'default'}`;
+
   const loadData = useCallback(async () => {
     try {
+      // Load cached profile immediately to prevent initial status/name flicker
+      if (!driverProfile) {
+        try {
+          const cachedRaw = await AsyncStorage.getItem(cacheKey);
+          if (cachedRaw) {
+            const parsed = JSON.parse(cachedRaw);
+            if (parsed) setDriverProfile(parsed);
+          }
+        } catch {}
+      }
+
       const profile = await driverService.getDriverProfile(driverId, initialMobile);
       const effectiveId = profile?.id || driverId || '';
       const tripList = effectiveId ? await driverService.getDriverTrips(effectiveId, initialMobile) : [];
-      setDriverProfile(profile);
+      if (profile) {
+        setDriverProfile(profile);
+        AsyncStorage.setItem(cacheKey, JSON.stringify(profile)).catch(() => {});
+        if (profile.id && profile.id.includes('-') && !syncedPushIdRef.current.has(profile.id)) {
+          syncedPushIdRef.current.add(profile.id);
+          mobileNotificationService.initializeLoginNotifications({ userId: profile.id, role: 'DRIVER' }).catch(() => {});
+        }
+      }
       setTrips(tripList);
     } catch {
       // Fallback
@@ -98,9 +120,10 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
       setLoading(false);
       setRefreshing(false);
     }
-  }, [driverId, initialMobile]);
+  }, [driverId, initialMobile, cacheKey]);
 
   const notifiedTripIdsRef = useRef<Set<string>>(new Set());
+  const syncedPushIdRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     loadData();
@@ -109,6 +132,7 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
     const liveDriverId = driverProfile?.id || driverId;
     const channelName = `driver_dashboard_live_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     let channel: any = null;
+    let broadcastChannel: any = null;
     try {
       channel = supabase
         .channel(channelName)
@@ -131,6 +155,13 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
           loadData();
         })
         .subscribe();
+
+      broadcastChannel = supabase
+        .channel('trips-live-updates')
+        .on('broadcast', { event: 'TRIP_UPDATED' }, () => {
+          loadData();
+        })
+        .subscribe();
     } catch {
       // Non-blocking realtime subscription fallback
     }
@@ -147,6 +178,7 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
 
     return () => {
       if (channel) supabase.removeChannel(channel);
+      if (broadcastChannel) supabase.removeChannel(broadcastChannel);
       clearInterval(pollTimer);
       appStateSub?.remove?.();
     };
@@ -158,42 +190,58 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
   };
 
   const activeTrip = useMemo(() => {
-    return trips.find(
-      (t) => t.tripStatus === 'IN_TRANSIT' || t.tripStatus === 'AT_LOADING' || t.tripStatus === 'AT_UNLOADING' || t.tripStatus === 'LORRY_ASSIGNED'
-    );
+    return trips.find((t) => {
+      const s = String(t.tripStatus || '').toUpperCase();
+      return s !== 'COMPLETED' && s !== 'CANCELLED' && s !== 'DRIVER_REJECTED' && s !== 'REJECTED';
+    });
   }, [trips]);
 
   const completedTripsCount = useMemo(() => trips.filter((t) => t.tripStatus === 'COMPLETED').length, [trips]);
-  const assignedLoadsCount = useMemo(() => trips.filter((t) => t.tripStatus === 'LORRY_ASSIGNED').length, [trips]);
+  const assignedLoadsCount = useMemo(
+    () =>
+      trips.filter((t) => {
+        const s = String(t.tripStatus || '').toUpperCase();
+        return s !== 'COMPLETED' && s !== 'CANCELLED' && s !== 'DRIVER_REJECTED' && s !== 'REJECTED';
+      }).length,
+    [trips]
+  );
   const isApproved = driverProfile?.status === 'APPROVED' || driverProfile?.verificationStatus === 'APPROVED';
 
   const getActionForTrip = (trip: DriverTripItem) => {
-    if (trip.tripStatus === 'LORRY_ASSIGNED' || trip.tripStatus === 'AT_LOADING') {
-      return {
-        label: 'Confirm Pickup & Dispatch',
-        action: () => onNavigatePickupConfirm(trip.id),
-      };
-    }
-    if (trip.tripStatus === 'IN_TRANSIT') {
-      return {
-        label: 'View Live Route & Milestones',
-        action: () => onNavigateTripProgress(trip.id),
-      };
-    }
-    if (trip.tripStatus === 'AT_UNLOADING' || trip.tripStatus === 'DELIVERED') {
+    const s = String(trip.tripStatus || '').toUpperCase();
+    if (s === 'DELIVERED') {
       return {
         label: 'Upload POD & Complete Trip',
         action: () => onNavigatePodUpload(trip.id),
       };
     }
+    if (s === 'UNLOADING_COMPLETED') {
+      return {
+        label: 'Confirm Unloading & Delivery',
+        action: () => onNavigateDeliveryConfirm(trip.id),
+      };
+    }
+    if (s === 'LORRY_ASSIGNED') {
+      return {
+        label: 'Start Trip & Update Transit',
+        action: () => onNavigateTripProgress(trip.id),
+      };
+    }
     return {
-      label: 'View Trip Details',
-      action: () => onNavigateTripDetails(trip.id),
+      label: 'Update Transit Stage',
+      action: () => onNavigateTripProgress(trip.id),
     };
   };
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      {loading && !driverProfile ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: '#F8FAFC' }}>
+          <ActivityIndicator size="large" color="#F05A22" />
+          <Text style={{ fontSize: 13, fontWeight: '600', color: '#64748B' }}>Loading driver profile...</Text>
+        </View>
+      ) : (
+      <>
       {/* Clean Top Header Bar */}
       <View style={styles.topBar}>
         <View style={styles.headerLeftCol}>
@@ -314,7 +362,7 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
               <View style={styles.pulseLiveIndicator}>
                 <View style={styles.pulsingDot} />
                 <Text style={[styles.liveIndicatorText, sunlightMode && { color: '#B45309' }]}>
-                  {activeTrip.tripStatus === 'IN_TRANSIT' ? 'LIVE IN TRANSIT' : 'CURRENT ASSIGNED LOAD'}
+                  {getTripStageLabel(activeTrip.tripStatus).toUpperCase()}
                 </Text>
               </View>
               <Text style={[styles.tripIdText, sunlightMode && { color: '#475569' }]}>
@@ -694,6 +742,8 @@ export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
           </View>
         </TouchableOpacity>
       </Modal>
+      </>
+      )}
     </SafeAreaView>
   );
 };

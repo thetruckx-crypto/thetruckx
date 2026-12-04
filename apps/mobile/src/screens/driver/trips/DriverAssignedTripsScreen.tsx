@@ -77,8 +77,13 @@ export const DriverAssignedTripsScreen: React.FC<DriverAssignedTripsScreenProps>
         () => loadTrips()
       )
       .subscribe();
+    const broadcastChannel = supabase
+      .channel('trips-live-updates')
+      .on('broadcast', { event: 'TRIP_UPDATED' }, () => loadTrips())
+      .subscribe();
     return () => {
       supabase.removeChannel(channel);
+      supabase.removeChannel(broadcastChannel);
     };
   }, [loadTrips, resolvedDriverId, driverId]);
 

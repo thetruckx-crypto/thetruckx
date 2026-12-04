@@ -52,24 +52,17 @@ export const DriverDocumentUploadScreen: React.FC<DriverDocumentUploadScreenProp
       title: 'Aadhaar Card (Front & Back)',
       status: 'PENDING',
     },
-    {
-      id: 'doc-4',
-      docType: 'MEDICAL_FITNESS',
-      title: 'Medical Fitness Certificate (Form 1A)',
-      status: 'PENDING',
-    },
-    {
-      id: 'doc-5',
-      docType: 'POLICE_VERIFICATION',
-      title: 'Police Clearance / Background Verification',
-      status: 'PENDING',
-    },
   ]);
 
   useEffect(() => {
     driverService.getDraftForm().then((draft) => {
       if (draft && draft.documents && draft.documents.length > 0) {
-        setDocuments(draft.documents);
+        const filtered = draft.documents.filter(
+          (d) => d.docType === 'DRIVING_LICENCE' || d.docType === 'AADHAR_CARD'
+        );
+        if (filtered.length > 0) {
+          setDocuments(filtered);
+        }
       }
     });
   }, []);

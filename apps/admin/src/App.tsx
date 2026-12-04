@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import {
   BrowserRouter,
   Routes,
@@ -20,6 +20,11 @@ import { GlobalSearchModal } from './components/common/GlobalSearchModal';
 import { NotificationsDrawer } from './components/common/NotificationsDrawer';
 import { getVehicles } from './services/vehicleService';
 import { getPreTripClearanceActionCount } from './utils/preTripClearance';
+import {
+  playAdminNotificationSound,
+  isAdminSoundEnabled,
+  setAdminSoundEnabled,
+} from './utils/notificationSound';
 
 // Lazy-loaded route modules for fast initial page load and optimized chunking
 const ClientDirectory = React.lazy(() => import('./components/clients/ClientDirectory').then(m => ({ default: m.ClientDirectory })));
@@ -93,6 +98,8 @@ import {
   FileText,
   TrendingUp,
   DollarSign,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { supabase, ensureAdminSession } from './utils/supabase';
 
@@ -551,6 +558,9 @@ function AdminShell() {
     }
   });
   const [isSmallScreen, setIsSmallScreen] = useState(window.innerWidth < 1024);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isAdminSoundEnabled());
+  const prevPendingTotalRef = useRef<number | null>(null);
+  const prevChatCountRef = useRef<number | null>(null);
 
   const toggleDesktopSidebar = () => {
     setDesktopCollapsed(prev => {
@@ -712,6 +722,15 @@ function AdminShell() {
         (counts.vendors || 0) +
         (counts.clients || 0) +
         (counts.exceptions || 0);
+
+      if (
+        prevPendingTotalRef.current !== null &&
+        (totalPending > prevPendingTotalRef.current || (chatCount || 0) > (prevChatCountRef.current || 0))
+      ) {
+        playAdminNotificationSound();
+      }
+      prevPendingTotalRef.current = totalPending;
+      prevChatCountRef.current = chatCount || 0;
 
       if (totalPending === 0) {
         setUnreadNotifCount(0);
@@ -1114,19 +1133,14 @@ function AdminShell() {
           {/* ══════════════════════════════════════════════════════════════════════════
               5. REPORTS & SYSTEM (Analytics + Access)
              ══════════════════════════════════════════════════════════════════════════ */}
-          {(hasPermission('reports', 'view') || adminProfile?.role === 'SUPER_ADMIN') && (
+          {adminProfile?.role === 'SUPER_ADMIN' && (
             <div className="nav-section-group">
               {renderSectionHeader('reports', 'REPORTS & SYSTEM', '5')}
               {(!collapsedSections.reports || (desktopCollapsed && !isSmallScreen)) && (
                 <>
-                  {hasPermission('reports', 'view') &&
-                    renderNavItem('reports', '/admin/reports', 'Reports & Analytics', BarChart3)}
-                  {adminProfile?.role === 'SUPER_ADMIN' && (
-                    <>
-                      {renderNavItem('superadmin/users', '/admin/superadmin/users', 'Users & Roles', Users)}
-                      {renderNavItem('settings', '/admin/settings', 'System Settings', Settings)}
-                    </>
-                  )}
+                  {renderNavItem('reports', '/admin/reports', 'Reports & Analytics', BarChart3)}
+                  {renderNavItem('superadmin/users', '/admin/superadmin/users', 'Users & Roles', Users)}
+                  {renderNavItem('settings', '/admin/settings', 'System Settings', Settings)}
                 </>
               )}
             </div>
@@ -1174,6 +1188,22 @@ function AdminShell() {
           </div>
 
           <div className="topbar-right">
+            <button
+              className="topbar-icon-btn"
+              title={soundEnabled ? 'Notification Sound On (Click to Mute)' : 'Notification Sound Muted (Click to Enable)'}
+              aria-label={soundEnabled ? 'Mute notification sound' : 'Enable notification sound'}
+              onClick={() => {
+                const next = !soundEnabled;
+                setSoundEnabled(next);
+                setAdminSoundEnabled(next);
+                if (next) {
+                  playAdminNotificationSound(true);
+                }
+              }}
+            >
+              {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} style={{ color: '#94A3B8' }} />}
+            </button>
+
             <button className="topbar-icon-btn" title="Notifications" onClick={() => setIsNotifOpen(true)}>
               <Bell size={19} />
               {unreadNotifCount > 0 && (

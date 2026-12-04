@@ -26,6 +26,7 @@ import {
   UserCheck,
   Copy,
 } from 'lucide-react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthSessionData, authService } from '../../../services/authService';
 import { driverService } from '../../../services/driverService';
 import { vendorService } from '../../../services/vendorService';
@@ -56,22 +57,23 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onNavigateToTerms,
   onLogoutConfirm,
 }) => {
+  const isGenericName = (val?: string) => {
+    const s = String(val || '').trim().toUpperCase();
+    return !s || s === 'REGISTRATION IN PROGRESS' || s === 'DRIVER USER' || s === 'CLIENT USER' || s === 'VENDOR USER' || s === 'USER ACCOUNT' || s === 'DRIVER ACCOUNT';
+  };
+
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [profileName, setProfileName] = useState(
-    session?.fullName && session.fullName !== 'Registration in progress'
-      ? session.fullName
-      : session?.role === 'DRIVER'
-        ? 'Driver Account'
-        : 'User Account'
+    !isGenericName(session?.fullName) ? String(session?.fullName) : ''
   );
   const [profileOrg, setProfileOrg] = useState(
-    session?.companyName || (session?.role === 'DRIVER' ? 'Independent Driver' : 'THE TRUCKX')
+    session?.companyName || (session?.role === 'DRIVER' ? '' : 'THE TRUCKX')
   );
   const [driverCodeOverride, setDriverCodeOverride] = useState<string | null>(null);
   const [vendorCodeOverride, setVendorCodeOverride] = useState<string | null>(null);
   const [accountCodeOverride, setAccountCodeOverride] = useState<string | null>(null);
   const [verificationStatus, setVerificationStatus] = useState<string>(
-    (session as any)?.verificationStatus || (session?.role === 'DRIVER' ? 'PENDING' : 'APPROVED')
+    (session as any)?.verificationStatus || (session as any)?.accountStatus || (session?.role === 'DRIVER' ? 'PENDING' : 'APPROVED')
   );
   const [photoUrl, setPhotoUrl] = useState(session?.profilePhotoUrl || '');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -83,24 +85,37 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   };
 
   useEffect(() => {
-    if (session?.fullName && session.fullName !== 'Registration in progress') {
-      setProfileName(session.fullName);
+    if (!isGenericName(session?.fullName)) {
+      setProfileName(String(session?.fullName));
     }
     if (session?.companyName) setProfileOrg(session.companyName);
     if (session?.profilePhotoUrl) setPhotoUrl(session.profilePhotoUrl);
-    if ((session as any)?.verificationStatus) {
-      setVerificationStatus((session as any).verificationStatus);
+    if ((session as any)?.verificationStatus || (session as any)?.accountStatus) {
+      setVerificationStatus((session as any).verificationStatus || (session as any).accountStatus);
     }
 
     (async () => {
       try {
         if (session?.role === 'DRIVER') {
+          const cacheKey = `@necl_driver_profile_cache_${session?.driverId || session?.userId || session?.mobile || 'default'}`;
+          try {
+            const cachedRaw = await AsyncStorage.getItem(cacheKey);
+            if (cachedRaw) {
+              const c = JSON.parse(cachedRaw);
+              if (c?.fullName && !isGenericName(c.fullName)) setProfileName(c.fullName);
+              if (c?.vendorName) setProfileOrg(c.vendorName);
+              if (c?.driverCode) setDriverCodeOverride(c.driverCode);
+              if (c?.accountId) setAccountCodeOverride(c.accountId);
+              if (c?.status) setVerificationStatus(String(c.status).toUpperCase());
+            }
+          } catch {}
+
           const drvProfile = await driverService.getDriverProfile(
             session?.driverId || session?.userId,
             session?.mobile
           );
           if (drvProfile) {
-            if (drvProfile.fullName && drvProfile.fullName !== 'Registration in progress') {
+            if (drvProfile.fullName && !isGenericName(drvProfile.fullName)) {
               setProfileName(drvProfile.fullName);
             }
             if (drvProfile.vendorName) {
@@ -115,6 +130,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             if (drvProfile.status) {
               setVerificationStatus(String(drvProfile.status).toUpperCase());
             }
+            AsyncStorage.setItem(cacheKey, JSON.stringify(drvProfile)).catch(() => {});
             return;
           }
         }
@@ -161,9 +177,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   }, [session]);
 
   const role = session?.role || 'CLIENT';
-  const fullName = profileName;
+  const fullName = profileName || (role === 'DRIVER' ? 'Driver' : 'User');
   const mobile = session?.mobile ? `+91 ${session.mobile}` : '—';
-  const companyName = profileOrg;
+  const companyName = profileOrg || (role === 'DRIVER' ? 'Independent Driver' : 'THE TRUCKX');
 
   // Account ID and Role-specific ID in canonical TRUCKX format
   const accountId =

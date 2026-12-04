@@ -150,7 +150,7 @@ export const DriverTripDetailsScreen: React.FC<DriverTripDetailsScreenProps> = (
           </View>
         ) : !trip ? (
           <View style={styles.emptyWrap}>
-            <Text style={{ color: '#FFFFFF' }}>Trip not found.</Text>
+            <Text style={{ color: '#334155', fontSize: 15, fontWeight: '600' }}>Trip not found.</Text>
           </View>
         ) : (
           <>

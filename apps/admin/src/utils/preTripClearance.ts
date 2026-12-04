@@ -44,7 +44,7 @@ export interface EvaluatedPreTripItem {
   needsAction: boolean;
 }
 
-const MANDATORY_CATEGORY_DEFINITIONS: Array<{
+const PRE_TRIP_MANDATORY_DEFINITIONS: Array<{
   key: MandatoryDocCategoryResult['key'];
   label: string;
   matchTypes: string[];
@@ -69,15 +69,22 @@ const MANDATORY_CATEGORY_DEFINITIONS: Array<{
     label: 'Driver Commercial DL',
     matchTypes: ['DL', 'DRIVING_LICENCE', 'DRIVER_DL', 'LICENSE', 'LICENCE'],
   },
+];
+
+const LOADING_TRANSIT_DEFINITIONS: Array<{
+  key: MandatoryDocCategoryResult['key'];
+  label: string;
+  matchTypes: string[];
+}> = [
   {
     key: 'EWAY_BILL',
     label: 'E-Waybill / Transit Permit',
-    matchTypes: ['EWAY_BILL', 'E_WAY_BILL', 'EWAYBILL', 'TRANSIT_PERMIT'],
+    matchTypes: ['EWAY_BILL', 'E_WAY_BILL', 'EWAYBILL', 'TRANSIT_PERMIT', 'WAYBILL'],
   },
   {
     key: 'DIGITAL_LR',
     label: 'Digital LR / Cargo Invoice',
-    matchTypes: ['DIGITAL_LR', 'LR', 'LORRY_RECEIPT', 'CARGO_INVOICE', 'INVOICE', 'WAYBILL'],
+    matchTypes: ['DIGITAL_LR', 'LR', 'LORRY_RECEIPT', 'CARGO_INVOICE', 'INVOICE', 'CLIENT_INVOICE'],
   },
 ];
 
@@ -132,7 +139,23 @@ export function evaluateTripClearance(params: {
     blockingReasons.push('Driver DL expired');
   }
 
-  const mandatoryDocs: MandatoryDocCategoryResult[] = MANDATORY_CATEGORY_DEFINITIONS.map((def) => {
+  const isLoadingOrLater = [
+    'LOADING_STARTED',
+    'LOADING_COMPLETED',
+    'TRIP_STARTED',
+    'IN_TRANSIT',
+    'REACHED_DESTINATION',
+    'AT_UNLOADING',
+    'UNLOADING_STARTED',
+    'UNLOADING_COMPLETED',
+    'COMPLETED',
+  ].includes(tripStatus);
+
+  const activeDefinitions = isLoadingOrLater
+    ? [...PRE_TRIP_MANDATORY_DEFINITIONS, ...LOADING_TRANSIT_DEFINITIONS]
+    : PRE_TRIP_MANDATORY_DEFINITIONS;
+
+  const mandatoryDocs: MandatoryDocCategoryResult[] = activeDefinitions.map((def) => {
     const matched = relevantDocs
       .filter((d) => {
         const dt = String(d.document_type || '').toUpperCase();
@@ -182,7 +205,7 @@ export function evaluateTripClearance(params: {
   if (expiredCount > 0) blockingReasons.push(`${expiredCount} expired mandatory document(s)`);
 
   const allDocsApproved =
-    approvedCount === MANDATORY_CATEGORY_DEFINITIONS.length &&
+    approvedCount === activeDefinitions.length &&
     pendingCount === 0 &&
     rejectedCount === 0 &&
     expiredCount === 0;
@@ -193,7 +216,7 @@ export function evaluateTripClearance(params: {
     Boolean(trip.vehicle_id && vehicleReg) &&
     Boolean(trip.driver_id && driverName);
 
-  const completion = Math.round((approvedCount / MANDATORY_CATEGORY_DEFINITIONS.length) * 100);
+  const completion = Math.round((approvedCount / activeDefinitions.length) * 100);
 
   let status: ClearanceStatus;
   if (allDocsApproved && hasValidAssignments && blockingReasons.length === 0) {

@@ -38,7 +38,7 @@ export interface VendorStepValidationResult {
   completedCount: number;
 }
 
-import { getBackendApiUrl, getAuthHeaders } from '../utils/apiConfig';
+import { getBackendApiUrl, getAuthHeaders, fetchBackendApi } from '../utils/apiConfig';
 
 function getCandidateBackendUrls(): string[] {
   const primary = getBackendApiUrl().replace(/\/+$/, '');
@@ -3469,6 +3469,13 @@ export const vendorService = {
         targetTripId = newTrip.id;
       }
 
+      // Sync vehicle's assigned_driver_id so Driver Home updates immediately
+      if (input.driverId && input.vehicleId && input.driverId.includes('-') && input.vehicleId.includes('-')) {
+        try {
+          await supabase.from('vehicles').update({ assigned_driver_id: input.driverId }).eq('id', input.vehicleId);
+        } catch {}
+      }
+
       // Record pending admin verification in auth_audit_log
       try {
         await supabase.from('auth_audit_log').insert([
@@ -3502,28 +3509,33 @@ export const vendorService = {
         const destCity = reqInfo?.destination_address ? String(reqInfo.destination_address).split(',')[0].trim() : '';
         const routeLabel = originCity && destCity ? `${originCity} → ${destCity}` : '';
         const headers = await getAuthHeaders();
-        await fetch(`${getBackendApiUrl()}/notifications/send-push`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            userId: input.driverId,
-            role: 'DRIVER',
-            title: 'New Trip Assigned!',
-            body: `You have been assigned a new trip${routeLabel ? ` (${routeLabel})` : ''}${vehReg ? ` • Vehicle ${vehReg}` : ''}. Open Trip Management to view details.`,
-            notificationType: 'TRIP_ASSIGNED',
-            category: 'trips',
-            entityType: 'TRIP',
-            entityId: targetTripId,
-            deepLink: 'DRIVER_TRIP_DETAILS',
-            eventKey: `trip-assigned-${targetTripId}-${input.driverId}`,
-            data: {
-              tripId: targetTripId,
-              bookingId: resolvedBookingId,
-              vehicleId: input.vehicleId,
-              driverId: input.driverId,
-            },
-          }),
-        });
+        for (const baseUrl of getCandidateBackendUrls()) {
+          try {
+            const pushRes = await fetch(`${baseUrl}/notifications/send-push`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                userId: input.driverId,
+                role: 'DRIVER',
+                title: 'New Trip Assigned!',
+                body: `You have been assigned a new trip${routeLabel ? ` (${routeLabel})` : ''}${vehReg ? ` • Vehicle ${vehReg}` : ''}. Open Trip Management to view details.`,
+                notificationType: 'TRIP_ASSIGNED',
+                category: 'trips',
+                entityType: 'TRIP',
+                entityId: targetTripId,
+                deepLink: 'DRIVER_TRIP_DETAILS',
+                eventKey: `trip-assigned-${targetTripId}-${input.driverId}`,
+                data: {
+                  tripId: targetTripId,
+                  bookingId: resolvedBookingId,
+                  vehicleId: input.vehicleId,
+                  driverId: input.driverId,
+                },
+              }),
+            });
+            if (pushRes.ok || pushRes.status === 401 || pushRes.status === 403) break;
+          } catch {}
+        }
       } catch {
         // Non-blocking notification dispatch
       }
@@ -3772,24 +3784,27 @@ export const vendorService = {
     actor?: { userId?: string; userName?: string; notes?: string }
   ): Promise<boolean> {
     try {
-      try {
-        const headers = await getAuthHeaders();
-        const res = await fetch(`${getBackendApiUrl()}/trips/${tripId}/milestone`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            newStatus: nextStatus,
-            notes: actor?.notes,
-            updatedBy: actor?.userId,
-            updatedByRole: 'VENDOR',
-            updatedByName: actor?.userName,
-          }),
-        });
-        const json = await res.json();
-        if (res.ok && json.success) {
-          return true;
-        }
-      } catch {}
+      const headers = await getAuthHeaders();
+      for (const baseUrl of getCandidateBackendUrls()) {
+        try {
+          const res = await fetch(`${baseUrl}/trips/${tripId}/milestone`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              newStatus: nextStatus,
+              notes: actor?.notes,
+              updatedBy: actor?.userId,
+              updatedByRole: 'VENDOR',
+              updatedByName: actor?.userName,
+            }),
+          });
+          const json = await res.json();
+          if (res.ok && json.success) {
+            return true;
+          }
+          if (res.status === 401 || res.status === 403) break;
+        } catch {}
+      }
 
       const now = new Date().toISOString();
       const updatePayload: any = { trip_status: nextStatus };
@@ -3851,6 +3866,52 @@ export const vendorService = {
           .update({ booking_status: 'COMPLETED', payment_status: 'PAID' })
           .eq('id', bookingId);
       }
+
+      // Fire-and-forget FCM milestone push for Driver & Client
+      try {
+        const { data: tRow } = await supabase
+          .from('trips')
+          .select('id, driver_id, bookings(client_id)')
+          .eq('id', tripId)
+          .maybeSingle();
+        const apiUrl = getBackendApiUrl();
+        const stageText = nextStatus.replace(/_/g, ' ');
+        const clientId = (tRow as any)?.bookings?.client_id;
+        if (clientId) {
+          fetch(`${apiUrl}/notifications/send-push`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userId: clientId,
+              role: 'CLIENT',
+              title: `Trip Update: ${stageText}`,
+              body: `Your shipment Trip #${tripId.slice(0, 8)} is now ${stageText}.`,
+              notificationType: 'TRIP_MILESTONE_UPDATED',
+              category: 'shipment',
+              entityType: 'TRIP',
+              entityId: tripId,
+              deepLink: 'SHIPMENT_TRACKING',
+            }),
+          }).catch(() => {});
+        }
+        if (tRow?.driver_id) {
+          fetch(`${apiUrl}/notifications/send-push`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userId: tRow.driver_id,
+              role: 'DRIVER',
+              title: `Trip Status: ${stageText}`,
+              body: `Trip #${tripId.slice(0, 8)} status updated to ${stageText} by transporter.`,
+              notificationType: 'TRIP_MILESTONE_UPDATED',
+              category: 'shipment',
+              entityType: 'TRIP',
+              entityId: tripId,
+              deepLink: 'DRIVER_TRIP_DETAILS',
+            }),
+          }).catch(() => {});
+        }
+      } catch {}
 
       return true;
     } catch {
@@ -3985,10 +4046,8 @@ export const vendorService = {
     message?: string;
   }> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/payouts/transporter/generate`, {
+      const resp = await fetchBackendApi('/payouts/transporter/generate', {
         method: 'POST',
-        headers: await getAuthHeaders(),
         body: JSON.stringify(payload),
       });
       return await resp.json();
@@ -3999,8 +4058,7 @@ export const vendorService = {
 
   async getPayoutSlip(payoutId: string): Promise<TransporterPayout | null> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/payouts/transporter/${encodeURIComponent(payoutId)}`);
+      const resp = await fetchBackendApi(`/payouts/transporter/${encodeURIComponent(payoutId)}`);
       const data = await resp.json();
       return data?.payout || null;
     } catch {
@@ -4019,10 +4077,8 @@ export const vendorService = {
     message?: string;
   }> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/payouts/transporter/${encodeURIComponent(payoutId)}/record-disbursal`, {
+      const resp = await fetchBackendApi(`/payouts/transporter/${encodeURIComponent(payoutId)}/record-disbursal`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       return await resp.json();

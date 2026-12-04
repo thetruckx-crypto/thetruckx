@@ -1174,6 +1174,12 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
 
       if (insErr) throw insErr;
 
+      if (selectedDriverId && selectedVehicleId) {
+        try {
+          await supabase.from("vehicles").update({ assigned_driver_id: selectedDriverId }).eq("id", selectedVehicleId);
+        } catch {}
+      }
+
       if (insertedTrip?.id) {
         await supabase.from("auth_audit_log").insert([{
           user_id: detailBooking.client_id,
@@ -1305,6 +1311,12 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
         .from("bookings")
         .update({ booking_status: "CONFIRMED" })
         .eq("id", detailBooking.id);
+
+      if (trip.driver_id && trip.vehicle_id) {
+        try {
+          await supabase.from("vehicles").update({ assigned_driver_id: trip.driver_id }).eq("id", trip.vehicle_id);
+        } catch {}
+      }
 
       await supabase.from("auth_audit_log").insert([{
         user_id: detailBooking.client_id,
@@ -3921,10 +3933,29 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
 
                                 <div style={{ marginBottom: 12 }}>
                                   <div style={{ fontSize: 11, color: "#64748B" }}>Recorded Loading Weight</div>
-                                  <div style={{ fontSize: 22, fontWeight: 800, color: cWeight ? "#0F172A" : "#94A3B8" }}>
-                                    {cWeight ? `${cWeight.toFixed(2)} MT` : "— MT"}
+                                  <div style={{ fontSize: 20, fontWeight: 800, color: cWeight ? "#0F172A" : cDoc ? "#2563EB" : "#94A3B8" }}>
+                                    {cWeight ? `${cWeight.toFixed(2)} MT` : cDoc ? "Slip Uploaded ✓" : "— MT"}
                                   </div>
                                 </div>
+
+                                {cDoc?.fileUrl && !cDoc.fileUrl.includes("trucks-storage.s3.ap-south-1.amazonaws.com") && /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(cDoc.fileUrl) && (
+                                  <div style={{ marginBottom: 10 }}>
+                                    <img
+                                      src={cDoc.fileUrl}
+                                      alt="Client Weighbill Slip"
+                                      onClick={() => setPreviewDoc(cDoc)}
+                                      style={{
+                                        width: "100%",
+                                        maxHeight: 150,
+                                        objectFit: "contain",
+                                        borderRadius: 6,
+                                        border: "1px solid #CBD5E1",
+                                        background: "#FFFFFF",
+                                        cursor: "pointer",
+                                      }}
+                                    />
+                                  </div>
+                                )}
 
                                 {cDoc ? (
                                   <div style={{ fontSize: 11, color: "#64748B", display: "flex", flexDirection: "column", gap: 3 }}>
@@ -4016,10 +4047,29 @@ export const BookingsModule: React.FC<BookingsModuleProps> = ({
 
                                 <div style={{ marginBottom: 12 }}>
                                   <div style={{ fontSize: 11, color: "#64748B" }}>Recorded Loading Weight</div>
-                                  <div style={{ fontSize: 22, fontWeight: 800, color: dWeight ? "#0F172A" : "#94A3B8" }}>
-                                    {dWeight ? `${dWeight.toFixed(2)} MT` : "— MT"}
+                                  <div style={{ fontSize: 20, fontWeight: 800, color: dWeight ? "#0F172A" : dDoc ? "#2563EB" : "#94A3B8" }}>
+                                    {dWeight ? `${dWeight.toFixed(2)} MT` : dDoc ? "Slip Uploaded ✓" : "— MT"}
                                   </div>
                                 </div>
+
+                                {dDoc?.fileUrl && !dDoc.fileUrl.includes("trucks-storage.s3.ap-south-1.amazonaws.com") && /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(dDoc.fileUrl) && (
+                                  <div style={{ marginBottom: 10 }}>
+                                    <img
+                                      src={dDoc.fileUrl}
+                                      alt="Vendor/Driver Weighbill Slip"
+                                      onClick={() => setPreviewDoc(dDoc)}
+                                      style={{
+                                        width: "100%",
+                                        maxHeight: 150,
+                                        objectFit: "contain",
+                                        borderRadius: 6,
+                                        border: "1px solid #CBD5E1",
+                                        background: "#FFFFFF",
+                                        cursor: "pointer",
+                                      }}
+                                    />
+                                  </div>
+                                )}
 
                                 {dDoc ? (
                                   <div style={{ fontSize: 11, color: "#64748B", display: "flex", flexDirection: "column", gap: 3 }}>

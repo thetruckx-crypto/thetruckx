@@ -2,8 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform, PermissionsAndroid, Alert, NativeModules } from 'react-native';
 // Native Firebase messaging module will be safely obtained dynamically without crashing if not linked
 import { MobileRole, AppNotificationItem } from '../types';
-import { authService, getBackendApiUrl } from './authService';
-import { supabase } from '../supabase';
+import { authService } from './authService';
+import { fetchBackendApi } from '../utils/apiConfig';
 import {
   NotificationEventType,
   NotificationTemplate,
@@ -86,7 +86,7 @@ const STORAGE_KEYS = {
   PENDING_SYNC_TOKEN: '@necl_pending_sync_token',
 };
 
-const getApiBaseUrl = () => getBackendApiUrl();
+// Backend URL resolution uses fetchBackendApi() from ../utils/apiConfig
 
 export interface DeviceTokenPayload {
   pushToken: string;
@@ -197,33 +197,24 @@ class MobileNotificationService {
     // Resolve canonical UUID if userId is a phone-based fallback (e.g. ven-8019794556)
     let resolvedUserId = params.userId;
     const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (params.role === 'VENDOR' && (!resolvedUserId || !UUID_RE.test(resolvedUserId))) {
+    if (!resolvedUserId || !UUID_RE.test(resolvedUserId)) {
       try {
         const session = await authService.getCurrentSession().catch(() => null);
-        if ((session as any)?.vendorId && UUID_RE.test(String((session as any).vendorId))) {
+        if (params.role === 'VENDOR' && (session as any)?.vendorId && UUID_RE.test(String((session as any).vendorId))) {
           resolvedUserId = String((session as any).vendorId);
-        } else {
-          const cleanPhone = String(session?.mobile || resolvedUserId || '').replace(/[^0-9]/g, '').slice(-10);
-          if (cleanPhone.length === 10) {
-            const { data: vUser } = await supabase
-              .from('vendor_users')
-              .select('vendor_id')
-              .or(`mobile.eq.${cleanPhone},mobile.eq.+91${cleanPhone}`)
-              .limit(1)
-              .maybeSingle();
-            if (vUser?.vendor_id && UUID_RE.test(vUser.vendor_id)) {
-              resolvedUserId = vUser.vendor_id;
-            }
-          }
+        } else if (params.role === 'CLIENT' && (session as any)?.clientId && UUID_RE.test(String((session as any).clientId))) {
+          resolvedUserId = String((session as any).clientId);
+        } else if (params.role === 'DRIVER' && (session as any)?.driverId && UUID_RE.test(String((session as any).driverId))) {
+          resolvedUserId = String((session as any).driverId);
         }
-      } catch {}
+      } catch { }
     }
 
     // Always persist device push token immediately on the client
     this.currentToken = params.pushToken;
-    await AsyncStorage.setItem(STORAGE_KEYS.DEVICE_TOKEN, params.pushToken).catch(() => {});
+    await AsyncStorage.setItem(STORAGE_KEYS.DEVICE_TOKEN, params.pushToken).catch(() => { });
     if (resolvedUserId) {
-      await AsyncStorage.setItem(STORAGE_KEYS.LAST_REGISTERED_USER, resolvedUserId).catch(() => {});
+      await AsyncStorage.setItem(STORAGE_KEYS.LAST_REGISTERED_USER, resolvedUserId).catch(() => { });
     }
 
     try {
@@ -242,54 +233,86 @@ class MobileNotificationService {
         headers['Authorization'] = `Bearer ${session.token}`;
       }
 
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
-
-      const targetUrl = `${getApiBaseUrl()}/notifications/register-token`;
-      const res = await fetch(targetUrl, {
+      const finalRes = await fetchBackendApi('/notifications/register-token', {
         method: 'POST',
+        timeoutMs: 4000,
         headers,
         body: JSON.stringify(payload),
-        signal: controller.signal,
       });
-      clearTimeout(timer);
 
-      const data = await res.json().catch(() => ({ success: res.ok }));
+      const data = await finalRes.json().catch(() => ({ success: finalRes.ok }));
       if (data.success) {
-        await AsyncStorage.removeItem(STORAGE_KEYS.PENDING_SYNC_TOKEN).catch(() => {});
+        await AsyncStorage.removeItem(STORAGE_KEYS.PENDING_SYNC_TOKEN).catch(() => { });
         console.log('[NotificationService] Device token registered successfully with backend.');
       } else {
-        await AsyncStorage.setItem(STORAGE_KEYS.PENDING_SYNC_TOKEN, JSON.stringify(params)).catch(() => {});
+        await AsyncStorage.setItem(STORAGE_KEYS.PENDING_SYNC_TOKEN, JSON.stringify(params)).catch(() => { });
       }
       return data;
-    } catch {
-      // Fallback: persist FCM token directly to Supabase user_device_tokens when local backend is offline
-      if (resolvedUserId && params.role) {
-        try {
-          const { error: dbErr } = await supabase.from('user_device_tokens').upsert(
-            {
-              user_id: String(resolvedUserId),
-              user_role: params.role,
-              push_token: params.pushToken,
-              platform: Platform.OS === 'ios' ? 'ios' : 'android',
-              is_active: true,
-              last_active_at: new Date().toISOString(),
-            },
-            { onConflict: 'push_token' }
-          );
-          if (!dbErr) {
-            await AsyncStorage.removeItem(STORAGE_KEYS.PENDING_SYNC_TOKEN).catch(() => {});
-            console.log('[NotificationService] FCM token synced directly to Supabase for:', resolvedUserId);
-            return { success: true, message: 'FCM token synced directly to database.' };
-          }
-          console.warn('[NotificationService] Supabase user_device_tokens upsert error:', dbErr.message);
-        } catch {
-          // Table may not exist yet
-        }
-      }
-      await AsyncStorage.setItem(STORAGE_KEYS.PENDING_SYNC_TOKEN, JSON.stringify(params)).catch(() => {});
-      return { success: true, message: 'Token cached locally for background sync.' };
+    } catch (err: any) {
+      console.warn('[NotificationService] Backend FCM token registration deferred:', err?.message || err);
+      await AsyncStorage.setItem(STORAGE_KEYS.PENDING_SYNC_TOKEN, JSON.stringify({ ...params, userId: resolvedUserId })).catch(() => { });
+      return { success: false, message: 'Token cached locally for FCM backend sync.' };
     }
+  }
+
+  /**
+   * Persist received FCM notification locally on device (FCM-only mode, no Supabase notifications table)
+   */
+  async saveLocalFcmNotification(remoteMessage: any, role?: MobileRole): Promise<void> {
+    try {
+      const session = await authService.getCurrentSession().catch(() => null);
+      const effectiveRole = String(role || remoteMessage?.data?.role || session?.role || 'CLIENT').toUpperCase();
+      const key = `@necl_fcm_inbox_${effectiveRole}`;
+      const raw = await AsyncStorage.getItem(key);
+      const existing: any[] = raw ? JSON.parse(raw) : [];
+
+      const title =
+        (typeof remoteMessage?.notification?.title === 'string' && remoteMessage.notification.title) ||
+        (typeof remoteMessage?.data?.title === 'string' && remoteMessage.data.title) ||
+        'THE TRUCKX Notification';
+      const body =
+        (typeof remoteMessage?.notification?.body === 'string' && remoteMessage.notification.body) ||
+        (typeof remoteMessage?.data?.body === 'string' && remoteMessage.data.body) ||
+        'New update received.';
+      const id =
+        remoteMessage?.data?.notificationId ||
+        remoteMessage?.messageId ||
+        `fcm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+      if (existing.some((it) => it.id === id)) return;
+
+      const item = {
+        id,
+        category: remoteMessage?.data?.category || 'general',
+        notificationType: remoteMessage?.data?.notificationType || 'FCM_PUSH',
+        entityType: remoteMessage?.data?.entityType || '',
+        entityId: remoteMessage?.data?.entityId || '',
+        refId: remoteMessage?.data?.entityId || id,
+        deepLink: remoteMessage?.data?.deepLink || '',
+        title,
+        subtitle: body,
+        content: body,
+        time: new Date().toLocaleDateString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        timestamp: new Date().toISOString(),
+        isRead: false,
+        read: false,
+        isImportant: true,
+      };
+
+      await AsyncStorage.setItem(key, JSON.stringify([item, ...existing].slice(0, 50)));
+    } catch { }
+  }
+
+  async deleteLocalFcmNotification(id: string, role?: MobileRole): Promise<void> {
+    try {
+      const session = await authService.getCurrentSession().catch(() => null);
+      const effectiveRole = String(role || session?.role || 'CLIENT').toUpperCase();
+      const key = `@necl_fcm_inbox_${effectiveRole}`;
+      const raw = await AsyncStorage.getItem(key);
+      if (!raw) return;
+      const existing: any[] = JSON.parse(raw);
+      await AsyncStorage.setItem(key, JSON.stringify(existing.filter((it) => it.id !== id)));
+    } catch { }
   }
 
   /**
@@ -318,13 +341,13 @@ class MobileNotificationService {
   async unregisterTokenOnLogout(): Promise<void> {
     try {
       const token = await this.getStoredToken();
-      await AsyncStorage.removeItem(STORAGE_KEYS.PENDING_SYNC_TOKEN).catch(() => {});
+      await AsyncStorage.removeItem(STORAGE_KEYS.PENDING_SYNC_TOKEN).catch(() => { });
       if (!token) return;
-      await fetch(`${getApiBaseUrl()}/notifications/unregister-token`, {
+      await fetchBackendApi('/notifications/unregister-token', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        includeAuth: false,
         body: JSON.stringify({ pushToken: token }),
-      }).catch(() => {});
+      }).catch(() => { });
     } catch {
       // Best-effort cleanup on logout
     }
@@ -399,9 +422,9 @@ class MobileNotificationService {
         });
         return unsubscribe;
       }
-      return () => {};
+      return () => { };
     } catch {
-      return () => {};
+      return () => { };
     }
   }
 
@@ -427,13 +450,13 @@ class MobileNotificationService {
               onTap(remoteMessage.data);
             }
           })
-          .catch(() => {});
+          .catch(() => { });
 
         return unsubscribe;
       }
-      return () => {};
+      return () => { };
     } catch {
-      return () => {};
+      return () => { };
     }
   }
 
@@ -503,6 +526,49 @@ class MobileNotificationService {
     console.log(`[NotificationService] Initializing real FCM notifications (${params.role || 'CLIENT'}) for user:`, params.userId);
 
     const regResult = await this.requestPushPermissionAndRegister(params.userId, params.role);
+
+    // Send one-time Welcome Notification on first login/setup for this user
+    if (params.userId) {
+      const roleKey = (params.role || 'CLIENT').toUpperCase();
+      const welcomeKey = `@necl_welcome_notif_sent_${roleKey}_${params.userId}`;
+      try {
+        const alreadySent = await AsyncStorage.getItem(welcomeKey);
+        if (!alreadySent) {
+          await AsyncStorage.setItem(welcomeKey, 'true');
+          const greetingName = params.fullName ? `, ${params.fullName}` : '';
+          const roleBody =
+            roleKey === 'DRIVER'
+              ? `Welcome${greetingName}! You are connected to THE TRUCKX Driver Console for live trips & dispatch alerts.`
+              : roleKey === 'VENDOR'
+                ? `Welcome${greetingName}! Manage RFQs, fleet assignments, and trip documents from THE TRUCKX.`
+                : `Welcome${greetingName}! Post transport requirements, compare quotes, and track shipments live.`;
+
+          await showSystemPushNotification('Welcome to THE TRUCKX!', roleBody, {
+            notificationType: 'WELCOME_NOTIFICATION',
+            deepLink: `${roleKey}_DASHBOARD`,
+          }).catch(() => {});
+
+          fetchBackendApi('/notifications/send-push', {
+            method: 'POST',
+            body: JSON.stringify({
+              userId: params.userId,
+              role: roleKey,
+              title: 'Welcome to THE TRUCKX!',
+              body: roleBody,
+              notificationType: 'WELCOME_NOTIFICATION',
+              category: 'account',
+              entityType: roleKey,
+              entityId: params.userId,
+              deepLink: `${roleKey}_DASHBOARD`,
+              eventKey: `WELCOME_${roleKey}_${params.userId}`,
+            }),
+          }).catch(() => {});
+        }
+      } catch {
+        // Non-blocking welcome notification
+      }
+    }
+
     const notifications = await this.fetchAndCacheNotifications(params.userId, params.role);
 
     return {

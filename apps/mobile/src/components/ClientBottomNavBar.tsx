@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
-import { Home, Layers, ClipboardList, User } from 'lucide-react-native';
+import { Home, Layers, Truck, User } from 'lucide-react-native';
 
 // Tab type definition supporting the required 4-tab mobile layout:
 // 1. Home
@@ -33,12 +33,11 @@ export const ClientBottomNavBar: React.FC<ClientBottomNavBarProps> = ({
   onSelectTab,
 }) => {
   const isHomeActive = activeTab === 'HOME';
-  const isRequirementsActive =
-    activeTab === 'REQUIREMENTS' ||
-    activeTab === 'SHIPMENT' ||
+  const isRequirementsActive = activeTab === 'REQUIREMENTS';
+  const isShipmentsActive =
     activeTab === 'SHIPMENTS' ||
+    activeTab === 'SHIPMENT' ||
     activeTab === 'BOOKINGS';
-  const isQuotationsActive = activeTab === 'QUOTATIONS';
   const isProfileActive = activeTab === 'PROFILE';
 
   return (
@@ -87,26 +86,26 @@ export const ClientBottomNavBar: React.FC<ClientBottomNavBarProps> = ({
         {isRequirementsActive && <View style={styles.activeTabIndicator} />}
       </TouchableOpacity>
 
-      {/* Tab 3: Received Quotations */}
+      {/* Tab 3: Shipments & Bookings */}
       <TouchableOpacity
         style={styles.tabItem}
-        onPress={() => onSelectTab('QUOTATIONS')}
+        onPress={() => onSelectTab('SHIPMENTS')}
         activeOpacity={0.8}
         accessibilityRole="tab"
-        accessibilityState={{ selected: isQuotationsActive }}
-        accessibilityLabel="Received Quotations Tab"
+        accessibilityState={{ selected: isShipmentsActive }}
+        accessibilityLabel="Shipments Tab"
       >
-        <View style={[styles.tabIconWrap, isQuotationsActive && styles.tabIconWrapActive]}>
-          <ClipboardList
+        <View style={[styles.tabIconWrap, isShipmentsActive && styles.tabIconWrapActive]}>
+          <Truck
             size={21}
-            color={isQuotationsActive ? '#F4510B' : '#64748B'}
-            strokeWidth={isQuotationsActive ? 2.4 : 1.8}
+            color={isShipmentsActive ? '#F4510B' : '#64748B'}
+            strokeWidth={isShipmentsActive ? 2.4 : 1.8}
           />
         </View>
-        <Text style={[styles.tabLabel, isQuotationsActive && styles.tabLabelActive]} numberOfLines={1}>
-          Receive...
+        <Text style={[styles.tabLabel, isShipmentsActive && styles.tabLabelActive]} numberOfLines={1}>
+          Shipments
         </Text>
-        {isQuotationsActive && <View style={styles.activeTabIndicator} />}
+        {isShipmentsActive && <View style={styles.activeTabIndicator} />}
       </TouchableOpacity>
 
       {/* Tab 4: Profile */}

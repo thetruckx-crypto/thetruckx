@@ -989,7 +989,15 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
   };
 
   // Direct Driver Approval
-  const handleApproveDriver = async (driver: any) => {
+  const handleApproveDriver = async (driverOrId: any) => {
+    const driver =
+      typeof driverOrId === 'string'
+        ? drivers.find((d: any) => d.id === driverOrId) || { id: driverOrId }
+        : driverOrId;
+    if (!driver?.id || driver.id === 'undefined') {
+      alert('Approval failed: Driver ID is missing.');
+      return;
+    }
     try {
       await ensureAdminSession();
       const { error } = await supabase
@@ -1031,7 +1039,15 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
   };
 
   // Direct Driver Rejection
-  const handleRejectDriver = async (driver: any, reason: string) => {
+  const handleRejectDriver = async (driverOrId: any, reason: string) => {
+    const driver =
+      typeof driverOrId === 'string'
+        ? drivers.find((d: any) => d.id === driverOrId) || { id: driverOrId }
+        : driverOrId;
+    if (!driver?.id || driver.id === 'undefined') {
+      alert('Rejection failed: Driver ID is missing.');
+      return;
+    }
     try {
       await ensureAdminSession();
       const { error } = await supabase
@@ -2802,7 +2818,7 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
                       {effStatus !== 'APPROVED' && canApprove && (
                         <button
                           type="button"
-                          onClick={() => handleApproveDriver(driver.id)}
+                          onClick={() => handleApproveDriver(driver)}
                           style={{
                             height: 36,
                             padding: '0 16px',
@@ -4798,10 +4814,10 @@ export const DriverVerificationQueue: React.FC<DriverVerificationQueueProps> = (
                 type="button"
                 disabled={!rejectReasonInput.trim()}
                 onClick={async () => {
-                  const targetId = cardRejectingDriver.id;
+                  const targetDriver = cardRejectingDriver;
                   const reason = rejectReasonInput.trim();
                   setCardRejectingDriver(null);
-                  await handleRejectDriver(targetId, reason);
+                  await handleRejectDriver(targetDriver, reason);
                 }}
                 style={{
                   padding: '8px 18px',

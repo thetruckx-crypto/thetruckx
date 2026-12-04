@@ -32,6 +32,7 @@ import {
   History,
 } from 'lucide-react';
 import { supabase, ensureAdminSession } from '../../utils/supabase';
+import { apiFetch } from '../../utils/api';
 import { useAuth } from '../../context/AuthContext';
 import { formatDisplayId } from '../../utils/idGenerator';
 
@@ -442,9 +443,10 @@ export const VendorDocumentApprovals: React.FC<DocumentApprovalsProps> = ({
     }
   };
 
-  const handleRejectDocument = async () => {
+  const handleRejectDocument = async (overrideReason?: string) => {
     if (!selectedDoc) return;
-    if (!remarks.trim()) {
+    const effectiveReason = (typeof overrideReason === 'string' ? overrideReason : remarks).trim();
+    if (!effectiveReason) {
       setRemarkError('Rejection remarks are mandatory. Please explain why this document is rejected.');
       return;
     }
@@ -458,14 +460,31 @@ export const VendorDocumentApprovals: React.FC<DocumentApprovalsProps> = ({
         .update({
           verification_status: 'REJECTED',
           verified_by: currentAdminName,
-          rejection_reason: remarks.trim(),
+          rejection_reason: effectiveReason,
           updated_at: nowIso,
         })
         .eq('id', selectedDoc.id);
 
       if (updErr) throw updErr;
 
-      showToast(`Rejected ${selectedDoc.documentType}.`);
+      if (activeVendor?.vendorId) {
+        apiFetch('/notifications/send-push', {
+          method: 'POST',
+          body: JSON.stringify({
+            userId: activeVendor.vendorId,
+            role: 'VENDOR',
+            title: `Re-upload Required: ${selectedDoc.documentType}`,
+            body: `${selectedDoc.documentType} was flagged: ${effectiveReason}`,
+            notificationType: 'DOCUMENT_REJECTED',
+            category: 'document_correction',
+            entityType: 'DOCUMENT_REJECTED',
+            entityId: selectedDoc.id,
+            deepLink: 'VENDOR_DOC_CORRECTION',
+          }),
+        }).catch(() => {});
+      }
+
+      showToast(`Re-upload requested for ${selectedDoc.documentType} & Vendor notified.`);
       await loadVendorDocuments();
     } catch (err: any) {
       showToast(`Rejection failed: ${err?.message || 'Database error'}`);
@@ -1051,7 +1070,30 @@ export const VendorDocumentApprovals: React.FC<DocumentApprovalsProps> = ({
                       <button
                         type="button"
                         disabled={actionLoading}
-                        onClick={handleRejectDocument}
+                        onClick={() => handleRejectDocument('Document is unclear or blurry. Please re-upload a clear, legible copy.')}
+                        style={{
+                          height: 40,
+                          padding: '0 16px',
+                          borderRadius: 9,
+                          border: '1px solid #FDE68A',
+                          background: '#FFFBEB',
+                          color: '#B45309',
+                          fontSize: 13,
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          cursor: actionLoading ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        <AlertTriangle size={15} />
+                        <span>Blurry / Request Re-upload</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={actionLoading}
+                        onClick={() => handleRejectDocument()}
                         style={{
                           height: 40,
                           padding: '0 18px',

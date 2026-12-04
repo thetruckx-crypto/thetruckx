@@ -37,6 +37,7 @@ import {
   ArrowRight,
 } from 'lucide-react-native';
 import { clientService } from '../../../services/clientService';
+import { supabase } from '../../../supabase';
 import { buildGoogleMapsDirectionsUrl } from '../../../utils/googleMapsUtil';
 import { formatDisplayId } from '../../../utils/idGenerator';
 
@@ -66,22 +67,47 @@ export const RequirementDetailsScreen: React.FC<RequirementDetailsScreenProps> =
 
   // Chronological Requirement Lifecycle Timeline (Task 7)
   const timelineSteps = useMemo(() => {
-    const status = (data?.status || 'SUBMITTED').toUpperCase();
-    const hasBooking = Boolean(data?.booking_id || data?.booking_number);
-    const hasQuotes = Boolean(data?.quotes_count && data.quotes_count > 0);
+    const reqStatus = (data?.status || 'SUBMITTED').toUpperCase();
+    const bookingStatus = (data?.booking_status || '').toUpperCase();
+    const tripStatus = (data?.trip_status || '').toUpperCase();
+    const status = tripStatus || bookingStatus || reqStatus;
+    const hasBooking = Boolean(data?.booking_id || data?.booking_number || data?.booking_code);
+    const hasQuotes = Boolean(
+      (data?.quotes_count && data.quotes_count > 0) ||
+      (data?.quotationsCount && data.quotationsCount > 0)
+    );
 
     let activeStep = 1;
-    if (status === 'COMPLETED') {
+    if (status === 'COMPLETED' || bookingStatus === 'COMPLETED') {
       activeStep = 7;
-    } else if (status === 'POD_UPLOADED' || status === 'DELIVERED') {
+    } else if (
+      status === 'POD_UPLOADED' ||
+      status === 'DELIVERED' ||
+      status === 'UNLOADING_COMPLETED' ||
+      bookingStatus === 'DELIVERED'
+    ) {
       activeStep = 7;
-    } else if (status === 'IN_TRANSIT' || status === 'LOADING') {
+    } else if (
+      status === 'IN_TRANSIT' ||
+      status === 'LOADING' ||
+      status === 'AT_LOADING' ||
+      status === 'LOADING_COMPLETED' ||
+      status === 'REACHED_DESTINATION' ||
+      status === 'AT_UNLOADING' ||
+      status === 'UNLOADING' ||
+      status === 'UNLOADING_STARTED'
+    ) {
       activeStep = 6;
-    } else if (status === 'DISPATCHED' || status === 'VEHICLE_ASSIGNED') {
+    } else if (
+      status === 'DISPATCHED' ||
+      status === 'VEHICLE_ASSIGNED' ||
+      status === 'LORRY_ASSIGNED' ||
+      Boolean(data?.trip_id)
+    ) {
       activeStep = 5;
-    } else if (hasBooking || status === 'BOOKED' || status === 'CONFIRMED') {
+    } else if (hasBooking || status === 'BOOKED' || status === 'CONFIRMED' || status === 'CLIENT_ACCEPTED') {
       activeStep = 4;
-    } else if (status === 'OPEN_FOR_BIDDING' || status === 'SOURCING' || hasQuotes) {
+    } else if (status === 'OPEN_FOR_BIDDING' || status === 'SOURCING' || status === 'QUOTES_SENT' || hasQuotes) {
       activeStep = 3;
     } else if (status === 'UNDER_REVIEW' || status === 'VERIFIED' || status === 'APPROVED' || status === 'CORRECTIONS_REQUESTED') {
       activeStep = 2;
@@ -89,7 +115,7 @@ export const RequirementDetailsScreen: React.FC<RequirementDetailsScreenProps> =
       activeStep = 1;
     }
 
-    const isAllComplete = status === 'COMPLETED';
+    const isAllComplete = status === 'COMPLETED' || bookingStatus === 'COMPLETED';
 
     return [
       {
@@ -188,6 +214,34 @@ export const RequirementDetailsScreen: React.FC<RequirementDetailsScreenProps> =
   const loadData = useCallback(async () => {
     try {
       const res = await clientService.fetchRequirementById(requirementId);
+      if (res) {
+        const currentStatus = String(res.status || '').toUpperCase();
+        const hasVehicleReq = Boolean(
+          res.vehicle_type ||
+          res.vehicle_type_required ||
+          (Array.isArray(res.vehicle_groups) && res.vehicle_groups.length > 0)
+        );
+        const hasRouteReq = Boolean(
+          (res.pickup_address || res.pickup_city) &&
+          (res.destination_address || res.destination_city)
+        );
+        const hasCargoReq = Boolean(res.material_type && Number(res.required_capacity_mt || 0) > 0);
+
+        if (
+          (currentStatus === 'DRAFT' || currentStatus === 'CORRECTIONS_REQUESTED') &&
+          hasVehicleReq &&
+          hasRouteReq &&
+          hasCargoReq
+        ) {
+          res.status = 'SUBMITTED';
+          try {
+            await supabase
+              .from('requirements')
+              .update({ status: 'SUBMITTED', updated_at: new Date().toISOString() })
+              .eq('id', res.id);
+          } catch {}
+        }
+      }
       setData(res);
     } catch {
       setData(null);
@@ -197,8 +251,31 @@ export const RequirementDetailsScreen: React.FC<RequirementDetailsScreenProps> =
   }, [requirementId]);
 
   useEffect(() => {
+    let isMounted = true;
     loadData();
-  }, [loadData]);
+
+    const cleanChan = (requirementId || '').replace(/[^a-zA-Z0-9]/g, '');
+    const channel = supabase
+      .channel(`client_req_details_${cleanChan}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requirements' }, () => {
+        if (isMounted) loadData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'client_quotes' }, () => {
+        if (isMounted) loadData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
+        if (isMounted) loadData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => {
+        if (isMounted) loadData();
+      })
+      .subscribe();
+
+    return () => {
+      isMounted = false;
+      supabase.removeChannel(channel);
+    };
+  }, [requirementId, loadData]);
 
   const handleShare = async () => {
     if (!data) return;
@@ -327,9 +404,13 @@ export const RequirementDetailsScreen: React.FC<RequirementDetailsScreenProps> =
     );
   }
 
-  const isBooked = data?.status === 'BOOKED';
-  const isCancelled = data?.status === 'CANCELLED';
-  const quoteCount = data?.quotationsCount || (data?.quotations && data.quotations.length) || 0;
+  const effectiveBadgeStatus = String(data?.trip_status || data?.booking_status || data?.status || 'SUBMITTED').toUpperCase();
+  const isBooked = Boolean(
+    data?.booking_id ||
+    ['BOOKED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'DELIVERED', 'LORRY_ASSIGNED', 'AT_LOADING', 'LOADING', 'IN_TRANSIT', 'UNLOADING_COMPLETED'].includes(effectiveBadgeStatus)
+  );
+  const isCancelled = effectiveBadgeStatus === 'CANCELLED';
+  const quoteCount = data?.quotes_count || data?.quotationsCount || (data?.quotations && data.quotations.length) || 0;
 
   // Canonical TRUCKX Identifiers
   const displayReqId =
@@ -636,10 +717,10 @@ export const RequirementDetailsScreen: React.FC<RequirementDetailsScreenProps> =
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.vehicleTitleText}>
-                {data?.vehicle_type || data?.vehicle_type_required || '32 FT Multi-Axle Container'}
+                {data?.vehicle_type || data?.vehicle_type_required || 'Not Specified'}
               </Text>
               <Text style={styles.vehicleCapacityText}>
-                {data?.required_capacity_mt ? `${data.required_capacity_mt} MT Capacity` : '18.5 MT Capacity'}
+                {data?.required_capacity_mt ? `${data.required_capacity_mt} MT Capacity` : 'Capacity Not Specified'}
               </Text>
             </View>
           </View>
@@ -744,7 +825,7 @@ export const RequirementDetailsScreen: React.FC<RequirementDetailsScreenProps> =
               <Text style={styles.specLabelText}>Payload Weight</Text>
             </View>
             <Text style={styles.specValueText}>
-              {data?.required_capacity_mt ? `${data.required_capacity_mt} MT` : '200 MT'}
+              {data?.required_capacity_mt ? `${data.required_capacity_mt} MT` : '—'}
             </Text>
           </View>
 

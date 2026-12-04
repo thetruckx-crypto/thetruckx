@@ -1299,7 +1299,7 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
         ]);
       } catch {}
 
-      // Real-time notification for Under Review status
+      // Real-time notification for Under Review or Approved/Open RFQ status
       if (newStatus === "UNDER_REVIEW") {
         try {
           await apiFetch("/notifications/send-push", {
@@ -1313,6 +1313,38 @@ export const RequirementsModule: React.FC<RequirementsModuleProps> = ({
                 entityType: "REQUIREMENT",
                 entityId: selectedReq.id,
                 category: "requirement",
+              },
+            }),
+          });
+        } catch {}
+      } else if (newStatus === "APPROVED" || newStatus === "RFQ_SENT") {
+        try {
+          await apiFetch("/notifications/send-push", {
+            method: "POST",
+            body: JSON.stringify({
+              userId: selectedReq.client_id,
+              role: "CLIENT",
+              title: "Requirement Approved",
+              body: `Your transport requirement ${selectedReq.id} (${selectedReq.origin} → ${selectedReq.destination}) is approved and open for carrier quotes.`,
+              notificationType: "REQUIREMENT_APPROVED",
+              category: "requirement",
+              entityType: "REQUIREMENT",
+              entityId: selectedReq.id,
+              deepLink: "REQUIREMENT_DETAILS",
+            }),
+          });
+          await apiFetch("/notifications/send-push", {
+            method: "POST",
+            body: JSON.stringify({
+              role: "VENDOR",
+              title: "New Freight RFQ Available 📦",
+              body: `RFQ #${selectedReq.id}: ${selectedReq.origin} → ${selectedReq.destination}. Tap to review & submit quotation.`,
+              data: {
+                notificationType: "NEW_RFQ_PUBLISHED",
+                category: "booking",
+                entityType: "REQUIREMENT",
+                entityId: selectedReq.id,
+                deepLink: "VENDOR_REQUIREMENT_DETAILS",
               },
             }),
           });

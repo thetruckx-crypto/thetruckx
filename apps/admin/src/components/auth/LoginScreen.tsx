@@ -26,7 +26,7 @@ interface LoginScreenProps {
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequire2FA }) => {
   const isDevOrTestEnv = Boolean((import.meta as any).env?.DEV || (import.meta as any).env?.MODE !== 'production');
   const [selectedRole, setSelectedRole] = useState<'ADMIN' | 'SUPER_ADMIN'>('ADMIN');
-  const [email, setEmail] = useState<string>(isDevOrTestEnv ? 'superadmin@necl.com' : '');
+  const [email, setEmail] = useState<string>(isDevOrTestEnv ? 'admin@necl.com' : '');
   const [password, setPassword] = useState<string>(isDevOrTestEnv ? 'admin123' : '');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -356,7 +356,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequ
             ================================================================ */}
         <section className="login-card-floating-wrapper" aria-label="Sign In Form">
           <div className="login-card-container">
-            {/* Centered Brand Logo */}
+            {/* Mobile-only Brand Logo (hidden on desktop where hero logo is visible) */}
             <div className="form-brand-center">
               <img
                 src={BRANDING.assets.logoTransparent}
@@ -365,13 +365,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequ
               />
             </div>
 
-            {/* Form Headings */}
+            {/* Enterprise Portal Badge + Form Headings */}
             <div className="form-heading-group">
+              <div className="login-portal-badge">
+                <ShieldCheck size={14} />
+                <span>ENTERPRISE CONTROL DESK</span>
+              </div>
               <h2 className="form-title">Welcome Back</h2>
-              <p className="form-desc">Sign in to your Admin Panel to manage operations.</p>
+              <p className="form-desc">Sign in to your Admin Panel to manage fleet &amp; operations.</p>
             </div>
 
-            {/* Role Switcher Cards (Admin vs Super Admin) */}
+            {/* Role Switcher Cards (Admin vs Super Admin - symmetric layout) */}
             <div className="role-cards-grid" role="tablist" aria-label="Select Account Role">
               <button
                 type="button"
@@ -384,7 +388,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequ
                 <div className={`role-radio-circle ${selectedRole === 'ADMIN' ? 'checked' : ''}`}>
                   {selectedRole === 'ADMIN' && <div className="role-radio-dot" />}
                 </div>
-                <User size={18} className="role-card-icon" />
+                <User size={17} className="role-card-icon" />
                 <div className="role-card-text">
                   <span className="role-card-title">Admin</span>
                   <span className="role-card-sub">Operational Access</span>
@@ -399,13 +403,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequ
                 className={`role-card-btn ${selectedRole === 'SUPER_ADMIN' ? 'active' : ''}`}
                 onClick={() => handleRoleSelect('SUPER_ADMIN')}
               >
-                <Crown size={18} className="role-card-icon" />
+                <div className={`role-radio-circle ${selectedRole === 'SUPER_ADMIN' ? 'checked' : ''}`}>
+                  {selectedRole === 'SUPER_ADMIN' && <div className="role-radio-dot" />}
+                </div>
+                <Crown size={17} className="role-card-icon" />
                 <div className="role-card-text">
                   <span className="role-card-title">Super Admin</span>
                   <span className="role-card-sub">Full System Access</span>
-                </div>
-                <div className={`role-radio-circle ${selectedRole === 'SUPER_ADMIN' ? 'checked' : ''}`} style={{ marginLeft: 'auto' }}>
-                  {selectedRole === 'SUPER_ADMIN' && <div className="role-radio-dot" />}
                 </div>
               </button>
             </div>
@@ -431,7 +435,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequ
                     autoComplete="username"
                     disabled={isLoading}
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (errorMessage) setErrorMessage('');
+                    }}
                     placeholder="admin@necl.com"
                   />
                   {isEmailValid && (
@@ -454,7 +461,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequ
                     autoComplete="current-password"
                     disabled={isLoading}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (errorMessage) setErrorMessage('');
+                    }}
                     onKeyDown={handleKeyDownPassword}
                     onKeyUp={handleKeyDownPassword}
                     placeholder="Enter your password"
@@ -504,11 +514,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onRequ
                   </>
                 ) : (
                   <>
-                    <span>Login</span>
+                    <span>Sign In to Console</span>
                     <ArrowRight size={18} strokeWidth={2.5} />
                   </>
                 )}
               </button>
+
+              <div className="login-security-footer">
+                <ShieldCheck size={14} />
+                <span>256-bit TLS Encrypted &bull; Role-Based Access Control</span>
+              </div>
             </form>
           </div>
         </section>

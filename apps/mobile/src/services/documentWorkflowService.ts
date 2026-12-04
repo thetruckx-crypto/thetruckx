@@ -113,10 +113,22 @@ export const documentWorkflowService = {
       (row.upload_responsibility === 'VENDOR_ON_BEHALF_OF_DRIVER' || meta?.uploaderRole === 'VENDOR_ON_BEHALF_OF_DRIVER' || meta?.vendorUploadedOnBehalf) &&
       !meta?.driverConfirmed;
 
+    const rawDocType = String(row.document_type || '');
+    let logicalDocType: LoadingDocumentType = rawDocType as LoadingDocumentType;
+    if (meta?.logicalDocType) {
+      logicalDocType = meta.logicalDocType as LoadingDocumentType;
+    } else if (rawDocType === 'WEIGHBRIDGE_SLIP') {
+      logicalDocType = 'LOADING_WEIGHBILL';
+    } else if (rawDocType === 'CLIENT_INVOICE' || rawDocType === 'INVOICE') {
+      logicalDocType = 'TAX_INVOICE';
+    } else if (rawDocType === 'WAYBILL' && String(row.document_code || '').includes('MATERIAL')) {
+      logicalDocType = 'MATERIAL_DOC';
+    }
+
     return {
       id: row.id,
       category: row.category || 'CLIENT_TRANSIT',
-      documentType: row.document_type as LoadingDocumentType,
+      documentType: logicalDocType,
       referenceId: row.reference_id,
       fileUrl: row.file_url,
       fileName: row.file_name || `${row.document_type || 'DOCUMENT'}.pdf`,
@@ -197,10 +209,18 @@ export const documentWorkflowService = {
     try {
       await ensureMobileSession();
 
+      const dbDocType =
+        input.documentType === 'LOADING_WEIGHBILL'
+          ? 'WEIGHBRIDGE_SLIP'
+          : input.documentType === 'TAX_INVOICE'
+          ? 'CLIENT_INVOICE'
+          : 'WAYBILL';
+
       const metadata = {
         uploaderRole: 'CLIENT',
         uploaderId: input.clientId,
         uploaderName: input.clientName || 'Client Consignor',
+        logicalDocType: input.documentType,
         recordedWeightMt: input.recordedWeightMt,
         confirmedAt: new Date().toISOString(),
         isConfirmed: input.isConfirmed ?? true,
@@ -216,7 +236,7 @@ export const documentWorkflowService = {
         .from('documents')
         .select('id')
         .eq('reference_id', input.bookingId)
-        .eq('document_type', input.documentType)
+        .in('document_type', [input.documentType, dbDocType])
         .eq('upload_responsibility', 'CLIENT')
         .maybeSingle();
 
@@ -227,6 +247,7 @@ export const documentWorkflowService = {
         const { data: updated, error: uErr } = await supabase
           .from('documents')
           .update({
+            document_type: dbDocType,
             file_url: input.fileUrl,
             file_name: input.fileName,
             file_size: input.fileSize || '850 KB',
@@ -249,12 +270,12 @@ export const documentWorkflowService = {
           .insert([
             {
               category: 'CLIENT_TRANSIT',
-              document_type: input.documentType,
+              document_type: dbDocType,
               reference_id: input.bookingId,
               file_url: input.fileUrl,
               file_name: input.fileName,
               file_size: input.fileSize || '850 KB',
-              mime_type: 'application/pdf',
+              mime_type: input.fileName?.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg',
               upload_responsibility: 'CLIENT',
               uploaded_by: input.clientId,
               document_code: docCode,
@@ -614,27 +635,29 @@ export const documentWorkflowService = {
   ): Promise<DualWeighbillSummary> {
     const docs = await this.getBookingDocuments(bookingId, tripId);
 
+    const isWeighbillDoc = (d: WorkflowDocumentItem) =>
+      d.documentType === 'LOADING_WEIGHBILL' || (d.documentType as string) === 'WEIGHBRIDGE_SLIP';
+
     // Client weighbill
     const clientWeighbill = docs.find(
-      (d) => d.documentType === 'LOADING_WEIGHBILL' && d.uploaderRole === 'CLIENT'
+      (d) => isWeighbillDoc(d) && d.uploaderRole === 'CLIENT'
     );
 
     // Driver/Vendor weighbill
     const driverWeighbill = docs.find(
       (d) =>
-        d.documentType === 'LOADING_WEIGHBILL' &&
+        isWeighbillDoc(d) &&
         (d.uploaderRole === 'DRIVER' || d.uploaderRole === 'VENDOR_ON_BEHALF_OF_DRIVER')
     );
 
     const clientWeight = clientWeighbill?.recordedWeightMt;
-    const clientConfirmed = !!(clientWeighbill && clientWeighbill.isConfirmed && clientWeight);
+    const clientConfirmed = !!(clientWeighbill && clientWeighbill.isConfirmed);
 
     const driverWeight = driverWeighbill?.recordedWeightMt;
     const isVendorOnBehalf = driverWeighbill?.uploaderRole === 'VENDOR_ON_BEHALF_OF_DRIVER';
     const driverConfirmed = !!(
       driverWeighbill &&
       driverWeighbill.isConfirmed &&
-      driverWeight &&
       (!isVendorOnBehalf || driverWeighbill.metadata?.driverConfirmed)
     );
 
@@ -643,10 +666,7 @@ export const documentWorkflowService = {
     let isMatching = false;
     let weightDelta = 0;
 
-    if (isVendorOnBehalf && !driverConfirmed) {
-      dualStatus = 'PENDING_DRIVER_CONFIRMATION';
-      statusLabel = 'Pending Driver Weight Confirmation';
-    } else if (clientConfirmed && driverConfirmed && clientWeight && driverWeight) {
+    if (clientConfirmed && driverConfirmed && clientWeight && driverWeight) {
       weightDelta = Math.abs(clientWeight - driverWeight);
       // Tolerance: within 0.05 MT (50 kg) is treated as matching
       if (weightDelta <= 0.05) {
@@ -658,12 +678,23 @@ export const documentWorkflowService = {
         statusLabel = `Weight Mismatch (${weightDelta.toFixed(2)} MT difference)`;
         isMatching = false;
       }
+    } else if (clientWeighbill && driverWeighbill) {
+      if (isVendorOnBehalf && !driverConfirmed) {
+        dualStatus = 'PENDING_DRIVER_CONFIRMATION';
+        statusLabel = 'Both Weighbills Uploaded — Compare Slips (Pending Driver Confirm)';
+      } else {
+        dualStatus = 'PENDING_CONFIRMATION';
+        statusLabel = 'Both Weighbills Uploaded — Compare Slips';
+      }
+    } else if (isVendorOnBehalf && !driverConfirmed) {
+      dualStatus = 'PENDING_DRIVER_CONFIRMATION';
+      statusLabel = 'Pending Driver Weight Confirmation';
     } else if (clientConfirmed && !driverConfirmed) {
       dualStatus = 'PENDING_CONFIRMATION';
-      statusLabel = 'Pending Driver Confirmation';
+      statusLabel = 'Pending Driver / Vendor Weighbill';
     } else if (!clientConfirmed && driverConfirmed) {
       dualStatus = 'PENDING_CONFIRMATION';
-      statusLabel = 'Pending Client Confirmation';
+      statusLabel = 'Pending Client Weighbill';
     }
 
     // Synchronize verification_status across documents

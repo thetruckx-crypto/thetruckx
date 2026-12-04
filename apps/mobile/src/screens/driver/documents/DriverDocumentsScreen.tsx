@@ -55,7 +55,7 @@ interface DocDefinition {
   docType: string;
   title: string;
   subtitle: string;
-  icon: 'DL' | 'KYC' | 'MED' | 'POLICE';
+  icon: 'DL' | 'KYC';
 }
 
 const DRIVER_DOCUMENT_DEFINITIONS: DocDefinition[] = [
@@ -70,18 +70,6 @@ const DRIVER_DOCUMENT_DEFINITIONS: DocDefinition[] = [
     title: 'Aadhaar Identity Proof (UIDAI)',
     subtitle: 'Government-issued identity verification',
     icon: 'KYC',
-  },
-  {
-    docType: 'MEDICAL_FITNESS',
-    title: 'Medical Fitness Certificate (Form 1A)',
-    subtitle: 'Annual commercial driver medical fitness record',
-    icon: 'MED',
-  },
-  {
-    docType: 'POLICE_VERIFICATION',
-    title: 'Police Clearance Verification',
-    subtitle: 'State police background clearance certificate',
-    icon: 'POLICE',
   },
 ];
 
@@ -370,8 +358,6 @@ export const DriverDocumentsScreen: React.FC<DriverDocumentsScreenProps> = ({
     const aliasMap: Record<string, string[]> = {
       DRIVING_LICENCE: ['DRIVING_LICENCE', 'LICENCE'],
       AADHAR_CARD: ['AADHAR_CARD', 'AADHAAR'],
-      MEDICAL_FITNESS: ['MEDICAL_FITNESS', 'FITNESS'],
-      POLICE_VERIFICATION: ['POLICE_VERIFICATION', 'PERMIT'],
     };
     const aliases = aliasMap[docType] || [docType];
     return docs.find(

@@ -1,14 +1,13 @@
 /**
  * Centralized FCM Push Notification & Device Token Registry Service
  * Uses Firebase Cloud Messaging (FCM HTTP v1 via firebase-admin) ONLY.
- * Persists device tokens, notifications, and delivery logs to Supabase with local file fallback.
+ * Persists device tokens locally in server/data/device_tokens.json (no Supabase notification tables).
  */
 
 import fs from 'fs';
 import path from 'path';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
-import { supabase } from '../supabase';
 
 export type NotificationRole = 'CLIENT' | 'VENDOR' | 'DRIVER' | 'ADMIN';
 
@@ -150,25 +149,6 @@ export class NotificationService {
 
     this.persist();
 
-    // Sync to Supabase user_device_tokens table if available
-    if (data.userId && data.role) {
-      try {
-        await supabase.from('user_device_tokens').upsert(
-          {
-            user_id: String(data.userId),
-            user_role: data.role,
-            push_token: trimmedToken,
-            platform: data.platform || 'android',
-            is_active: true,
-            last_active_at: now,
-          },
-          { onConflict: 'push_token' }
-        );
-      } catch {
-        // Table may not be migrated yet; local registry remains active
-      }
-    }
-
     return { success: true, registered: true };
   }
 
@@ -181,15 +161,6 @@ export class NotificationService {
     this.tokens = this.tokens.filter((t) => t.pushToken !== pushToken);
     if (this.tokens.length !== prevLen) {
       this.persist();
-    }
-
-    try {
-      await supabase
-        .from('user_device_tokens')
-        .update({ is_active: false, last_active_at: new Date().toISOString() })
-        .eq('push_token', pushToken);
-    } catch {
-      // Ignore if table not present
     }
   }
 
@@ -211,36 +182,14 @@ export class NotificationService {
   }
 
   /**
-   * Retrieve active real FCM tokens from Supabase + local cache
+   * Retrieve active real FCM tokens from local FCM token registry
    */
   static async getTokensAsync(filter?: { userId?: string; role?: string }): Promise<string[]> {
-    const localTokens = this.getTokens(filter);
-    try {
-      let query = supabase
-        .from('user_device_tokens')
-        .select('push_token')
-        .eq('is_active', true);
-
-      if (filter?.userId) {
-        query = query.eq('user_id', filter.userId);
-      }
-      if (filter?.role) {
-        query = query.eq('user_role', filter.role);
-      }
-
-      const { data } = await query;
-      const dbTokens = (data || [])
-        .map((r: any) => r.push_token)
-        .filter((t: string) => Boolean(t && !this.isFakeOrNonFcmToken(t)));
-
-      return Array.from(new Set([...localTokens, ...dbTokens]));
-    } catch {
-      return localTokens;
-    }
+    return this.getTokens(filter);
   }
 
   /**
-   * Record delivery attempt to notification_delivery_logs
+   * Record delivery attempt in server logs (FCM-only mode)
    */
   private static async logDelivery(entry: {
     notificationId?: string | null;
@@ -252,30 +201,16 @@ export class NotificationService {
     errorCode?: string;
     errorMessage?: string;
   }): Promise<void> {
-    try {
-      await supabase.from('notification_delivery_logs').insert([
-        {
-          notification_id: entry.notificationId || null,
-          user_id: entry.userId || null,
-          user_role: entry.userRole || null,
-          device_token_snippet: entry.deviceTokenSnippet || null,
-          status: entry.status,
-          fcm_message_id: entry.fcmMessageId || null,
-          error_code: entry.errorCode || null,
-          error_message: entry.errorMessage || null,
-        },
-      ]);
-    } catch {
-      // Non-fatal if migration hasn't been applied yet
+    if (entry.status === 'FAILED' || entry.status === 'TOKEN_INVALIDATED') {
+      console.warn('[NotificationService] FCM delivery log:', entry);
     }
   }
 
   /**
-   * Centralized business-event notification dispatcher:
+   * Centralized business-event FCM notification dispatcher:
    * 1. Deduplicates within cooldown window
-   * 2. Persists real notification into Supabase `notifications`
-   * 3. Dispatches FCM push to all active devices for the target user & role
-   * 4. Logs delivery results & cleans up invalid tokens
+   * 2. Dispatches FCM push to all active devices for the target user & role
+   * 3. Cleans up invalid tokens
    */
   static async dispatchRoleNotification(payload: RoleNotificationPayload): Promise<{
     success: boolean;
@@ -296,34 +231,7 @@ export class NotificationService {
     }
     this.recentDispatches.set(eventSignature, now);
 
-    // Persist notification record in Supabase
-    let notificationId: string | undefined;
-    try {
-      const { data: inserted } = await supabase
-        .from('notifications')
-        .insert([
-          {
-            user_id: String(payload.userId),
-            user_role: payload.role,
-            title: payload.title,
-            message: payload.message,
-            notification_type: payload.notificationType,
-            category: payload.category || 'general',
-            related_entity_type: payload.entityType || null,
-            related_entity_id: payload.entityId || null,
-            deep_link: payload.deepLink || null,
-            event_key: eventSignature,
-            is_read: false,
-            delivery_status: 'PENDING',
-            metadata: payload.data || {},
-          },
-        ])
-        .select('id')
-        .single();
-      notificationId = inserted?.id;
-    } catch {
-      // Continue dispatching FCM even if table isn't migrated yet
-    }
+    const notificationId = `fcm-${now}-${Math.random().toString(36).slice(2, 7)}`;
 
     const tokens = await this.getTokensAsync({ userId: payload.userId, role: payload.role });
     if (tokens.length === 0) {
@@ -343,7 +251,7 @@ export class NotificationService {
       body: payload.message,
       data: {
         ...(payload.data || {}),
-        notificationId: notificationId || '',
+        notificationId,
         notificationType: payload.notificationType,
         role: payload.role,
         entityType: payload.entityType || '',
@@ -355,19 +263,6 @@ export class NotificationService {
       userId: payload.userId,
       userRole: payload.role,
     });
-
-    if (notificationId) {
-      try {
-        await supabase
-          .from('notifications')
-          .update({
-            delivery_status: pushRes.dispatchedCount > 0 ? 'DELIVERED' : 'FAILED',
-          })
-          .eq('id', notificationId);
-      } catch {
-        // Ignore if table not migrated
-      }
-    }
 
     return {
       success: pushRes.dispatchedCount > 0,

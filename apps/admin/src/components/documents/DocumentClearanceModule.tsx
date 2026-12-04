@@ -95,6 +95,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
   const [reviewRejectionReason, setReviewRejectionReason] = useState("");
   const [submittingAction, setSubmittingAction] = useState(false);
   const [modalFeedback, setModalFeedback] = useState<{ type: "error" | "success" | "info"; text: string } | null>(null);
+  const [viewedDocKeys, setViewedDocKeys] = useState<Set<string>>(new Set());
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -217,6 +218,8 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
     if (foundTrip) {
       setSelectedReviewTrip(foundTrip);
       setReviewRejectionReason("");
+      setModalFeedback(null);
+      setViewedDocKeys(new Set());
     } else if (onNavigateToTrip) {
       onNavigateToTrip(tripId);
     }
@@ -269,15 +272,11 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
 
   const handleRejectTripDocs = async () => {
     if (!selectedReviewTrip) return;
-    if (!reviewRejectionReason.trim()) {
-      setToastMessage("Please select or enter a rejection reason first.");
-      setTimeout(() => setToastMessage(null), 2500);
-      return;
-    }
+    const reasonText = reviewRejectionReason.trim() || "Pre-trip document correction / re-upload required";
 
     setSubmittingAction(true);
     const tripRef = selectedReviewTrip.trip_reference;
-    const reason = reviewRejectionReason.trim();
+    const reason = reasonText;
     const targetTripId = selectedReviewTrip.id;
     const driverId = selectedReviewTrip.driver_id;
     const docIds = selectedReviewTrip.mandatoryDocs
@@ -452,34 +451,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
       }
 
       if (!pushDelivered) {
-        const notifRows = Array.from(targetUserIds).map((uid) => ({
-          user_id: uid,
-          user_role: "VENDOR",
-          title: requestTitle,
-          message: requestBody,
-          notification_type: "VENDOR_DOC_REQUEST",
-          category: "document_clearance",
-          related_entity_type: "TRIP",
-          related_entity_id: targetTripId,
-          deep_link: "VENDOR_TRIP_DETAILS",
-          is_read: false,
-          is_deleted: false,
-        }));
-        const { error: notifErr } = await supabase.from("notifications").insert(notifRows);
-        if (notifErr) {
-          const fallbackRows = Array.from(targetUserIds).map((uid) => ({
-            user_id: uid,
-            user_role: "VENDOR",
-            title: requestTitle,
-            message: requestBody,
-            notification_type: "VENDOR_DOC_REQUEST",
-            is_read: false,
-          }));
-          const { error: retryErr } = await supabase.from("notifications").insert(fallbackRows);
-          if (retryErr) {
-            console.warn("Direct notifications insert blocked by RLS; falling back to audit_logs:", retryErr.message);
-          }
-        }
+        console.warn("FCM push endpoint did not confirm delivery; request will be recorded in audit_logs only.");
       }
 
       const { error: auditErr } = await supabase.from("audit_logs").insert([
@@ -513,6 +485,119 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
     } finally {
       setSubmittingAction(false);
       setTimeout(() => setToastMessage(null), 3500);
+    }
+  };
+
+  const handleRequestSingleDocReupload = async (doc: EvaluatedPreTripItem["mandatoryDocs"][number]) => {
+    if (!selectedReviewTrip) return;
+    const reason = "Document is unclear or blurry. Please re-upload a clear, legible copy.";
+    setSubmittingAction(true);
+    setModalFeedback(null);
+    try {
+      if (doc.documentId) {
+        const { error: updErr } = await supabase
+          .from("documents")
+          .update({
+            verification_status: "REJECTED",
+            rejection_reason: reason,
+          })
+          .eq("id", doc.documentId);
+        if (updErr) throw updErr;
+      }
+
+      const tripRef = selectedReviewTrip.trip_reference || selectedReviewTrip.id.slice(0, 8);
+      const { data: tripRow } = await supabase
+        .from("trips")
+        .select("vendor_id, driver_id")
+        .eq("id", selectedReviewTrip.id)
+        .maybeSingle();
+      const targetVendorId = tripRow?.vendor_id;
+      const targetDriverId = tripRow?.driver_id || selectedReviewTrip.driver_id;
+
+      if (targetVendorId) {
+        await apiFetch("/notifications/send-push", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: targetVendorId,
+            role: "VENDOR",
+            title: `Re-upload Required: ${doc.label}`,
+            body: `Trip ${tripRef}: ${doc.label} is unclear or blurry. Please re-upload a clear copy.`,
+            notificationType: "VENDOR_DOC_REQUEST",
+            category: "compliance",
+            entityType: "TRIP",
+            entityId: selectedReviewTrip.id,
+            deepLink: "VENDOR_TRIP_DOCUMENTS",
+            data: { requestedDocs: [doc.label], reason },
+          }),
+        }).catch(() => {});
+      }
+
+      if (targetDriverId) {
+        await apiFetch("/notifications/send-push", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: targetDriverId,
+            role: "DRIVER",
+            title: `Re-upload Required: ${doc.label}`,
+            body: `Trip ${tripRef}: ${doc.label} is unclear or blurry. Please upload a clear copy.`,
+            notificationType: "DOCUMENT_REJECTED",
+            category: "compliance",
+            entityType: "TRIP",
+            entityId: selectedReviewTrip.id,
+            deepLink: "DRIVER_TRIP_DETAILS",
+          }),
+        }).catch(() => {});
+      }
+
+      setModalFeedback({
+        type: "success",
+        text: `Re-upload requested for ${doc.label}. Push notification sent to Vendor & Driver.`,
+      });
+      await loadQueue();
+    } catch (err: any) {
+      setModalFeedback({
+        type: "error",
+        text: err?.message || `Failed to request re-upload for ${doc.label}`,
+      });
+    } finally {
+      setSubmittingAction(false);
+    }
+  };
+
+  const handleVerifySingleDoc = async (doc: EvaluatedPreTripItem["mandatoryDocs"][number]) => {
+    if (!selectedReviewTrip || !doc.documentId) return;
+    if (!viewedDocKeys.has(doc.key)) {
+      setModalFeedback({
+        type: "info",
+        text: `Please click "View" on ${doc.label} to inspect the uploaded file before marking it Verified.`,
+      });
+      return;
+    }
+    setSubmittingAction(true);
+    setModalFeedback(null);
+    try {
+      const { error: upErr } = await supabase
+        .from("documents")
+        .update({
+          verification_status: "APPROVED",
+          rejection_reason: null,
+          verified_by: "ADMIN",
+        })
+        .eq("id", doc.documentId);
+      if (upErr) throw upErr;
+
+      setModalFeedback({
+        type: "success",
+        text: `${doc.label} marked as Verified.`,
+      });
+      await loadQueue();
+    } catch (err: any) {
+      setModalFeedback({
+        type: "error",
+        text: `Failed to verify ${doc.label}: ${err?.message || "Database error"}`,
+      });
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
@@ -700,7 +785,7 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
         <div>
           <h1 className="page-title">Pre-Trip Document Clearance</h1>
           <p className="page-subtitle">
-            Review and approve mandatory documents before trip dispatch. All six document categories, assigned vehicle, and assigned driver must be verified before clearance.
+            Review and approve mandatory pre-trip vehicle & driver documents before dispatch. E-Waybill, LR, Weighbridge & POD appear at their trip stages.
           </p>
         </div>
       </div>
@@ -1234,23 +1319,98 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                       )}
 
                       {doc.fileUrl ? (
-                        <a
-                          href={doc.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            fontSize: "11.5px",
-                            fontWeight: 600,
-                            color: "#F4510B",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "4px",
-                            textDecoration: "none",
-                          }}
-                        >
-                          <span>View Uploaded File</span>
-                          <ExternalLink size={12} />
-                        </a>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginTop: "2px" }}>
+                          <a
+                            href={doc.fileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              setViewedDocKeys((prev) => {
+                                const next = new Set(prev);
+                                next.add(doc.key);
+                                return next;
+                              });
+                            }}
+                            style={{
+                              fontSize: "11.5px",
+                              fontWeight: 700,
+                              color: "#F4510B",
+                              background: "#FFF7ED",
+                              border: "1px solid #FDBA74",
+                              borderRadius: "6px",
+                              padding: "4px 10px",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "4px",
+                              textDecoration: "none",
+                            }}
+                          >
+                            <Eye size={12} />
+                            <span>View</span>
+                            <ExternalLink size={11} />
+                          </a>
+
+                          {doc.status === "APPROVED" ? (
+                            <span
+                              style={{
+                                fontSize: "11px",
+                                fontWeight: 700,
+                                color: "#15803D",
+                                background: "#DCFCE7",
+                                border: "1px solid #86EFAC",
+                                borderRadius: "6px",
+                                padding: "4px 10px",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                              }}
+                            >
+                              <CheckCircle size={12} />
+                              <span>Verified</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={submittingAction}
+                              onClick={() => handleVerifySingleDoc(doc)}
+                              style={{
+                                fontSize: "11px",
+                                fontWeight: 700,
+                                color: viewedDocKeys.has(doc.key) ? "#FFFFFF" : "#475569",
+                                background: viewedDocKeys.has(doc.key) ? "#16A34A" : "#E2E8F0",
+                                border: "none",
+                                borderRadius: "6px",
+                                padding: "4px 10px",
+                                cursor: submittingAction ? "not-allowed" : "pointer",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                              }}
+                              title={viewedDocKeys.has(doc.key) ? "Click to mark document as Verified" : "Click View first to inspect before verifying"}
+                            >
+                              <CheckCircle size={12} />
+                              <span>{viewedDocKeys.has(doc.key) ? "Verify" : "View to Verify"}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={submittingAction}
+                            onClick={() => handleRequestSingleDocReupload(doc)}
+                            style={{
+                              fontSize: "11px",
+                              fontWeight: 700,
+                              color: "#B45309",
+                              background: "#FFFBEB",
+                              border: "1px solid #FDE68A",
+                              borderRadius: "6px",
+                              padding: "4px 8px",
+                              cursor: submittingAction ? "not-allowed" : "pointer",
+                            }}
+                            title="Flag as unclear or blurry and notify user to re-upload"
+                          >
+                            Blurry / Re-upload
+                          </button>
+                        </div>
                       ) : (
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
                           <span style={{ fontSize: "11px", color: "#94A3B8" }}>No file uploaded yet</span>
@@ -1280,36 +1440,6 @@ export const DocumentClearanceModule: React.FC<DocumentClearanceModuleProps> = (
                     </div>
                   );
                 })}
-              </div>
-
-              <div>
-                <label style={{ fontSize: "12px", fontWeight: 700, color: "#0F172A", display: "block", marginBottom: "4px" }}>
-                  Flag Issue or Rejection Reason
-                </label>
-                <div className="rejection-chip-group">
-                  {[
-                    "Blurry Document Photo",
-                    "Expired Commercial Insurance",
-                    "Chassis / Reg Number Mismatch",
-                    "Missing Driver Signature on Challan",
-                  ].map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      className={`rejection-chip ${reviewRejectionReason === chip ? "active" : ""}`}
-                      onClick={() => setReviewRejectionReason(chip)}
-                    >
-                      {chip}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="text"
-                  placeholder="Select a reason chip above or type specific correction remarks..."
-                  value={reviewRejectionReason}
-                  onChange={(e) => setReviewRejectionReason(e.target.value)}
-                  style={{ width: "100%", padding: "8px 12px", borderRadius: "6px", border: "1px solid #CBD5E1", fontSize: "13px" }}
-                />
               </div>
             </div>
 

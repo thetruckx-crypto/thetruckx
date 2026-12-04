@@ -22,7 +22,10 @@ import {
   Radio,
   Phone,
   AlertTriangle,
+  Camera,
+  Upload,
 } from 'lucide-react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { driverService } from '../../../services/driverService';
 import { authService } from '../../../services/authService';
 import { supabase } from '../../../supabase';
@@ -52,11 +55,17 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [advancing, setAdvancing] = useState(false);
+  const [hasUnloadingWb, setHasUnloadingWb] = useState(false);
+  const [uploadingWb, setUploadingWb] = useState(false);
 
   const loadTrip = useCallback(async () => {
     try {
       const data = await driverService.getTripDetails(tripId);
       setTrip(data);
+      if (data) {
+        const wbOk = await driverService.hasUnloadingWeighbill(data.id, data.documents);
+        setHasUnloadingWb(wbOk);
+      }
     } catch {
       // Fallback
     } finally {
@@ -115,8 +124,46 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
 
   const nextStage = trip ? getNextTripStage(trip.tripStatus) : null;
 
+  const handleUploadUnloadingWeighbill = async (source: 'camera' | 'gallery') => {
+    if (!trip || uploadingWb) return;
+    try {
+      const result =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.75 })
+          : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.75 });
+      if (result.canceled || !result.assets?.length) return;
+      setUploadingWb(true);
+      const asset = result.assets[0];
+      const res = await driverService.uploadUnloadingWeighbill({
+        tripId: trip.id,
+        bookingId: trip.bookingId,
+        uri: asset.uri,
+        fileName: asset.fileName || `unloading_weighbill_${Date.now().toString().slice(-6)}.jpg`,
+      });
+      if (!res.success) {
+        Alert.alert('Upload Failed', res.message);
+        return;
+      }
+      setHasUnloadingWb(true);
+      Alert.alert('Weighbill Uploaded', 'Unloading Weighbill saved. You can now proceed to POD & Delivery Completion.');
+      await loadTrip();
+    } catch (e: any) {
+      Alert.alert('Upload Failed', e?.message || 'Unable to upload unloading weighbill.');
+    } finally {
+      setUploadingWb(false);
+    }
+  };
+
   const executeStageAdvance = async (stageId: string) => {
     if (!trip || advancing) return;
+
+    if ((stageId === 'DELIVERED' || stageId === 'COMPLETED') && !hasUnloadingWb) {
+      Alert.alert(
+        'Unloading Weighbill Required',
+        'Please upload the Unloading Weighbill first before moving to POD / Delivery Completion.'
+      );
+      return;
+    }
 
     if (stageId === 'DELIVERED') {
       onNavigatePodUpload(trip.id);
@@ -298,6 +345,71 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
               </View>
             </View>
 
+            {/* Unloading Weighbill Required Card after Unloading */}
+            {trip.tripStatus === 'UNLOADING_COMPLETED' && (
+              <View
+                style={{
+                  backgroundColor: hasUnloadingWb ? '#ECFDF5' : '#FFF7ED',
+                  borderWidth: 1,
+                  borderColor: hasUnloadingWb ? '#A7F3D0' : '#FED7AA',
+                  borderRadius: 14,
+                  padding: 14,
+                  marginBottom: 12,
+                }}
+              >
+                <Text style={{ fontSize: 14, fontWeight: '800', color: hasUnloadingWb ? '#065F46' : '#9A3412', marginBottom: 4 }}>
+                  {hasUnloadingWb ? 'Unloading Weighbill Uploaded ✓' : 'Action Required: Upload Unloading Weighbill'}
+                </Text>
+                <Text style={{ fontSize: 12.5, color: hasUnloadingWb ? '#047857' : '#C2410C', marginBottom: hasUnloadingWb ? 0 : 12 }}>
+                  {hasUnloadingWb
+                    ? 'You can now proceed to upload signed POD and mark Delivery Completed.'
+                    : 'Upload the destination unloading weighbill before proceeding to POD and Delivery Completed.'}
+                </Text>
+                {!hasUnloadingWb && (
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <TouchableOpacity
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        backgroundColor: '#F05A22',
+                        paddingVertical: 10,
+                        borderRadius: 10,
+                      }}
+                      disabled={uploadingWb}
+                      onPress={() => handleUploadUnloadingWeighbill('camera')}
+                    >
+                      <Camera size={16} color="#FFFFFF" />
+                      <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+                        {uploadingWb ? 'Uploading...' : 'Camera'}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        backgroundColor: '#FFFFFF',
+                        borderWidth: 1,
+                        borderColor: '#FDBA74',
+                        paddingVertical: 10,
+                        borderRadius: 10,
+                      }}
+                      disabled={uploadingWb}
+                      onPress={() => handleUploadUnloadingWeighbill('gallery')}
+                    >
+                      <Upload size={16} color="#C2410C" />
+                      <Text style={{ color: '#C2410C', fontWeight: '700', fontSize: 13 }}>Gallery</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
+
             {/* Fast Action CTA */}
             {nextStage && (
               <TouchableOpacity
@@ -321,8 +433,14 @@ export const DriverTripProgressScreen: React.FC<DriverTripProgressScreenProps> =
 
             {(trip.tripStatus === 'UNLOADING_COMPLETED' || trip.tripStatus === 'AT_UNLOADING' || trip.tripStatus === 'DELIVERED') && (
               <TouchableOpacity
-                style={[styles.goldPillBtn, { backgroundColor: '#0F172A', marginTop: 8 }]}
-                onPress={() => onNavigatePodUpload(trip.id)}
+                style={[styles.goldPillBtn, { backgroundColor: '#0F172A', marginTop: 8, opacity: trip.tripStatus === 'UNLOADING_COMPLETED' && !hasUnloadingWb ? 0.6 : 1 }]}
+                onPress={() => {
+                  if (trip.tripStatus === 'UNLOADING_COMPLETED' && !hasUnloadingWb) {
+                    Alert.alert('Unloading Weighbill Required', 'Please upload the Unloading Weighbill first before proceeding to POD.');
+                    return;
+                  }
+                  onNavigatePodUpload(trip.id);
+                }}
                 activeOpacity={0.85}
               >
                 <Text style={styles.goldPillText}>Proceed to POD Upload</Text>

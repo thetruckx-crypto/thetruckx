@@ -95,10 +95,19 @@ export const ShipmentTrackingScreen: React.FC<ShipmentTrackingScreenProps> = ({
       .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => {
         if (isMounted) loadData();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
+        if (isMounted) loadData();
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_location_logs' }, () => {
         if (isMounted) loadData();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_pod_submissions' }, () => {
+        if (isMounted) loadData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'documents' }, () => {
+        if (isMounted) loadData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'weighments' }, () => {
         if (isMounted) loadData();
       })
       .subscribe();
@@ -134,6 +143,8 @@ export const ShipmentTrackingScreen: React.FC<ShipmentTrackingScreenProps> = ({
 
   // Vendor / Carrier Details
   const vendorName =
+    tripData?.vendor_companies?.vendor_name ||
+    tripData?.vendors?.vendor_name ||
     tripData?.vendors?.company_name ||
     tripData?.vendors?.name ||
     'TRUCKS Certified Fleet Partner';

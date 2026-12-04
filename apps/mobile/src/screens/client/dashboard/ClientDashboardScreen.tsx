@@ -74,7 +74,7 @@ interface ClientDashboardScreenProps {
   onNavigateToBookingDetails?: (bookingId: string) => void;
   onNavigateToQuotations?: (requirementId?: string) => void;
   onNavigateToPayments?: () => void;
-  onNavigateToDocuments?: () => void;
+  onNavigateToDocuments?: (shipmentOrBookingId?: string) => void;
 }
 
 interface ShipmentItem {
@@ -127,6 +127,8 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [shipments, setShipments] = useState<ShipmentItem[]>([]);
+  const [latestBookingId, setLatestBookingId] = useState<string | null>(null);
+  const [latestTripId, setLatestTripId] = useState<string | null>(null);
   const [recentRequirements, setRecentRequirements] = useState<any[]>([]);
   const [recentQuotations, setRecentQuotations] = useState<any[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
@@ -230,16 +232,18 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
 
       // 4. Fetch associated trips
       const bookingIds = myBookings.map((b) => b.id);
+      setLatestBookingId(myBookings[0]?.id || null);
       let myTrips: any[] = [];
       if (bookingIds.length > 0) {
         const { data: tData } = await supabase
           .from('trips')
-          .select('*, vehicles(registration_number, vehicle_type, model), drivers(full_name, mobile), vendors:vendor_id(id, name, company_name)')
+          .select('*, vehicles(registration_number, vehicle_type, model), drivers(full_name, mobile), vendor_companies(id, vendor_name)')
           .in('booking_id', bookingIds)
           .order('created_at', { ascending: false })
           .limit(20);
         myTrips = tData || [];
       }
+      setLatestTripId(myTrips[0]?.id || null);
 
       // 5. Fetch real quotations
       if (reqIds.length > 0) {
@@ -595,11 +599,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
       {/* ── 1. Top Header with Logo & Search Pill ── */}
       <View style={styles.headerContainer}>
         <View style={styles.headerLeft}>
-          <Image
-            source={require('../../../../assets/trucks-logo-transparent.png')}
-            style={styles.headerLogoImage}
-            resizeMode="contain"
-          />
+          <BrandLogoHeader showSubtitle={false} />
         </View>
 
         <TouchableOpacity
@@ -629,7 +629,7 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
             <Text style={styles.heroGreetingText} numberOfLines={1}>{greeting},</Text>
             <Text style={styles.heroNameText} numberOfLines={1}>{customerName} 👋</Text>
             <Text style={styles.heroCodeText} numberOfLines={2}>
-              {session?.companyName || 'Srisainterprises'} • {clientCode}
+              {session?.companyName || 'Client Partner'} • {clientCode}
             </Text>
             <TouchableOpacity
               style={styles.heroProfileBtn}
@@ -697,6 +697,108 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
           </TouchableOpacity>
         </View>
 
+        {/* ── 3B. Direct Access Hub (Booking Details | Shipment Details | Document Uploads) ── */}
+        <View style={styles.sectionHeaderRow}>
+          <View style={styles.sectionTitleWithBar}>
+            <View style={styles.orangeVerticalBar} />
+            <Text style={styles.sectionTitleText}>Direct Access</Text>
+          </View>
+        </View>
+
+        <View style={{ flexDirection: 'row', gap: 10, marginHorizontal: 16, marginBottom: 18 }}>
+          <TouchableOpacity
+            style={{
+              flex: 1,
+              backgroundColor: '#FFFFFF',
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              padding: 12,
+              alignItems: 'center',
+            }}
+            onPress={() => {
+              if (latestBookingId && onNavigateToBookingDetails) {
+                onNavigateToBookingDetails(latestBookingId);
+              } else {
+                (onNavigateToBookings || onNavigateToShipments)?.();
+              }
+            }}
+            activeOpacity={0.8}
+          >
+            <View style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}>
+              <Package size={21} color="#2563EB" strokeWidth={2} />
+            </View>
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A', textAlign: 'center' }}>
+              Booking Details
+            </Text>
+            <Text style={{ fontSize: 10.5, color: '#64748B', textAlign: 'center', marginTop: 2 }}>
+              Order &amp; payment
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={{
+              flex: 1,
+              backgroundColor: '#FFFFFF',
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              padding: 12,
+              alignItems: 'center',
+            }}
+            onPress={() => {
+              const targetId = latestTripId || latestBookingId;
+              if (targetId && onNavigateToTracking) {
+                onNavigateToTracking(targetId);
+              } else {
+                onNavigateToShipments?.();
+              }
+            }}
+            activeOpacity={0.8}
+          >
+            <View style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}>
+              <Compass size={21} color="#F4510B" strokeWidth={2} />
+            </View>
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A', textAlign: 'center' }}>
+              Shipment Details
+            </Text>
+            <Text style={{ fontSize: 10.5, color: '#64748B', textAlign: 'center', marginTop: 2 }}>
+              Live trip &amp; status
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={{
+              flex: 1,
+              backgroundColor: '#FFFFFF',
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              padding: 12,
+              alignItems: 'center',
+            }}
+            onPress={() => {
+              const targetId = latestTripId || latestBookingId;
+              if (targetId && onNavigateToDocuments) {
+                onNavigateToDocuments(targetId);
+              } else {
+                onNavigateToShipments?.();
+              }
+            }}
+            activeOpacity={0.8}
+          >
+            <View style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}>
+              <FileCheck size={21} color="#059669" strokeWidth={2} />
+            </View>
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A', textAlign: 'center' }}>
+              Document Uploads
+            </Text>
+            <Text style={{ fontSize: 10.5, color: '#64748B', textAlign: 'center', marginTop: 2 }}>
+              Weighbill, Invoice, POD
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         {/* ── 4. Quick Actions ── */}
         <View style={styles.sectionHeaderRow}>
           <View style={styles.sectionTitleWithBar}>
@@ -756,51 +858,9 @@ export const ClientDashboardScreen: React.FC<ClientDashboardScreenProps> = ({
             <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
           </TouchableOpacity>
 
-          {/* 4. My Bookings */}
+          {/* 4. Control Tower */}
           <TouchableOpacity
             style={styles.actionCardHalf}
-            onPress={() => (onNavigateToBookings ? onNavigateToBookings() : onNavigateToRequirements?.())}
-            activeOpacity={0.75}
-          >
-            <Package size={24} color="#F4510B" strokeWidth={1.8} style={styles.actionIcon} />
-            <View style={styles.actionTextWrap}>
-              <Text style={styles.actionTitle}>My Bookings</Text>
-              <Text style={styles.actionSub}>Confirmed orders</Text>
-            </View>
-            <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
-          </TouchableOpacity>
-
-          {/* 5. Invoices & Pay */}
-          <TouchableOpacity
-            style={styles.actionCardHalf}
-            onPress={() => (onNavigateToPayments ? onNavigateToPayments() : onNavigateToBookings?.())}
-            activeOpacity={0.75}
-          >
-            <IndianRupee size={24} color="#F4510B" strokeWidth={1.8} style={styles.actionIcon} />
-            <View style={styles.actionTextWrap}>
-              <Text style={styles.actionTitle}>Invoices & Pay</Text>
-              <Text style={styles.actionSub}>Billing status</Text>
-            </View>
-            <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
-          </TouchableOpacity>
-
-          {/* 6. POD & LR Docs */}
-          <TouchableOpacity
-            style={styles.actionCardHalf}
-            onPress={() => (onNavigateToDocuments ? onNavigateToDocuments() : onNavigateToBookings?.())}
-            activeOpacity={0.75}
-          >
-            <FileDown size={24} color="#F4510B" strokeWidth={1.8} style={styles.actionIcon} />
-            <View style={styles.actionTextWrap}>
-              <Text style={styles.actionTitle}>POD & LR Docs</Text>
-              <Text style={styles.actionSub}>Download papers</Text>
-            </View>
-            <ChevronRight size={14} color="#FDBA74" strokeWidth={2.4} />
-          </TouchableOpacity>
-
-          {/* 7. Control Tower (Full Width) */}
-          <TouchableOpacity
-            style={styles.actionCardFull}
             onPress={() => (onNavigateToSupport ? onNavigateToSupport() : setShowSupportModal(true))}
             activeOpacity={0.75}
           >

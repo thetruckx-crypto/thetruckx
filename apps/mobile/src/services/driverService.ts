@@ -19,7 +19,7 @@ import { getTripStageIndex, mapToLegacyDbTripStatus } from '../constants/tripSta
 
 const DRIVER_DRAFT_KEY = '@necl_driver_registration_draft';
 
-import { getBackendApiUrl, getAuthHeaders } from '../utils/apiConfig';
+import { getBackendApiUrl, getAuthHeaders, getCandidateBackendUrls, fetchBackendApi } from '../utils/apiConfig';
 
 export const driverService = {
   // In-memory active registration form data (drafts removed from local storage)
@@ -144,11 +144,7 @@ export const driverService = {
     try {
       // 1. Try Backend REST API first if server is reachable
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 1800);
-        const apiRes = await fetch(`${getBackendApiUrl()}/database/vendors`, {
-          signal: controller.signal,
-        }).finally(() => clearTimeout(timeoutId));
+        const apiRes = await fetchBackendApi('/database/vendors', { timeoutMs: 2500, includeAuth: false });
         if (apiRes.ok) {
           const vendorsData = await apiRes.json();
           if (Array.isArray(vendorsData) && vendorsData.length > 0) {
@@ -290,17 +286,15 @@ export const driverService = {
     try {
       // 1. Try Backend API Registration for high reliability & admin privileges
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 1500);
-        const apiRes = await fetch(`${getBackendApiUrl()}/driver/submit-registration`, {
+        const apiRes = await fetchBackendApi('/driver/submit-registration', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
+          timeoutMs: 2500,
+          includeAuth: false,
           body: JSON.stringify({
             ...formData,
             mobile: cleanPhone,
           }),
-        }).finally(() => clearTimeout(timeoutId));
+        });
         const resData = await apiRes.json();
         if (apiRes.ok && resData.success) {
           driverId = resData.driverId;
@@ -905,56 +899,65 @@ export const driverService = {
         return [];
       }
 
-      // 1. Try Backend REST API first
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 4500);
-        const apiRes = await fetch(`${getBackendApiUrl()}/driver/trips?driverId=${encodeURIComponent(resolvedDriverId)}`, {
-          headers: await getAuthHeaders(),
-          signal: controller.signal,
-        }).finally(() => clearTimeout(timeoutId));
+      // 1. Try Backend REST API first (trying primary URL then adb/emulator fallbacks)
+      const authHeaders = await getAuthHeaders();
+      for (const baseUrl of getCandidateBackendUrls()) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 3500);
+          const apiRes = await fetch(
+            `${baseUrl}/driver/trips?driverId=${encodeURIComponent(resolvedDriverId)}`,
+            {
+              headers: authHeaders,
+              signal: controller.signal,
+            }
+          ).finally(() => clearTimeout(timeoutId));
 
-        if (apiRes.ok) {
-          const resJson = await apiRes.json();
-          if (resJson.success && Array.isArray(resJson.trips)) {
-            return resJson.trips.map((t: any) => ({
-              id: t.id,
-              tripCode: t.tripCode,
-              bookingId: t.bookingId,
-              bookingCode: t.bookingCode,
-              driverId: resolvedDriverId,
-              driverName: t.driver?.fullName,
-              driverMobile: t.driver?.mobile,
-              tripStatus: t.tripStatus || 'LORRY_ASSIGNED',
-              origin: (t.origin || '').split(',')[0].trim() || 'Pickup',
-              destination: (t.destination || '').split(',')[0].trim() || 'Destination',
-              pickupAddress: t.origin,
-              pickupPincode: t.originPincode || '',
-              pickupContactName: t.pickupContactName || 'Loading Supervisor',
-              pickupContactPhone: t.pickupContactPhone || '',
-              destinationAddress: t.destination,
-              destinationPincode: t.destinationPincode || '',
-              dropContactName: t.dropContactName || 'Consignee Receiver',
-              dropContactPhone: t.dropContactPhone || '',
-              material: t.materialType || 'General Cargo',
-              capacityMt: Number(t.capacityMt || 0),
-              loadingDatetime: t.loadingDatetime,
-              expectedDeliveryDatetime: t.expectedDeliveryDatetime,
-              clientName: t.clientName || 'Client Enterprise',
-              vendorName: t.transporterName || 'Transporter',
-              vendorPhone: t.vendorPhone || '',
-              vehicleNumber: t.vehicle?.registrationNumber || 'N/A',
-              vehicleType: t.vehicle?.vehicleType || 'Commercial Vehicle',
-              vehicleModel: t.vehicle?.model || '',
-              lrNumber: t.lrNumber || undefined,
-              ewaybillNumber: t.ewaybillNumber || undefined,
-              startedAt: t.startedAt,
-              completedAt: t.completedAt,
-            }));
+          if (apiRes.ok) {
+            const resJson = await apiRes.json();
+            if (resJson.success && Array.isArray(resJson.trips)) {
+              return resJson.trips.map((t: any) => ({
+                id: t.id,
+                tripCode: t.tripCode,
+                bookingId: t.bookingId,
+                bookingCode: t.bookingCode,
+                driverId: resolvedDriverId,
+                driverName: t.driver?.fullName,
+                driverMobile: t.driver?.mobile,
+                tripStatus: t.tripStatus || 'LORRY_ASSIGNED',
+                origin: (t.origin || '').split(',')[0].trim() || 'Pickup',
+                destination: (t.destination || '').split(',')[0].trim() || 'Destination',
+                pickupAddress: t.origin,
+                pickupPincode: t.originPincode || '',
+                pickupContactName: t.pickupContactName || 'Loading Supervisor',
+                pickupContactPhone: t.pickupContactPhone || '',
+                destinationAddress: t.destination,
+                destinationPincode: t.destinationPincode || '',
+                dropContactName: t.dropContactName || 'Consignee Receiver',
+                dropContactPhone: t.dropContactPhone || '',
+                material: t.materialType || 'General Cargo',
+                capacityMt: Number(t.capacityMt || 0),
+                loadingDatetime: t.loadingDatetime,
+                expectedDeliveryDatetime: t.expectedDeliveryDatetime,
+                clientName: t.clientName || 'Client Enterprise',
+                vendorName: t.transporterName || 'Transporter',
+                vendorPhone: t.vendorPhone || '',
+                vehicleNumber: t.vehicle?.registrationNumber || 'N/A',
+                vehicleType: t.vehicle?.vehicleType || 'Commercial Vehicle',
+                vehicleModel: t.vehicle?.model || '',
+                lrNumber: t.lrNumber || undefined,
+                ewaybillNumber: t.ewaybillNumber || undefined,
+                startedAt: t.startedAt,
+                completedAt: t.completedAt,
+              }));
+            }
           }
+          if (apiRes.status === 401 || apiRes.status === 403) {
+            break; // Reached backend, auth failed — no need to retry other URLs
+          }
+        } catch {
+          // Network error/timeout on this candidate URL — try next
         }
-      } catch (apiErr) {
-        // Fall through to direct Supabase query
       }
 
       // 2. Direct Supabase Query Fallback
@@ -1015,14 +1018,11 @@ export const driverService = {
     try {
       // 1. Try Backend API
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2000);
-        const res = await fetch(`${getBackendApiUrl()}/driver/trips/${tripId}/acknowledge-dispatch`, {
+        const res = await fetchBackendApi(`/driver/trips/${tripId}/acknowledge-dispatch`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          timeoutMs: 2500,
           body: JSON.stringify({ driverId }),
-          signal: controller.signal,
-        }).finally(() => clearTimeout(timeoutId));
+        });
 
         const json = await res.json();
         if (res.ok && json.success) {
@@ -1056,9 +1056,8 @@ export const driverService = {
   // ─── 6.2 Digital Lorry Receipt (LR) Generation ────────────────────────────
   async generateTripLr(tripId: string, createdBy?: string): Promise<{ success: boolean; lrNumber?: string; lrData?: any; message: string }> {
     try {
-      const res = await fetch(`${getBackendApiUrl()}/trips/${tripId}/generate-lr`, {
+      const res = await fetchBackendApi(`/trips/${tripId}/generate-lr`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ createdBy }),
       });
       const json = await res.json();
@@ -1079,7 +1078,7 @@ export const driverService = {
   // ─── 6.3 Digital LR Retrieval ─────────────────────────────────────────────
   async getTripLr(tripId: string): Promise<any | null> {
     try {
-      const res = await fetch(`${getBackendApiUrl()}/trips/${tripId}/lr?role=DRIVER`);
+      const res = await fetchBackendApi(`/trips/${tripId}/lr?role=DRIVER`);
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.lr) {
@@ -1095,9 +1094,8 @@ export const driverService = {
   // ─── 6.4 e-Waybill Verification and Linking ───────────────────────────────
   async linkEwaybill(tripId: string, ewaybillNumber: string, validUntil?: string): Promise<{ success: boolean; message: string; ewaybillNumber?: string }> {
     try {
-      const res = await fetch(`${getBackendApiUrl()}/trips/${tripId}/link-ewaybill`, {
+      const res = await fetchBackendApi(`/trips/${tripId}/link-ewaybill`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ewaybillNumber, validUntil }),
       });
       const json = await res.json();
@@ -1179,6 +1177,64 @@ export const driverService = {
   // ─── 7. Single Trip Details ───────────────────────────────────────────────
   async getTripDetails(tripId: string): Promise<DriverTripItem | null> {
     try {
+      // 1. Try Backend REST API first across candidate URLs
+      const authHeaders = await getAuthHeaders();
+      for (const baseUrl of getCandidateBackendUrls()) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 3500);
+          const apiRes = await fetch(`${baseUrl}/driver/trips/${encodeURIComponent(tripId)}`, {
+            headers: authHeaders,
+            signal: controller.signal,
+          }).finally(() => clearTimeout(timeoutId));
+
+          if (apiRes.ok) {
+            const json = await apiRes.json();
+            if (json.success && json.trip) {
+              const t = json.trip;
+              return {
+                id: t.id,
+                tripCode: t.tripCode,
+                bookingId: t.bookingId,
+                bookingCode: t.bookingCode,
+                driverId: t.driverId || t.driver?.id,
+                driverName: t.driver?.fullName,
+                driverMobile: t.driver?.mobile,
+                tripStatus: t.tripStatus || 'LORRY_ASSIGNED',
+                origin: (t.origin || '').split(',')[0].trim() || 'Pickup',
+                destination: (t.destination || '').split(',')[0].trim() || 'Destination',
+                pickupAddress: t.origin,
+                pickupPincode: t.originPincode || '',
+                pickupContactName: t.pickupContactName || 'Loading Supervisor',
+                pickupContactPhone: t.pickupContactPhone || '',
+                destinationAddress: t.destination,
+                destinationPincode: t.destinationPincode || '',
+                dropContactName: t.dropContactName || 'Consignee Receiver',
+                dropContactPhone: t.dropContactPhone || '',
+                material: t.materialType || 'General Cargo',
+                capacityMt: Number(t.capacityMt || 0),
+                loadingDatetime: t.loadingDatetime,
+                expectedDeliveryDatetime: t.expectedDeliveryDatetime,
+                clientName: t.clientName || 'Client Enterprise',
+                vendorName: t.transporterName || 'Transporter',
+                vendorPhone: t.vendorPhone || '',
+                vehicleNumber: t.vehicle?.registrationNumber || 'N/A',
+                vehicleType: t.vehicle?.vehicleType || 'Commercial Vehicle',
+                vehicleModel: t.vehicle?.model || '',
+                lrNumber: t.lrNumber || undefined,
+                ewaybillNumber: t.ewaybillNumber || undefined,
+                startedAt: t.startedAt,
+                completedAt: t.completedAt,
+                documents: t.documents || [],
+                waypointEvents: t.waypointEvents || [],
+              };
+            }
+          }
+          if (apiRes.status === 401 || apiRes.status === 403) break;
+        } catch {}
+      }
+
+      // 2. Direct Supabase Query Fallback
       const { data, error } = await supabase
         .from('trips')
         .select(`
@@ -1382,26 +1438,32 @@ export const driverService = {
       }
 
       // 1. Try Backend REST Milestone API first (handles push notifications, audit logs, and booking sync)
-      try {
-        const headers = await getAuthHeaders();
-        const res = await fetch(`${getBackendApiUrl()}/trips/${tripId}/milestone`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            newStatus: nextStatus,
-            notes,
-            updatedBy: actor?.userId,
-            updatedByRole: 'DRIVER',
-            updatedByName: actor?.userName,
-          }),
-        });
-        const resJson = await res.json();
-        if (res.ok && resJson.success) {
-          return { success: true, message: resJson.message || `Trip status updated to ${nextStatus}.` };
-        } else if (resJson.code === 'INVALID_MILESTONE_TRANSITION') {
-          return { success: false, message: resJson.error };
-        }
-      } catch {}
+      const headers = await getAuthHeaders();
+      for (const baseUrl of getCandidateBackendUrls()) {
+        try {
+          const res = await fetch(`${baseUrl}/trips/${tripId}/milestone`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              newStatus: nextStatus,
+              notes,
+              updatedBy: actor?.userId,
+              updatedByRole: 'DRIVER',
+              updatedByName: actor?.userName,
+            }),
+          });
+          const resJson = await res.json();
+          if (res.ok && resJson.success) {
+            return { success: true, message: resJson.message || `Trip status updated to ${nextStatus}.` };
+          } else if (
+            resJson.code === 'INVALID_MILESTONE_TRANSITION' ||
+            resJson.code === 'UNLOADING_WEIGHBILL_REQUIRED'
+          ) {
+            return { success: false, message: resJson.error };
+          }
+          if (res.status === 401 || res.status === 403) break;
+        } catch {}
+      }
 
       // 2. Direct Supabase Fallback
       const now = new Date().toISOString();
@@ -1480,9 +1542,8 @@ export const driverService = {
     }
   ): Promise<{ success: boolean; tripStatus?: string; geofenceTriggered?: string | null; message: string }> {
     try {
-      const res = await fetch(`${getBackendApiUrl()}/trips/${tripId}/location-ping`, {
+      const res = await fetchBackendApi(`/trips/${tripId}/location-ping`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(ping),
       });
       const json = await res.json();
@@ -1503,7 +1564,7 @@ export const driverService = {
   // ─── 9.2 Fetch Live Tracking Telemetry Feed ───────────────────────────────
   async getLiveTracking(tripId: string): Promise<any | null> {
     try {
-      const res = await fetch(`${getBackendApiUrl()}/trips/${tripId}/tracking`);
+      const res = await fetchBackendApi(`/trips/${tripId}/tracking`);
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.tracking) {
@@ -1527,9 +1588,8 @@ export const driverService = {
     distanceToDestinationKm?: number;
   }> {
     try {
-      const res = await fetch(`${getBackendApiUrl()}/trips/${tripId}/geofence-check`, {
+      const res = await fetchBackendApi(`/trips/${tripId}/geofence-check`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(coords),
       });
       if (res.ok) {
@@ -1696,10 +1756,8 @@ export const driverService = {
   // ─── 15. Electronic Proof of Delivery (e-POD) ──────────────────────────────
   async submitEpod(tripId: string, payload: any): Promise<any> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/trips/${tripId}/pod`, {
+      const resp = await fetchBackendApi(`/trips/${tripId}/pod`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       return await resp.json();
@@ -1710,8 +1768,7 @@ export const driverService = {
 
   async getEpod(tripId: string): Promise<any> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/trips/${tripId}/pod`);
+      const resp = await fetchBackendApi(`/trips/${tripId}/pod`);
       return await resp.json();
     } catch (err: any) {
       return { success: false, error: err.message || 'Failed to fetch e-POD' };
@@ -1721,10 +1778,8 @@ export const driverService = {
   // ─── 16. Weighbridge Clearance & Tolerance ────────────────────────────────
   async recordWeighbridge(tripId: string, payload: any): Promise<any> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/trips/${tripId}/weighbridge`, {
+      const resp = await fetchBackendApi(`/trips/${tripId}/weighbridge`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       return await resp.json();
@@ -1733,12 +1788,79 @@ export const driverService = {
     }
   },
 
+  async hasUnloadingWeighbill(tripId: string, docs?: any[]): Promise<boolean> {
+    const docHas = (docs || []).some(
+      (d: any) =>
+        d.type === 'UNLOADING_WEIGHBILL' ||
+        d.documentType === 'UNLOADING_WEIGHBILL' ||
+        (d.type === 'WEIGHBRIDGE_SLIP' && String(d.fileUrl || d.fileName || '').toLowerCase().includes('unloading'))
+    );
+    if (docHas) return true;
+    try {
+      const wb = await this.getWeighbridge(tripId);
+      const list = Array.isArray(wb?.weighments) ? wb.weighments : (Array.isArray(wb) ? wb : []);
+      if (list.some((w: any) => w.weighment_type === 'UNLOADING' || w.weighmentType === 'UNLOADING')) {
+        return true;
+      }
+    } catch {}
+    return false;
+  },
+
+  async uploadUnloadingWeighbill(params: {
+    tripId: string;
+    bookingId?: string;
+    uri: string;
+    fileName?: string;
+    grossWeightMt?: number;
+    tareWeightMt?: number;
+    netWeightMt?: number;
+  }): Promise<{ success: boolean; message: string }> {
+    try {
+      const safeName = params.fileName || `unloading_weighbill_${Date.now().toString().slice(-6)}.jpg`;
+      const uploadRes = await this.uploadTripDocumentFile({
+        uri: params.uri,
+        fileName: safeName,
+        tripId: params.tripId,
+        docCategory: 'weighbills',
+      });
+      const fileUrl = uploadRes.fileUrl || params.uri;
+
+      // Record in documents table via backend or supabase
+      try {
+        await supabase.from('documents').insert([
+          {
+            reference_id: params.tripId,
+            category: 'TRIP',
+            document_type: 'WEIGHBRIDGE_SLIP',
+            file_name: `unloading_weighbill_${safeName}`,
+            file_url: fileUrl,
+            storage_path: `trips/${params.tripId}/unloading/${safeName}`,
+            verification_status: 'PENDING',
+          },
+        ]);
+      } catch {}
+
+      const net = Number(params.netWeightMt || 20);
+      const tare = Number(params.tareWeightMt || 12);
+      const gross = Number(params.grossWeightMt || (net + tare));
+      await this.recordWeighbridge(params.tripId, {
+        weighmentType: 'UNLOADING',
+        grossWeightMt: gross,
+        tareWeightMt: tare,
+        netWeightMt: net,
+        slipDocumentUrl: fileUrl,
+        weighbridgeName: 'Destination Unloading Weighbridge',
+      });
+
+      return { success: true, message: 'Unloading Weighbill uploaded successfully.' };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Failed to upload unloading weighbill.' };
+    }
+  },
+
   async getWeighbridge(tripId: string): Promise<any> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/trips/${tripId}/weighbridge`, {
-        headers: await getAuthHeaders(),
-      });
+      const resp = await fetchBackendApi(`/trips/${tripId}/weighbridge`);
       return await resp.json();
     } catch (err: any) {
       return { success: false, error: err.message || 'Failed to fetch weighbridge records' };
@@ -1748,10 +1870,8 @@ export const driverService = {
   // ─── 17. Damage & Shortage Claims ─────────────────────────────────────────
   async fileDamageClaim(tripId: string, payload: any): Promise<any> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/trips/${tripId}/claims`, {
+      const resp = await fetchBackendApi(`/trips/${tripId}/claims`, {
         method: 'POST',
-        headers: await getAuthHeaders(),
         body: JSON.stringify(payload),
       });
       return await resp.json();
@@ -1762,10 +1882,7 @@ export const driverService = {
 
   async getTripClaims(tripId: string): Promise<any> {
     try {
-      const apiBase = getBackendApiUrl().replace(/\/api\/?$/, '');
-      const resp = await fetch(`${apiBase}/api/trips/${tripId}/claims`, {
-        headers: await getAuthHeaders(),
-      });
+      const resp = await fetchBackendApi(`/trips/${tripId}/claims`);
       return await resp.json();
     } catch (err: any) {
       return { success: false, error: err.message || 'Failed to fetch claims' };
